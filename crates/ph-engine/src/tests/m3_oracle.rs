@@ -522,3 +522,100 @@ fn a_starved_sampler_stream_is_silence_and_never_allocates() {
     let underruns = audio.underruns.load(std::sync::atomic::Ordering::Relaxed);
     assert!(underruns > 0, "underruns are counted");
 }
+
+// ------------------------------------------------------------------------------ M3/T8
+
+/// Multi-out: a "main" group (output 0) plays key 60 on beat 1, an "aux" group (output 1)
+/// plays key 62 on beat 3 (a second of DC each); `route` edits the project after it is
+/// built.
+fn multi_out_song(route: impl FnOnce(&mut Edit, ChannelId)) -> Project {
+    let mut e = Edit::new(&Project::empty("multi-out"));
+    e.update_settings(|s| s.bpm = 120.0).unwrap();
+    let i = e.add_instrument(HausInstrument::new("Two buses")).unwrap();
+    let main = e.add_group(i, Group::new("main")).unwrap();
+    let mut aux = Group::new("aux");
+    aux.output = 1;
+    let aux = e.add_group(i, aux).unwrap();
+    for (g, key) in [(main, 60u8), (aux, 62)] {
+        let mut z = Zone::new(
+            g,
+            SampleRef::File("gen:dc".into()),
+            KeyRange { lo: key, hi: key },
+            key,
+        );
+        z.one_shot = true;
+        e.add_zone(i, z).unwrap();
+    }
+    let ch = e
+        .add_channel(
+            "Kit",
+            InstrumentSpec::MultiSampler {
+                library: None,
+                instrument: Some(i),
+                params: Default::default(),
+            },
+        )
+        .unwrap();
+    e.update_channel(ch, |c| c.volume = 1.0).unwrap();
+    let p = e.add_pattern("P").unwrap();
+    let mut a = NoteSpec::new(60, 0, PPQ);
+    a.velocity = 1.0;
+    e.add_note(p, ch, a).unwrap();
+    let mut b = NoteSpec::new(62, 2 * PPQ, PPQ);
+    b.velocity = 1.0;
+    e.add_note(p, ch, b).unwrap();
+    e.add_clip(0, p, 0).unwrap();
+    route(&mut e, ch);
+    e.finish().0
+}
+
+#[test]
+fn multi_out_ports_reach_their_inserts_and_live_equals_offline() {
+    let frames = 4 * 24_000;
+    let play = vec![(0, Act::T(TransportCommand::Play))];
+    // level in the middle of each note (beat 1 = main group, beat 3 = aux group)
+    let levels = |p: &Project| {
+        let x = run_offline(p, &play, frames, 256, 1);
+        (x[0][12_000], x[0][60_000])
+    };
+    let (m0, a0) = levels(&multi_out_song(|_, _| {}));
+    assert!(m0 > 0.1 && a0 > 0.1, "both groups sound unrouted: {m0} {a0}");
+    assert!((m0 - a0).abs() < 1e-3, "an unrouted port follows the channel insert");
+
+    // the aux port feeds insert 1, which is muted: only the main group is heard
+    let muted = multi_out_song(|e, ch| {
+        e.update_channel(ch, |c| {
+            c.outputs.insert(1, InsertId(1));
+        })
+        .unwrap();
+        e.update_insert(InsertId(1), |i| i.muted = true).unwrap();
+    });
+    let (m1, a1) = levels(&muted);
+    assert!((m1 - m0).abs() < 1e-4, "the main output is unchanged: {m1} {m0}");
+    assert!(a1.abs() < 1e-4, "the routed port is silenced by its insert: {a1}");
+
+    // an effect-free insert at unity passes it through
+    let unity = multi_out_song(|e, ch| {
+        e.update_channel(ch, |c| {
+            c.outputs.insert(1, InsertId(1));
+        })
+        .unwrap();
+        e.update_insert(InsertId(1), |i| i.volume = 1.0).unwrap();
+    });
+    let (m2, a2) = levels(&unity);
+    assert!((m2 - m0).abs() < 1e-4 && (a2 - a0).abs() < 1e-3, "{m2} {a2}");
+
+    // live equals offline, with the routing changing mid-song (a plan swap)
+    let script = vec![
+        (0, Act::T(TransportCommand::Play)),
+        (30_720, Act::P(Arc::new(muted.clone()))),
+        (71_680, Act::P(Arc::new(unity.clone()))),
+    ];
+    let reference = run_offline(&unity, &script, frames, 256, 1);
+    for (block, workers) in [(64, 1), (1000, 2)] {
+        let off = run_offline(&unity, &script, frames, block, workers);
+        assert_bits_eq(&reference, &off, &format!("offline block {block}"));
+    }
+    let live = run_sim(&unity, &script, frames, 128, 512, 2);
+    assert_bits_eq(&reference, &live, "live");
+}

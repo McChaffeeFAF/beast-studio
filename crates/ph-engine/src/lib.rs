@@ -222,6 +222,9 @@ struct Inner {
     audition: Arc<audition::Port>,
     /// Plugin hosting (M2/T3), carried across reconfigures.
     plugins: Option<plugins::PluginEnv>,
+    /// Lazy plugin hosting ([`Engine::set_plugins_lazy`]): `plugins` is set but the plan does
+    /// not instantiate anything until [`Engine::activate_plugins`].
+    plugins_pending: bool,
     /// Plugin faults reported so far (M2/T3), oldest first.
     faults: Vec<plugins::PluginFaultReport>,
     /// Audio input recording and monitoring (M2/T8).
@@ -406,6 +409,7 @@ impl Engine {
         ))));
         Ok(Inner {
             plugins: None,
+            plugins_pending: false,
             faults: Vec::new(),
             rec,
             sample_rate: handle.sample_rate,
@@ -452,6 +456,7 @@ impl Engine {
         )?;
         let inner = Inner {
             plugins: None,
+            plugins_pending: false,
             faults: Vec::new(),
             rec: parts.rec,
             sample_rate: settings.sample_rate,
@@ -509,6 +514,10 @@ impl Engine {
 
     pub fn transport(&self, cmd: TransportCommand) -> TransportStatus {
         let mut g = self.lock();
+        if matches!(cmd, TransportCommand::Play) {
+            // a lazy session (M3/T8) starts its plugins when audio is first wanted
+            let _ = Self::activate_locked(&mut g);
+        }
         let m = &mut g.mirror;
         match &cmd {
             TransportCommand::Play => m.playing = true,
@@ -802,7 +811,8 @@ impl Engine {
         inner.faults = std::mem::take(&mut g.faults);
         if let Some(env) = g.plugins.take() {
             inner.plugins = Some(env.clone());
-            inner.ctl.opts.plugins = Some(env);
+            inner.plugins_pending = g.plugins_pending;
+            inner.ctl.opts.plugins = (!g.plugins_pending).then_some(env);
             let project = inner.project.clone();
             inner.ctl.submit_with(&project, &*inner.assets, true)?;
         }
@@ -818,10 +828,49 @@ impl Engine {
         let mut g = self.lock();
         let inner = &mut *g;
         inner.plugins = env.clone();
+        inner.plugins_pending = false;
         inner.ctl.opts.plugins = env;
         inner.warnings = (0, Vec::new());
         let project = inner.project.clone();
         inner.ctl.submit_with(&project, &*inner.assets, true)
+    }
+
+    /// Lazy plugin hosting, for one-shot headless sessions (M3/T8): like
+    /// [`Engine::set_plugins`], but the plan does not instantiate any plugin (a plugin channel
+    /// plans as unavailable) until something needs audio: [`Engine::activate_plugins`], which
+    /// playing and reading a live plugin do. `plugin_env` already answers, so offline renders
+    /// and the plugin commands that make their own instances work from the start.
+    pub fn set_plugins_lazy(&self, env: plugins::PluginEnv) -> EngineResult<()> {
+        let mut g = self.lock();
+        let inner = &mut *g;
+        inner.plugins = Some(env);
+        inner.plugins_pending = true;
+        inner.ctl.opts.plugins = None;
+        inner.warnings = (0, Vec::new());
+        let project = inner.project.clone();
+        inner.ctl.submit_with(&project, &*inner.assets, true)
+    }
+
+    /// Instantiates the plugins of a lazy session ([`Engine::set_plugins_lazy`]); a no-op
+    /// when hosting is not lazy or has been activated.
+    pub fn activate_plugins(&self) -> EngineResult<()> {
+        Self::activate_locked(&mut self.lock())
+    }
+
+    fn activate_locked(g: &mut Inner) -> EngineResult<()> {
+        if !g.plugins_pending {
+            return Ok(());
+        }
+        g.plugins_pending = false;
+        let inner = &mut *g;
+        inner.ctl.opts.plugins = inner.plugins.clone();
+        let project = inner.project.clone();
+        inner.ctl.submit_with(&project, &*inner.assets, true)
+    }
+
+    /// Whether plugin hosting is on but still waiting for [`Engine::activate_plugins`].
+    pub fn plugins_pending(&self) -> bool {
+        self.lock().plugins_pending
     }
 
     /// The plugin hosting the engine uses, if enabled.
@@ -843,7 +892,10 @@ impl Engine {
 
     /// The plugin node at `slot`, if the current plan has one.
     pub fn plugin(&self, slot: plugins::PluginSlot) -> Option<plugins::LivePlugin> {
-        self.lock().ctl.plugins.get(&slot).cloned()
+        let mut g = self.lock();
+        // asking for a live plugin needs it running (lazy sessions start it here)
+        let _ = Self::activate_locked(&mut g);
+        g.ctl.plugins.get(&slot).cloned()
     }
 
     /// Plugins that crashed so far, oldest first. A new fault is detected here (and by

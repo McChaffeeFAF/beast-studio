@@ -224,6 +224,8 @@ impl Backend {
             grant,
             plugins: ph_control::default_plugin_config(),
             importers: importers.clone(),
+            // one-shot commands start no plugin they do not need (M3/T8)
+            lazy_plugins: !c.audio,
         })?;
         studio.set_catalogue_dir(ph_control::default_catalogue_dir());
         Ok(Backend::Local {
@@ -547,6 +549,7 @@ async fn dispatch(cmd: Cmd, importers: &Importers) -> Result<bool, String> {
                     grant,
                     plugins: ph_control::default_plugin_config(),
                     importers: importers.clone(),
+                    lazy_plugins: false,
                 })?;
                 studio.set_catalogue_dir(ph_control::default_catalogue_dir());
                 eprintln!(

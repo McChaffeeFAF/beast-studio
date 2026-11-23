@@ -375,13 +375,18 @@ fn channel_line(c: &Channel) -> String {
         InstrumentSpec::Plugin { plugin_id, .. } => format!("plugin {plugin_id}"),
     };
     format!(
-        "{} (id {}): {inst}, vol {:.2}, pan {:+.2}{}, insert {}",
+        "{} (id {}): {inst}, vol {:.2}, pan {:+.2}{}, insert {}{}",
         c.name,
         c.id,
         c.volume,
         c.pan,
         if c.muted { ", MUTED" } else { "" },
-        c.insert
+        c.insert,
+        // multi-out routing (M3/T8): output port `n` is named "out n+1" like the node's ports
+        c.outputs
+            .iter()
+            .map(|(port, to)| format!(", out {} -> insert {to}", port + 1))
+            .collect::<String>()
     )
 }
 
@@ -398,6 +403,12 @@ pub fn mixer_view(p: &Project) -> Value {
             .entry(c.insert.0)
             .or_default()
             .push(c.name.clone());
+        for (port, to) in &c.outputs {
+            by_insert
+                .entry(to.0)
+                .or_default()
+                .push(format!("{} (out {})", c.name, port + 1));
+        }
     }
     let mut out = Vec::new();
     for (i, ins) in p.mixer.iter().enumerate() {

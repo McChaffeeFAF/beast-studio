@@ -29,6 +29,9 @@ pub struct HeadlessOptions {
     /// The instrument importers (the importer hook, M3/T6): `Importers::builtin()` (the
     /// default), or the built-ins plus those a separately built front end registered.
     pub importers: ph_sampler_formats::Importers,
+    /// Instantiate hosted plugins only when a command needs audio (see
+    /// [`Studio::start_with_plugins`]). One-shot CLI commands set it; MCP sessions don't.
+    pub lazy_plugins: bool,
 }
 
 /// Looks for the `assets/` folder: `$PATTERNHAUS_ASSETS`, then next to the executable and
@@ -77,7 +80,12 @@ pub fn start_headless(opts: HeadlessOptions) -> Result<(Studio, Arc<Agent>), Str
         audio: opts.audio,
         plugins: opts.plugins.clone(),
     };
-    let studio = Studio::start_with(config, project, opts.importers.clone())?;
+    let studio = Studio::start_with_plugins(
+        config,
+        project,
+        opts.importers.clone(),
+        opts.lazy_plugins,
+    )?;
     let agent = Agent::new(studio.handle(), Grants::fixed(opts.grant));
     Ok((studio, agent))
 }

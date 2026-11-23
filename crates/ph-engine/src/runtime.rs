@@ -20,7 +20,8 @@
 use crate::audition::{Player, Port};
 use crate::plan::{
     ACTIVE_CAP, Active, AutoKind, ChannelState, EFFECT_EVENT_CAP, EVENT_CAP, EVENT_RESERVE,
-    NodeDef, NodeState, NoteEv, PREVIEW_CAP, Plan, Preview, Transfer, channel_gain, strip_gain,
+    ChannelDef, NodeDef, NodeState, NoteEv, PREVIEW_CAP, Plan, Preview, Ramp, Transfer, channel_gain,
+    strip_gain,
 };
 use crate::pool::{Job, Pool, reset_sched};
 use crate::rec_rt::{Feeds, Rig, Transition};
@@ -1141,12 +1142,43 @@ pub(crate) unsafe fn process_node(plan: &Plan, i: usize, ctx: &ChunkCtx) {
             let [l, r] = &mut st.out;
             let (l, r) = (&mut l[..n], &mut r[..n]);
             match st.proc.as_mut() {
-                Some(p) => {
+                Some(p) if st.extra.is_empty() => {
                     let mut ch: [&mut [f32]; 2] = [l, r];
                     let mut ports: [&mut [&mut [f32]]; 1] = [&mut ch];
                     let mut io = ProcessIo {
                         inputs: &[],
                         outputs: &mut ports,
+                        events: &st.events,
+                    };
+                    let _: ProcessStatus = p.process(&pctx, &mut io);
+                }
+                Some(p) => {
+                    // multi-out (M3/T8): the main port, then every extra port, in fixed
+                    // arrays (nothing is allocated on the audio thread)
+                    const MAXP: usize = ph_core::MAX_OUTPUT_BUSES as usize;
+                    let mut main: [&mut [f32]; 2] = [l, r];
+                    let used = st.extra.len();
+                    let mut chs: [[&mut [f32]; 2]; MAXP - 1] = std::array::from_fn(|_| {
+                        let e: &mut [f32] = &mut [];
+                        let f: &mut [f32] = &mut [];
+                        [e, f]
+                    });
+                    for (slot, x) in chs.iter_mut().zip(st.extra.iter_mut()) {
+                        let [a, b] = &mut x.out;
+                        *slot = [&mut a[..n], &mut b[..n]];
+                    }
+                    let mut ports: [&mut [&mut [f32]]; MAXP] = std::array::from_fn(|_| {
+                        let e: &mut [&mut [f32]] = &mut [];
+                        e
+                    });
+                    let (first, rest) = ports.split_at_mut(1);
+                    first[0] = &mut main;
+                    for (slot, c) in rest.iter_mut().zip(chs.iter_mut()).take(used) {
+                        *slot = c;
+                    }
+                    let mut io = ProcessIo {
+                        inputs: &[],
+                        outputs: &mut ports[..used + 1],
                         events: &st.events,
                     };
                     let _: ProcessStatus = p.process(&pctx, &mut io);
@@ -1164,27 +1196,10 @@ pub(crate) unsafe fn process_node(plan: &Plan, i: usize, ctx: &ChunkCtx) {
                 )
             };
             let [l, r] = &mut st.out;
-            if av.is_none() && ap.is_none() {
-                st.ramp[0].set(def.gain[0]);
-                st.ramp[1].set(def.gain[1]);
-                for k in 0..n {
-                    l[k] *= st.ramp[0].next();
-                    r[k] *= st.ramp[1].next();
-                }
-            } else {
-                // automated volume and/or pan: a gain target per frame, smoothed by the ramps
-                let mut cache = (f32::NAN, f32::NAN, def.gain);
-                for k in 0..n {
-                    let vol = pick(av, k, def.volume);
-                    let pan = pick(ap, k, def.pan);
-                    if vol.to_bits() != cache.0.to_bits() || pan.to_bits() != cache.1.to_bits() {
-                        cache = (vol, pan, channel_gain(vol, pan, def.muted));
-                    }
-                    st.ramp[0].set(cache.2[0]);
-                    st.ramp[1].set(cache.2[1]);
-                    l[k] *= st.ramp[0].next();
-                    r[k] *= st.ramp[1].next();
-                }
+            apply_strip(l, r, &mut st.ramp, def, av, ap, n);
+            for x in st.extra.iter_mut() {
+                let [l, r] = &mut x.out;
+                apply_strip(l, r, &mut x.ramp, def, av, ap, n);
             }
             st.micros += (t0.elapsed().as_secs_f32() * 1e6 - st.micros) * 0.05;
         }
@@ -1202,7 +1217,7 @@ pub(crate) unsafe fn process_node(plan: &Plan, i: usize, ctx: &ChunkCtx) {
             ar[..n].fill(0.0);
             for (ei, e) in node.inputs.iter().enumerate() {
                 // SAFETY: sources completed before this node became ready.
-                let Some((sl, sr)) = (unsafe { output_of(plan, e.src) }) else {
+                let Some((sl, sr)) = (unsafe { output_of(plan, e.src, e.port) }) else {
                     continue;
                 };
                 // an automated send level is smoothed per frame (the edge ramp)
@@ -1251,7 +1266,7 @@ pub(crate) unsafe fn process_node(plan: &Plan, i: usize, ctx: &ChunkCtx) {
                 bus.buf[1][k] = ar[k] as f32;
             }
             // SAFETY: as above.
-            let sc = def.sidechain.and_then(|s| unsafe { output_of(plan, s) });
+            let sc = def.sidechain.and_then(|s| unsafe { output_of(plan, s, 0) });
             for (k, slot) in def.slots.iter().enumerate() {
                 let Some(es) = st.effects.get_mut(k) else {
                     break;
@@ -1352,6 +1367,41 @@ pub(crate) unsafe fn process_node(plan: &Plan, i: usize, ctx: &ChunkCtx) {
 
 /// Frame `k` of an automation buffer, or `fallback` (the model value) where no clip
 /// covers the frame.
+/// The channel strip (volume, pan, mute, with their automation) applied to one stereo
+/// output of a channel; every output port of a multi-out instrument gets the same strip.
+fn apply_strip(
+    l: &mut [f32],
+    r: &mut [f32],
+    ramp: &mut [Ramp; 2],
+    def: &ChannelDef,
+    av: Option<&[f64]>,
+    ap: Option<&[f64]>,
+    n: usize,
+) {
+    if av.is_none() && ap.is_none() {
+        ramp[0].set(def.gain[0]);
+        ramp[1].set(def.gain[1]);
+        for k in 0..n {
+            l[k] *= ramp[0].next();
+            r[k] *= ramp[1].next();
+        }
+    } else {
+        // automated volume and/or pan: a gain target per frame, smoothed by the ramps
+        let mut cache = (f32::NAN, f32::NAN, def.gain);
+        for k in 0..n {
+            let vol = pick(av, k, def.volume);
+            let pan = pick(ap, k, def.pan);
+            if vol.to_bits() != cache.0.to_bits() || pan.to_bits() != cache.1.to_bits() {
+                cache = (vol, pan, channel_gain(vol, pan, def.muted));
+            }
+            ramp[0].set(cache.2[0]);
+            ramp[1].set(cache.2[1]);
+            l[k] *= ramp[0].next();
+            r[k] *= ramp[1].next();
+        }
+    }
+}
+
 #[inline]
 fn pick(frames: Option<&[f64]>, k: usize, fallback: f32) -> f32 {
     match frames {
@@ -1364,8 +1414,12 @@ fn pick(frames: Option<&[f64]>, k: usize, fallback: f32) -> f32 {
 ///
 /// # Safety
 /// Node `i` must have completed for this chunk and not be written concurrently.
-unsafe fn output_of(plan: &Plan, i: usize) -> Option<(&[f32], &[f32])> {
+unsafe fn output_of(plan: &Plan, i: usize, port: u8) -> Option<(&[f32], &[f32])> {
     match unsafe { plan.state(i) } {
+        NodeState::Channel(Some(c)) if port > 0 => c
+            .extra
+            .get(port as usize - 1)
+            .map(|x| (&x.out[0][..], &x.out[1][..])),
         NodeState::Channel(Some(c)) => Some((&c.out[0], &c.out[1])),
         NodeState::Insert(s) => s.bus.as_ref().map(|b| (&b.out[0][..], &b.out[1][..])),
         NodeState::AudioTrack(Some(t)) => Some((&t.out[0], &t.out[1])),

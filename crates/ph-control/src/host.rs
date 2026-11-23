@@ -793,6 +793,13 @@ impl Host for EngineHost {
         if refs.is_empty() {
             return Ok(Vec::new());
         }
+        // a lazy session (M3/T8) has not started its plugins: one whose state was never saved
+        // has no file yet, so start them to capture it
+        if self.engine.plugins_pending()
+            && refs.iter().any(|r| !self.project_dir.join(r).is_file())
+        {
+            let _ = self.engine.activate_plugins();
+        }
         let live = self.engine.plugin_states();
         let mut written = Vec::new();
         for r in refs {

@@ -763,6 +763,7 @@ impl Edit {
             pan: 0.0,
             muted: false,
             insert: InsertId(0),
+            outputs: Default::default(),
         };
         self.put_typed(ObjectPath::Channel(id), Some(&ch))?;
         let mut order = (*self.work.channel_order).clone();

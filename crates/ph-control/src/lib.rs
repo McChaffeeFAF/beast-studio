@@ -223,6 +223,21 @@ impl Studio {
         project: Project,
         importers: ph_sampler_formats::Importers,
     ) -> Result<Studio, String> {
+        Self::start_with_plugins(config, project, importers, false)
+    }
+
+    /// [`Studio::start_with`], choosing how plugins load. With `lazy_plugins` (what one-shot
+    /// `patternhaus-cli run` uses, M3/T8) the engine instantiates no plugin until a command
+    /// needs audio: playing, or reading a live plugin (its parameters or state). Renders and
+    /// exports make their own instances anyway, so they behave as before. Read-only commands
+    /// such as `project.get_settings` then never start a hosted plugin (and never have to shut
+    /// one down on exit). MCP sessions and the app load plugins eagerly.
+    pub fn start_with_plugins(
+        config: StudioConfig,
+        project: Project,
+        importers: ph_sampler_formats::Importers,
+        lazy_plugins: bool,
+    ) -> Result<Studio, String> {
         let mut resolver = FileResolver::new()
             .with_project_dir(&config.project_dir)
             .with_assets_dir(&config.assets_dir);
@@ -246,12 +261,13 @@ impl Studio {
         let engine = Arc::new(engine);
         // plugin hosting (M2/T3): instruments and effects from scanned CLAP/VST3 plugins
         let plugin_host = Arc::new(ph_engine::plugins::PluginHost::new(config.plugins.clone()));
-        engine
-            .set_plugins(Some(ph_engine::plugins::PluginEnv::new(
-                plugin_host,
-                &config.project_dir,
-            )))
-            .map_err(|e| e.to_string())?;
+        let env = ph_engine::plugins::PluginEnv::new(plugin_host, &config.project_dir);
+        if lazy_plugins {
+            engine.set_plugins_lazy(env)
+        } else {
+            engine.set_plugins(Some(env))
+        }
+        .map_err(|e| e.to_string())?;
         let project = Arc::new(project);
         engine
             .set_project(project.clone())

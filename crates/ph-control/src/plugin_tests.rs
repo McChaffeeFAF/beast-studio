@@ -255,3 +255,90 @@ fn a_crashing_plugin_is_isolated_and_the_session_keeps_running() {
         .unwrap_err();
     assert!(e.to_string().contains("isolate"), "{e}");
 }
+
+/// A one-shot session (`patternhaus-cli run`, M3/T8) starts no plugin for a command that only
+/// reads or edits the project, and starts them when audio is wanted.
+#[test]
+fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, cache) = (tmp.path().join("song"), tmp.path().join("cache.json"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = studio(&dir, &cache);
+    let plugins_dir = test_plugins().dir.to_string_lossy().into_owned();
+    run(&s, "plugin.scan", json!({ "paths": [plugins_dir] }));
+    let ch = run(
+        &s,
+        "plugin.add_instrument",
+        json!({ "format": "clap", "plugin": SYNTH_ID }),
+    )["channel"]
+        .as_u64()
+        .unwrap();
+    run(&s, "file.save", json!({}));
+    drop(s);
+
+    let lazy = |dir: &std::path::Path, project: Project| {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        Studio::start_with_plugins(
+            StudioConfig {
+                project_dir: dir.to_path_buf(),
+                assets_dir: assets,
+                library_roots: vec![],
+                exports_dir: None,
+                projects_dir: None,
+                engine: EngineConfig::default(),
+                audio: AudioMode::Silent,
+                plugins: HostConfig {
+                    cache_file: Some(cache.clone()),
+                    ..Default::default()
+                },
+            },
+            project,
+            ph_sampler_formats::Importers::builtin(),
+            true,
+        )
+        .unwrap()
+    };
+    let created = |s: &Studio| s.engine.plugin_env().unwrap().host.instances_created();
+
+    let s = lazy(&dir, ph_formats::load_project(&dir).unwrap());
+    assert!(s.engine.plugins_pending());
+    // read and edit commands start nothing
+    run(&s, "project.get_settings", json!({}));
+    run(&s, "project.set_tempo", json!({ "bpm": 101 }));
+    run(&s, "plugin.list", json!({}));
+    run(&s, "query.node_params", json!({ "plugin": SYNTH_ID }));
+    assert_eq!(created(&s), 0, "no plugin was instantiated");
+    assert!(s.engine.plugins().is_empty());
+    // the lazy plan is not a failure: no warning about the plugin channel
+    assert!(
+        s.engine.stats().warnings.is_empty(),
+        "{:?}",
+        s.engine.stats().warnings
+    );
+    // play wants audio: the plugin starts and plays the project's synth
+    run(&s, "transport.play", json!({}));
+    assert!(!s.engine.plugins_pending());
+    wait_for(
+        || {
+            s.engine
+                .plugin(PluginSlot::Channel(ph_core::ChannelId(ch as u32)))
+                .is_some()
+        },
+        "the plugin starts on play",
+    );
+    assert!(created(&s) >= 1);
+    drop(s);
+
+    // a lazy session that adds a plugin still saves its state (saving starts the plugins)
+    let fresh = tmp.path().join("fresh");
+    std::fs::create_dir_all(&fresh).unwrap();
+    let s = lazy(&fresh, Project::empty("lazy"));
+    run(
+        &s,
+        "plugin.add_instrument",
+        json!({ "format": "clap", "plugin": SYNTH_ID }),
+    );
+    let saved = run(&s, "file.save", json!({}));
+    assert_eq!(saved["plugin_states"], json!(["plugins/ph-test-synth.state"]));
+    assert!(fresh.join("plugins/ph-test-synth.state").is_file());
+}

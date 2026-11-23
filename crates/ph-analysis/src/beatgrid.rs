@@ -706,6 +706,94 @@ mod tests {
         assert_eq!(half.relation, "half", "{half:?}");
     }
 
+    /// A programmed drum stem: kick on every beat (a pitch-swept sine with a 4 ms attack
+    /// ramp), snare on beats 2 and 4, eighth-note hats, the first kick at `offset` s. Bars
+    /// listed in `gaps` (seconds ranges) are drumless: a soft pad and a lone cymbal swell.
+    fn drum_stem(bpm: f64, offset: f64, seconds: f64, gaps: &[(f64, f64)]) -> Vec<Vec<f32>> {
+        let n = (seconds * SR) as usize;
+        let mut out = vec![0.0f32; n];
+        let mut seed = 7u32;
+        let mut noise = move || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / 8_388_608.0 - 1.0
+        };
+        let period = 60.0 / bpm;
+        let in_gap = |t: f64| gaps.iter().any(|(a, b)| t >= *a && t < *b);
+        let mut k = 0usize;
+        loop {
+            let t = offset + k as f64 * period;
+            if t >= seconds - 0.3 {
+                break;
+            }
+            let at = |dt: f64| ((t + dt) * SR) as usize;
+            if !in_gap(t) {
+                // kick: 4 ms attack ramp, sweep 150 -> 48 Hz
+                let s0 = at(0.0);
+                let mut phase = 0.0f64;
+                for i in 0..(0.35 * SR) as usize {
+                    if s0 + i >= n {
+                        break;
+                    }
+                    let ts = i as f64 / SR;
+                    let f = 48.0 + 102.0 * (-ts / 0.03).exp();
+                    phase += std::f64::consts::TAU * f / SR;
+                    let att = (ts / 0.004).min(1.0);
+                    out[s0 + i] += (0.9 * att * (-ts / 0.12).exp() * phase.sin()) as f32;
+                }
+                if k % 2 == 1 {
+                    let s1 = at(0.0);
+                    for i in 0..(0.2 * SR) as usize {
+                        if s1 + i >= n {
+                            break;
+                        }
+                        let ts = i as f64 / SR;
+                        let tone = (std::f64::consts::TAU * 190.0 * ts).sin() as f32;
+                        out[s1 + i] += 0.5 * ((-ts / 0.07).exp() as f32) * (0.6 * noise() + 0.4 * tone);
+                    }
+                }
+                // hats on the eighths
+                for h in 0..2 {
+                    let s2 = at(h as f64 * period / 2.0);
+                    let mut prev = 0.0f32;
+                    for i in 0..(0.05 * SR) as usize {
+                        if s2 + i >= n {
+                            break;
+                        }
+                        let x = noise();
+                        let hp = x - prev; // crude high-pass
+                        prev = x;
+                        out[s2 + i] += 0.18 * hp * (-(i as f32) / (0.012 * SR as f32)).exp();
+                    }
+                }
+            }
+            k += 1;
+        }
+        // drumless parts: a soft pad (two sines) with a slow swell
+        for &(a, b) in gaps {
+            let (s0, s1) = (((a * SR) as usize).min(n), ((b * SR) as usize).min(n));
+            for (i, o) in out[s0..s1].iter_mut().enumerate() {
+                let ts = i as f64 / SR;
+                let swell = (ts / (b - a)).min(1.0) as f32;
+                *o += 0.08
+                    * swell
+                    * ((std::f64::consts::TAU * 220.0 * ts).sin()
+                        + (std::f64::consts::TAU * 277.2 * ts).sin()) as f32;
+            }
+        }
+        vec![out]
+    }
+
+    #[test]
+    #[ignore]
+    fn explore_drum_stem() {
+        let a = drum_stem(115.0, 0.012, 150.0, &[(60.0, 100.0)]);
+        let t = std::time::Instant::now();
+        let g = analyze(&a, SR, 4, false).unwrap();
+        eprintln!("took {:?}", t.elapsed());
+        eprintln!("bpm {} first {} onset {} conf {}", g.bpm, g.first_beat_s, g.first_onset_s, g.confidence);
+        eprintln!("{:#?}", g.drift);
+    }
+
     #[test]
     fn silence_and_short_audio_have_no_grid() {
         assert!(analyze(&[vec![0.0; 96_000]], SR, 4, false).is_none());

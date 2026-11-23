@@ -103,6 +103,11 @@ pub struct Channel {
     pub muted: bool,
     /// Mixer insert this channel feeds. 0 = master.
     pub insert: InsertId,
+    /// Multi-out routing (M3/T8): the insert that instrument output port `n` (1 and up; port
+    /// 0 is the main output and follows `insert`) feeds. A port that is not listed follows
+    /// `insert` too, so nothing a multi-out instrument plays is lost.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<u32, InsertId>,
 }
 
 /// What makes the sound for a channel. Parameters are open maps keyed by the instrument's

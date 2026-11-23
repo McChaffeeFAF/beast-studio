@@ -55,6 +55,8 @@ pub struct PluginHost {
     cache: Mutex<ScanCache>,
     config: HostConfig,
     in_process: bool,
+    /// How many plugin instances this host has created (see [`PluginHost::instances_created`]).
+    created: std::sync::atomic::AtomicUsize,
 }
 
 impl PluginHost {
@@ -79,6 +81,7 @@ impl PluginHost {
             cache: Mutex::new(cache),
             config,
             in_process: false,
+            created: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -261,7 +264,18 @@ impl PluginHost {
             .iter()
             .find(|f| f.format() == format)
             .ok_or_else(|| PluginError::NotFound(plugin_key(format, id)))?;
-        host.instantiate(&found.info)
+        let instance = host.instantiate(&found.info);
+        if instance.is_ok() {
+            self.created
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        instance
+    }
+
+    /// How many plugin instances this host has created so far (a test hook: a read-only
+    /// headless command must leave it at 0).
+    pub fn instances_created(&self) -> usize {
+        self.created.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The compatibility report (markdown) of what the cache knows.

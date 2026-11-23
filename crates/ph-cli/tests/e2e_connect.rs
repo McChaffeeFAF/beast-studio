@@ -88,6 +88,7 @@ async fn proxy_attaches_to_the_running_app_with_grants_and_live_events() {
         grant: Grant::full(),
         plugins: Default::default(),
         importers: Default::default(),
+        lazy_plugins: false,
     })
     .unwrap();
 
