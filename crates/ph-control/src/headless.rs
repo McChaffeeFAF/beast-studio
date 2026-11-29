@@ -80,12 +80,8 @@ pub fn start_headless(opts: HeadlessOptions) -> Result<(Studio, Arc<Agent>), Str
         audio: opts.audio,
         plugins: opts.plugins.clone(),
     };
-    let studio = Studio::start_with_plugins(
-        config,
-        project,
-        opts.importers.clone(),
-        opts.lazy_plugins,
-    )?;
+    let studio =
+        Studio::start_with_plugins(config, project, opts.importers.clone(), opts.lazy_plugins)?;
     let agent = Agent::new(studio.handle(), Grants::fixed(opts.grant));
     Ok((studio, agent))
 }

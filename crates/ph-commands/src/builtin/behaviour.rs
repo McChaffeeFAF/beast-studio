@@ -316,10 +316,7 @@ fn channel_commands() {
     let c = r.p().channel(ChannelId(kick)).unwrap().clone();
     assert_eq!(c.outputs.get(&2), Some(&InsertId(3)));
     assert_eq!(c.insert, InsertId(2), "the main output is untouched");
-    r.run(
-        "channel.set_insert",
-        json!({ "channel": kick, "port": 2 }),
-    );
+    r.run("channel.set_insert", json!({ "channel": kick, "port": 2 }));
     assert!(r.p().channel(ChannelId(kick)).unwrap().outputs.is_empty());
     for bad in [
         json!({ "channel": kick, "port": 16, "insert": 1 }),

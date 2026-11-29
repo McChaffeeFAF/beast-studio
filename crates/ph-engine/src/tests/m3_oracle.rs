@@ -579,8 +579,14 @@ fn multi_out_ports_reach_their_inserts_and_live_equals_offline() {
         (x[0][12_000], x[0][60_000])
     };
     let (m0, a0) = levels(&multi_out_song(|_, _| {}));
-    assert!(m0 > 0.1 && a0 > 0.1, "both groups sound unrouted: {m0} {a0}");
-    assert!((m0 - a0).abs() < 1e-3, "an unrouted port follows the channel insert");
+    assert!(
+        m0 > 0.1 && a0 > 0.1,
+        "both groups sound unrouted: {m0} {a0}"
+    );
+    assert!(
+        (m0 - a0).abs() < 1e-3,
+        "an unrouted port follows the channel insert"
+    );
 
     // the aux port feeds insert 1, which is muted: only the main group is heard
     let muted = multi_out_song(|e, ch| {
@@ -591,8 +597,14 @@ fn multi_out_ports_reach_their_inserts_and_live_equals_offline() {
         e.update_insert(InsertId(1), |i| i.muted = true).unwrap();
     });
     let (m1, a1) = levels(&muted);
-    assert!((m1 - m0).abs() < 1e-4, "the main output is unchanged: {m1} {m0}");
-    assert!(a1.abs() < 1e-4, "the routed port is silenced by its insert: {a1}");
+    assert!(
+        (m1 - m0).abs() < 1e-4,
+        "the main output is unchanged: {m1} {m0}"
+    );
+    assert!(
+        a1.abs() < 1e-4,
+        "the routed port is silenced by its insert: {a1}"
+    );
 
     // an effect-free insert at unity passes it through
     let unity = multi_out_song(|e, ch| {
@@ -603,7 +615,10 @@ fn multi_out_ports_reach_their_inserts_and_live_equals_offline() {
         e.update_insert(InsertId(1), |i| i.volume = 1.0).unwrap();
     });
     let (m2, a2) = levels(&unity);
-    assert!((m2 - m0).abs() < 1e-4 && (a2 - a0).abs() < 1e-3, "{m2} {a2}");
+    assert!(
+        (m2 - m0).abs() < 1e-4 && (a2 - a0).abs() < 1e-3,
+        "{m2} {a2}"
+    );
 
     // live equals offline, with the routing changing mid-song (a plan swap)
     let script = vec![

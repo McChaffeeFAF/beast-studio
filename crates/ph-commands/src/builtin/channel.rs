@@ -67,7 +67,7 @@ pub fn register(r: &mut Registry) {
     ));
     r.register(typed(
         "channel.set_insert",
-        "Route a channel to a mixer insert (0 = master). With `port` (1 and up) it routes one extra output of a multi-out instrument, such as a Haus Sampler group whose `output` is that port; ports not routed follow the channel's insert.",
+        "Route a channel to a mixer insert (0 = master); with `port` (1 and up), one extra output of a multi-out instrument such as a Beast Sampler group.",
         Scope::Compose,
         MUTATES,
         set_insert,
@@ -331,7 +331,7 @@ struct SetInsert {
     /// leaving it out sends that port to the channel's own insert again.
     #[serde(default)]
     insert: Option<u32>,
-    /// Instrument output port (multi-out, e.g. a Haus Sampler group's `output`): 0 (default)
+    /// Instrument output port (multi-out, e.g. a Beast Sampler group's `output`): 0 (default)
     /// is the main output, 1 and up are the extra outputs. A port that is not routed follows
     /// the channel's insert.
     #[serde(default)]
@@ -469,6 +469,7 @@ fn clone(ctx: &mut CommandCtx<'_>, p: ChannelOnly) -> CmdResult<CommandOutput> {
         c.pan = src.pan;
         c.muted = src.muted;
         c.insert = src.insert;
+        c.outputs = src.outputs.clone();
     })?;
     let at = ctx
         .project

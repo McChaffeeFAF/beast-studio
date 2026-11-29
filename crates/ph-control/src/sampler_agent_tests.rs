@@ -365,7 +365,10 @@ fn an_agent_routes_a_groups_output_to_an_insert_and_hears_the_difference() {
             { "key": 62, "start": 1920, "length": 480 }
         ] }),
     );
-    run("playlist.add_clip", json!({ "track": 0, "pattern": 0, "start": 0 }));
+    run(
+        "playlist.add_clip",
+        json!({ "track": 0, "pattern": 0, "start": 0 }),
+    );
     let export = |name: &str| {
         run(
             "file.export_audio",
@@ -382,21 +385,28 @@ fn an_agent_routes_a_groups_output_to_an_insert_and_hears_the_difference() {
         json!({ "channel": ch, "port": 1, "insert": 1 }),
     );
     run("mixer.set_mute", json!({ "insert": 1, "muted": true }));
-    assert_eq!(export("muted"), 1, "the routed output is silenced by its insert");
+    assert_eq!(
+        export("muted"),
+        1,
+        "the routed output is silenced by its insert"
+    );
     let st = call(&a, "get_state", json!({ "view": "channels" }))
         .value()
         .unwrap()
         .to_string();
-    assert!(st.contains("out 2 -> insert 1"), "the channel view lists the routing: {st}");
+    assert!(
+        st.contains("out 2 -> insert 1"),
+        "the channel view lists the routing: {st}"
+    );
 
     // unmuted again, and reset to follow the channel's insert
     run("mixer.set_mute", json!({ "insert": 1, "muted": false }));
     assert_eq!(export("unmuted"), 2);
-    call(
-        &a,
-        "route_channel",
-        json!({ "channel": ch, "port": 1 }),
-    );
+    call(&a, "route_channel", json!({ "channel": ch, "port": 1 }));
     run("mixer.set_mute", json!({ "insert": 1, "muted": true }));
-    assert_eq!(export("reset"), 2, "a port without a route follows the channel's insert");
+    assert_eq!(
+        export("reset"),
+        2,
+        "a port without a route follows the channel's insert"
+    );
 }

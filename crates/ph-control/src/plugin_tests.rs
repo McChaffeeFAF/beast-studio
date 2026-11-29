@@ -256,7 +256,7 @@ fn a_crashing_plugin_is_isolated_and_the_session_keeps_running() {
     assert!(e.to_string().contains("isolate"), "{e}");
 }
 
-/// A one-shot session (`patternhaus-cli run`, M3/T8) starts no plugin for a command that only
+/// A one-shot session (`beast-studio-cli run`, M3/T8) starts no plugin for a command that only
 /// reads or edits the project, and starts them when audio is wanted.
 #[test]
 fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
@@ -273,6 +273,17 @@ fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
     )["channel"]
         .as_u64()
         .unwrap();
+    let pat = run(&s, "pattern.add", json!({}))["pattern"].clone();
+    run(
+        &s,
+        "note.add",
+        json!({ "pattern": pat, "channel": ch, "notes": [{ "key": 60, "start": 0, "length": 960 }] }),
+    );
+    run(
+        &s,
+        "playlist.add_clip",
+        json!({ "track": 0, "pattern": pat, "start": 0 }),
+    );
     run(&s, "file.save", json!({}));
     drop(s);
 
@@ -302,11 +313,16 @@ fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
 
     let s = lazy(&dir, ph_formats::load_project(&dir).unwrap());
     assert!(s.engine.plugins_pending());
-    // read and edit commands start nothing
+    // read and edit commands start nothing (a plugin parameter query, `query.node_params`,
+    // does make an instance, so it is not in this list)
     run(&s, "project.get_settings", json!({}));
     run(&s, "project.set_tempo", json!({ "bpm": 101 }));
     run(&s, "plugin.list", json!({}));
-    run(&s, "query.node_params", json!({ "plugin": SYNTH_ID }));
+    run(
+        &s,
+        "channel.set_volume",
+        json!({ "channel": ch, "volume": 0.5 }),
+    );
     assert_eq!(created(&s), 0, "no plugin was instantiated");
     assert!(s.engine.plugins().is_empty());
     // the lazy plan is not a failure: no warning about the plugin channel
@@ -314,6 +330,22 @@ fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
         s.engine.stats().warnings.is_empty(),
         "{:?}",
         s.engine.stats().warnings
+    );
+    // an export makes its own instances: it hears the plugin without starting the live one
+    let wav = dir.join("lazy.wav");
+    let exported = run(
+        &s,
+        "file.export_audio",
+        json!({ "path": wav.to_string_lossy(), "include_tail": false }),
+    );
+    let peak = exported["peak_dbfs"].as_f64().unwrap();
+    assert!(
+        peak > -30.0,
+        "the export hears the plugin synth ({peak} dBFS)"
+    );
+    assert!(
+        s.engine.plugins_pending(),
+        "an export leaves the live session lazy"
     );
     // play wants audio: the plugin starts and plays the project's synth
     run(&s, "transport.play", json!({}));
@@ -339,6 +371,9 @@ fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
         json!({ "format": "clap", "plugin": SYNTH_ID }),
     );
     let saved = run(&s, "file.save", json!({}));
-    assert_eq!(saved["plugin_states"], json!(["plugins/ph-test-synth.state"]));
+    assert_eq!(
+        saved["plugin_states"],
+        json!(["plugins/ph-test-synth.state"])
+    );
     assert!(fresh.join("plugins/ph-test-synth.state").is_file());
 }

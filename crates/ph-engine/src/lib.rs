@@ -609,7 +609,12 @@ impl Engine {
 
     /// Plays a note on a channel immediately (typing keyboard, piano-roll preview).
     pub fn preview_note(&self, channel: ph_core::ChannelId, key: u8, velocity: f32, on: bool) {
-        let _ = self.lock().cmds.push(Command::Preview {
+        let mut g = self.lock();
+        // a lazy session (M3/T8) starts its plugins when a note is first played
+        if on {
+            let _ = Self::activate_locked(&mut g);
+        }
+        let _ = g.cmds.push(Command::Preview {
             channel,
             key,
             velocity,

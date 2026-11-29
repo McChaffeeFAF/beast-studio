@@ -201,7 +201,7 @@ impl Studio {
     }
 
     /// [`Studio::start_with`], choosing how plugins load. With `lazy_plugins` (what one-shot
-    /// `patternhaus-cli run` uses, M3/T8) the engine instantiates no plugin until a command
+    /// `beast-studio-cli run` uses, M3/T8) the engine instantiates no plugin until a command
     /// needs audio: playing, or reading a live plugin (its parameters or state). Renders and
     /// exports make their own instances anyway, so they behave as before. Read-only commands
     /// such as `project.get_settings` then never start a hosted plugin (and never have to shut

@@ -1073,15 +1073,12 @@ pub(crate) fn compile(
                     let desc = proc.as_ref().map(|p| Arc::new(p.descriptor().clone()));
                     (Some(Box::new(new_channel_state(proc, n, gain))), desc)
                 };
-                let extra_ports = desc
-                    .as_ref()
-                    .filter(|d| d.id == ph_sampler::ID)
-                    .map(|d| {
-                        d.audio_outputs
-                            .len()
-                            .saturating_sub(1)
-                            .min(ph_core::MAX_OUTPUT_BUSES as usize - 1)
-                    });
+                let extra_ports = desc.as_ref().filter(|d| d.id == ph_sampler::ID).map(|d| {
+                    d.audio_outputs
+                        .len()
+                        .saturating_sub(1)
+                        .min(ph_core::MAX_OUTPUT_BUSES as usize - 1)
+                });
                 shadow.channels.insert(
                     ch.id,
                     ChannelShadow {

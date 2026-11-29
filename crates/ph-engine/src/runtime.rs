@@ -19,9 +19,9 @@
 
 use crate::audition::{Player, Port};
 use crate::plan::{
-    ACTIVE_CAP, Active, AutoKind, ChannelState, EFFECT_EVENT_CAP, EVENT_CAP, EVENT_RESERVE,
-    ChannelDef, NodeDef, NodeState, NoteEv, PREVIEW_CAP, Plan, Preview, Ramp, Transfer, channel_gain,
-    strip_gain,
+    ACTIVE_CAP, Active, AutoKind, ChannelDef, ChannelState, EFFECT_EVENT_CAP, EVENT_CAP,
+    EVENT_RESERVE, NodeDef, NodeState, NoteEv, PREVIEW_CAP, Plan, Preview, Ramp, Transfer,
+    channel_gain, strip_gain,
 };
 use crate::pool::{Job, Pool, reset_sched};
 use crate::rec_rt::{Feeds, Rig, Transition};
