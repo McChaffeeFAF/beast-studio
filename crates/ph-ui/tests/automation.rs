@@ -438,15 +438,16 @@ fn gpu_harness(app: PhApp) -> H {
         let b = if gpu { b.wgpu() } else { b };
         b.build_ui_state(|ui, app: &mut PhApp| app.draw(ui), app)
     };
-    let gpu = std::panic::catch_unwind(|| {
-        Harness::builder()
-            .with_size(Vec2::new(64.0, 64.0))
-            .wgpu()
-            .build_ui(|ui| {
-                ui.label("probe");
-            })
-    })
-    .is_ok();
+    let gpu = !gpu_disabled()
+        && std::panic::catch_unwind(|| {
+            Harness::builder()
+                .with_size(Vec2::new(64.0, 64.0))
+                .wgpu()
+                .build_ui(|ui| {
+                    ui.label("probe");
+                })
+        })
+        .is_ok();
     build(app, gpu)
 }
 

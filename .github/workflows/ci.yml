@@ -77,13 +77,17 @@ jobs:
         run: |
           cargo test -p ph-cli --test acceptance_m3 -- --nocapture
           cargo test -p ph-engine --lib m3_oracle
-      - name: M3 controller lanes (CC1 swell on a Haus Sampler, MCP only) and the lane oracle
+      - name: M3 controller lanes (CC1 swell on a Beast Sampler, MCP only) and the lane oracle
         run: |
           cargo test -p ph-cli --test acceptance_m3_cc -- --nocapture
           cargo test -p ph-engine --lib cc_lanes
       - name: golden renders, oracle and round trip (criteria 4, 6, 8)
         run: cargo xtask golden
       - run: cargo test --workspace
+        env:
+          # the software Vulkan driver crashes UI test processes intermittently on Linux;
+          # the offscreen GPU pixel checks run on Windows and macOS
+          PH_NO_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
       - name: real-time safety in release, assert_no_alloc on (criterion 5)
         env:
           CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"

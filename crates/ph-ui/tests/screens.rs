@@ -34,15 +34,16 @@ fn harness_dt(app: PhApp, w: f32, h: f32, ppp: f32, dt: f32) -> H {
     };
     // Building the GPU renderer panics when there is no adapter; the app is moved in, so probe
     // with a throw-away harness first.
-    let gpu = std::panic::catch_unwind(|| {
-        Harness::builder()
-            .with_size(egui::vec2(64.0, 64.0))
-            .wgpu()
-            .build_ui(|ui| {
-                ui.label("probe");
-            })
-    })
-    .is_ok();
+    let gpu = !gpu_disabled()
+        && std::panic::catch_unwind(|| {
+            Harness::builder()
+                .with_size(egui::vec2(64.0, 64.0))
+                .wgpu()
+                .build_ui(|ui| {
+                    ui.label("probe");
+                })
+        })
+        .is_ok();
     build(app, gpu)
 }
 
