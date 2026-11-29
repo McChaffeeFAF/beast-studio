@@ -90,15 +90,16 @@ fn harness(app: PhApp, w: f32, hgt: f32, gpu: bool) -> H {
 }
 
 fn gpu_available() -> bool {
-    std::panic::catch_unwind(|| {
-        Harness::builder()
-            .with_size(egui::vec2(64.0, 64.0))
-            .wgpu()
-            .build_ui(|ui| {
-                ui.label("probe");
-            })
-    })
-    .is_ok()
+    !gpu_disabled()
+        && std::panic::catch_unwind(|| {
+            Harness::builder()
+                .with_size(egui::vec2(64.0, 64.0))
+                .wgpu()
+                .build_ui(|ui| {
+                    ui.label("probe");
+                })
+        })
+        .is_ok()
 }
 
 /// A project with one Beast Sampler channel: two velocity layers, a middle zone, two round

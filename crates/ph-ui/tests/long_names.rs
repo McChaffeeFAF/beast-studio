@@ -294,6 +294,7 @@ fn harness(app: PhApp) -> H {
     // software Vulkan driver on Linux CI, where it intermittently crashed with SIGSEGV.
     let want_picture = std::env::var_os("PH_SCREENSHOTS").is_some_and(|v| v == "1");
     let gpu = want_picture
+        && !gpu_disabled()
         && std::panic::catch_unwind(|| {
             Harness::builder()
                 .with_size(egui::vec2(64.0, 64.0))

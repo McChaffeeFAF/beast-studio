@@ -257,3 +257,11 @@ pub fn settle(app: &mut PhApp) {
     // one more round for what follows a change (flashes, follow-up reads)
     pump_until(app, 60, |_| false);
 }
+
+/// `PH_NO_GPU=1` turns the offscreen GPU renderer off for every UI test: the tests then check
+/// shapes only and skip their pixel checks, as on a machine with no GPU. Linux CI sets it,
+/// because the software Vulkan driver there crashed test processes intermittently (SIGSEGV).
+#[allow(dead_code)]
+pub fn gpu_disabled() -> bool {
+    std::env::var_os("PH_NO_GPU").is_some_and(|v| v == "1")
+}
