@@ -81,3 +81,11 @@ Read the AGENTS.md contract rows for these before starting; the release notes, t
     - **drift "drifting", spread 2.0 BPM**: wrong. Windows that fall in drumless breakdowns produce unreliable tempos. Weight or exclude windows by onset strength/confidence, report which windows were skipped, and judge the verdict only on reliable windows.
 
     Add tests: a click track with sparse and silent sections must stay "steady", and the first beat of synthetic hits at a known sample must come out within 2 ms. The owner's stem is private (never commit it); reproduce the effect synthetically.
+
+## Update (2026-11-29): resuming after the rename
+
+- **The product is now Beast Studio** (M3/T13; read its contract rows in AGENTS.md and `docs/briefs/M3/T13-rename-beast-studio.md`). This branch already merges the rename. New text uses the new names: Beast Studio, `beast-studio-cli`, Beast Sampler, Beast Synth, `BEAST_STUDIO_*` env vars, `beast-studio://` URIs. Fix the old names that the WIP commit 58554f3 added (doc comments and the `channel.set_insert` description). In item 11, the exit-crash line reads "...when Beast Studio exits". The release notes for `v0.3.0-m3` lead with the rename and its fallbacks (folders copied once, old env var names and the old endpoint still work).
+- **Start from WIP commit 58554f3.** It has untested work for items 1 (multi-out routing in the engine and `channel.set_insert` `port`), 9 (lazy plugin loading for one-shot CLI sessions) and 12 (a beat-grid exploration test). Review it, finish it, test it, and fix or replace it as needed. Don't trust it as done.
+- **Item 7 also covers M2:** `CHANGELOG.md` has no `[v0.2.0-m2]` section, so `release.yml` would fail on that tag. Add one from `docs/releases/v0.2.0-m2.md`, in the same format.
+- **Linux CI:** UI tests run with `PH_NO_GPU=1` on Linux (`crates/ph-ui/tests/common::gpu_disabled`). Any new UI test that probes wgpu must honour it.
+- **Rules unchanged.** Commit with `git commit -s` and the trailer `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. Don't merge or push; the orchestrator opens the PR.
