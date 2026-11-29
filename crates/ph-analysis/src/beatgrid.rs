@@ -22,7 +22,15 @@
 //!    remainder shorter than half a window). A steady click spreads less than 0.5%; a live
 //!    performance drifts by a few percent; a tempo change shows as a step. Each window also
 //!    reports how far its onsets sit from the *whole-song* grid, so slow drift shows as a
-//!    growing `phase_vs_grid_ms` even when the tempo reads the same.
+//!    growing `phase_vs_grid_ms` even when the tempo reads the same. Only *reliable* windows
+//!    are judged: one with hardly any hits, or hits far below the song's loudest (a drumless
+//!    breakdown, a pad), reads an arbitrary tempo, so it is listed with the reason it was
+//!    skipped and left out of the verdict.
+//!
+//! Onset times are placed at the *start of the attack* ([`attack_start`]), not at the frame
+//! the detector fired on or at the point where the amplitude rises fastest (which, for a
+//! kick with a soft attack, is several milliseconds in): a beat grid built on late onsets
+//! puts layered parts out of phase.
 
 use crate::tempo::{self, Alternative};
 use ph_dsp::onset;
@@ -39,7 +47,16 @@ const DRIFT_PCT: f64 = 3.0;
 /// own strength) to be taken as the downbeat.
 const MIN_ACCENT: f64 = 0.08;
 /// Windows below this confidence are left out of the spread (but still listed).
-const MIN_WINDOW_CONFIDENCE: f64 = 0.25;
+const MIN_WINDOW_CONFIDENCE: f64 = 0.4;
+/// A window whose strongest onset is below this fraction of the song's strongest has no hits
+/// worth reading a tempo from (a pad or a lone cymbal in a breakdown).
+const MIN_WINDOW_LEVEL: f64 = 0.15;
+/// A window needs at least this many onsets, and this fraction of its beats.
+const MIN_WINDOW_ONSETS: usize = 8;
+const MIN_WINDOW_ONSET_RATIO: f64 = 0.2;
+/// The attack of an onset starts where the 1 ms RMS envelope first reaches this fraction of
+/// the attack's peak.
+const ATTACK_FRACTION: f64 = 0.1;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BeatGrid {
@@ -87,7 +104,9 @@ pub struct Downbeat {
 pub struct Drift {
     pub window_s: f64,
     pub windows: Vec<WindowTempo>,
-    /// Highest minus lowest window tempo (confident windows only).
+    /// Windows judged (the others are listed with `skipped`).
+    pub windows_used: usize,
+    /// Highest minus lowest window tempo (the windows used only).
     pub spread_bpm: f64,
     /// The spread as a percentage of the median window tempo.
     pub spread_pct: f64,
@@ -99,11 +118,18 @@ pub struct Drift {
 pub struct WindowTempo {
     pub from_s: f64,
     pub to_s: f64,
-    pub bpm: f64,
+    /// The window's own tempo; `None` when it has no onsets at all.
+    pub bpm: Option<f64>,
     pub confidence: f64,
     /// Mean offset of the window's onsets from the whole-song grid, ms: positive = late.
-    /// `None` when the window has too few onsets.
+    /// `None` when the window has too few onsets, or is skipped.
     pub phase_vs_grid_ms: Option<f64>,
+    /// Whether the window counts towards the verdict.
+    pub used: bool,
+    /// Why a skipped window was left out: `no onsets`, `too few onsets`, `quiet` (its hits
+    /// are far below the song's) or `low confidence`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -214,7 +240,8 @@ pub fn analyze(
         loop_beats,
         note: octave_note,
     } = resolve_octave(&est);
-    let pulse = pulse_of(&est.onsets, &strength, sr, 0.0);
+    let gmax = peak_strength(&strength);
+    let pulse = pulse_of(&est.onsets, &strength, &x, sr, 0.0, gmax);
     // a loop snapped to whole beats starts the search at its snapped tempo; the refinement
     // only moves away from it when the onsets line up better (a lead-in before the first
     // beat makes the file longer than its beats)
@@ -227,7 +254,7 @@ pub fn analyze(
         if p >= 0.75 * period { p - period } else { p }
     };
     let downbeat = downbeat_of(&x, sr, period, phase, bpb);
-    let drift = drift_of(&x, sr, bpm, phase, seconds, est.confidence);
+    let drift = drift_of(&x, sr, bpm, phase, seconds, est.confidence, gmax);
     Some(BeatGrid {
         bpm: round(bpm, 3),
         confidence: est.confidence,
@@ -236,7 +263,7 @@ pub fn analyze(
         loop_beats,
         beat_period_s: round(period, 5),
         first_beat_s: round(phase, 4),
-        first_onset_s: round(est.onsets.first().map_or(0.0, |o| *o as f64 / sr), 4),
+        first_onset_s: round(pulse.t.first().copied().unwrap_or(0.0), 4),
         onsets: est.onsets.len(),
         downbeat,
         drift,
@@ -307,10 +334,23 @@ fn round(x: f64, places: i32) -> f64 {
     crate::round(x, places)
 }
 
+/// The strongest onset-strength value.
+fn peak_strength(s: &onset::Strength) -> f64 {
+    s.values.iter().copied().fold(0.0f32, f32::max).max(1e-9) as f64
+}
+
 /// Onsets with weights: the square of the strongest onset-strength value near the onset,
-/// relative to the global maximum. `offset_s` shifts times (a window inside a longer file).
-fn pulse_of(onsets: &[u64], s: &onset::Strength, sr: f64, offset_s: f64) -> Pulse {
-    let gmax = s.values.iter().copied().fold(0.0f32, f32::max).max(1e-9) as f64;
+/// relative to `gmax` (the song's strongest, so a window of quiet hits weighs little). `x` is
+/// the mono audio the onsets index; times are moved to the start of the attack and shifted
+/// by `offset_s` (a window inside a longer file).
+fn pulse_of(
+    onsets: &[u64],
+    s: &onset::Strength,
+    x: &[f32],
+    sr: f64,
+    offset_s: f64,
+    gmax: f64,
+) -> Pulse {
     let mut t = Vec::with_capacity(onsets.len());
     let mut w = Vec::with_capacity(onsets.len());
     for &o in onsets {
@@ -326,10 +366,74 @@ fn pulse_of(onsets: &[u64], s: &onset::Strength, sr: f64, offset_s: f64) -> Puls
             .copied()
             .fold(0.0f32, f32::max) as f64
             / gmax;
-        t.push(o as f64 / sr + offset_s);
+        t.push(attack_start(x, sr, o) + offset_s);
         w.push(m * m);
     }
     Pulse { t, w }
+}
+
+/// The start of the attack near sample `pos` (an onset the detector placed where the energy
+/// rises fastest), in seconds: the first point of the rise at which the 1 ms RMS envelope is
+/// [`ATTACK_FRACTION`] of the attack's peak. The walk back from the peak tolerates 3 ms
+/// below that level, so the zero crossings of a bass sine do not cut it short; when it never
+/// finds a quiet start (the onset sits on the tail of a louder sound) the detector's own
+/// position stands.
+fn attack_start(x: &[f32], sr: f64, pos: u64) -> f64 {
+    let pos = pos as usize;
+    let at = |s: f64| (s * sr) as usize;
+    let w = at(0.001).max(8);
+    let lo = pos.saturating_sub(at(0.040) + w);
+    let hi = (pos + at(0.030) + w).min(x.len());
+    if hi < lo + 4 * w {
+        return pos as f64 / sr;
+    }
+    // prefix sums of squares: the RMS of any window is two lookups
+    let mut cum = Vec::with_capacity(hi - lo + 1);
+    let mut acc = 0.0f64;
+    cum.push(0.0);
+    for v in &x[lo..hi] {
+        acc += (*v as f64) * (*v as f64);
+        cum.push(acc);
+    }
+    // envelope at sample `i` (absolute): a window centred on it
+    let env = |i: usize| -> f64 {
+        let a = i.saturating_sub(w / 2).max(lo) - lo;
+        let b = (i + w / 2).min(hi) - lo;
+        ((cum[b] - cum[a]) / (b - a).max(1) as f64).sqrt()
+    };
+    let pk_lo = pos.saturating_sub(at(0.005)).max(lo + w);
+    let pk_hi = (pos + at(0.030)).min(hi - w);
+    if pk_hi <= pk_lo {
+        return pos as f64 / sr;
+    }
+    let (mut peak_i, mut peak) = (pk_lo, 0.0f64);
+    for i in pk_lo..pk_hi {
+        let e = env(i);
+        if e > peak {
+            (peak_i, peak) = (i, e);
+        }
+    }
+    if peak <= 1e-7 {
+        return pos as f64 / sr;
+    }
+    let thr = ATTACK_FRACTION * peak;
+    let (gap, floor) = (at(0.003), lo + w);
+    let (mut start, mut quiet) = (peak_i, 0usize);
+    let mut i = peak_i;
+    while i > floor {
+        i -= 1;
+        if env(i) > thr {
+            start = i;
+            quiet = 0;
+        } else {
+            quiet += 1;
+            if quiet > gap {
+                return start as f64 / sr;
+            }
+        }
+    }
+    // the envelope never fell below the level before the search began
+    pos as f64 / sr
 }
 
 /// Weighted circular mean of the onset times at `period`: (phase in seconds, in
@@ -432,7 +536,15 @@ fn downbeat_of(x: &[f32], sr: f64, period: f64, phase: f64, bpb: u32) -> Downbea
     }
 }
 
-fn drift_of(x: &[f32], sr: f64, bpm: f64, phase: f64, seconds: f64, confidence: f64) -> Drift {
+fn drift_of(
+    x: &[f32],
+    sr: f64,
+    bpm: f64,
+    phase: f64,
+    seconds: f64,
+    confidence: f64,
+    gmax: f64,
+) -> Drift {
     let w = DRIFT_WINDOW_S;
     // window edges: whole windows, the remainder joins the last one unless it is half a
     // window or more
@@ -455,20 +567,46 @@ fn drift_of(x: &[f32], sr: f64, bpm: f64, phase: f64, seconds: f64, confidence: 
         windows.push(WindowTempo {
             from_s: 0.0,
             to_s: round(seconds, 2),
-            bpm: round(bpm, 3),
+            bpm: Some(round(bpm, 3)),
             confidence,
             phase_vs_grid_ms: Some(0.0),
+            used: true,
+            skipped: None,
         });
     }
     for pair in edges.windows(2).filter(|_| !whole) {
         let (a, b) = (pair[0], pair[1]);
         let seg = &x[((a * sr) as usize).min(x.len())..((b * sr) as usize).min(x.len())];
+        let (from_s, to_s) = (round(a, 2), round(b, 2));
         let Some((est, strength)) = tempo::estimate_full(&[seg.to_vec()], sr, false) else {
+            windows.push(WindowTempo {
+                from_s,
+                to_s,
+                bpm: None,
+                confidence: 0.0,
+                phase_vs_grid_ms: None,
+                used: false,
+                skipped: Some("no onsets"),
+            });
             continue;
         };
-        let pulse = pulse_of(&est.onsets, &strength, sr, a);
+        let pulse = pulse_of(&est.onsets, &strength, seg, sr, a, gmax);
         let wbpm = refine(&pulse, est.bpm).0;
-        let phase_ms = (pulse.t.len() >= 4).then(|| {
+        // reliable: enough hits, loud enough against the song's, and a clear tempo
+        let level = peak_strength(&strength) / gmax;
+        let beats = (b - a) * bpm / 60.0;
+        let skipped = if est.onsets.len() < MIN_WINDOW_ONSETS
+            || (est.onsets.len() as f64) < MIN_WINDOW_ONSET_RATIO * beats
+        {
+            Some("too few onsets")
+        } else if level < MIN_WINDOW_LEVEL {
+            Some("quiet")
+        } else if est.confidence < MIN_WINDOW_CONFIDENCE {
+            Some("low confidence")
+        } else {
+            None
+        };
+        let phase_ms = (skipped.is_none() && pulse.t.len() >= 4).then(|| {
             // the window's mean onset phase at the *global* period, against the global phase
             let (ph, _) = phase_of(&pulse, period);
             let mut d = (ph - phase).rem_euclid(period);
@@ -478,24 +616,26 @@ fn drift_of(x: &[f32], sr: f64, bpm: f64, phase: f64, seconds: f64, confidence: 
             round(d * 1000.0, 1)
         });
         windows.push(WindowTempo {
-            from_s: round(a, 2),
-            to_s: round(b, 2),
-            bpm: round(wbpm, 3),
+            from_s,
+            to_s,
+            bpm: Some(round(wbpm, 3)),
             confidence: est.confidence,
             phase_vs_grid_ms: phase_ms,
+            used: skipped.is_none(),
+            skipped,
         });
     }
     let mut firm: Vec<f64> = windows
         .iter()
-        .filter(|w| w.confidence >= MIN_WINDOW_CONFIDENCE)
-        .map(|w| w.bpm)
+        .filter(|w| w.used)
+        .filter_map(|w| w.bpm)
         .collect();
-    if firm.is_empty() {
-        firm = windows.iter().map(|w| w.bpm).collect();
-    }
+    let windows_used = firm.len();
     firm.sort_by(f64::total_cmp);
+    // fewer than two judged windows say nothing about drift: steady (the skipped ones are
+    // listed with their reasons)
     let (spread, pct) = match (firm.first(), firm.last()) {
-        (Some(lo), Some(hi)) => {
+        (Some(lo), Some(hi)) if firm.len() >= 2 => {
             let median = firm[firm.len() / 2];
             (hi - lo, (hi - lo) / median * 100.0)
         }
@@ -511,6 +651,7 @@ fn drift_of(x: &[f32], sr: f64, bpm: f64, phase: f64, seconds: f64, confidence: 
     Drift {
         window_s: w,
         windows,
+        windows_used,
         spread_bpm: round(spread, 3),
         spread_pct: round(pct, 2),
         verdict,
@@ -647,12 +788,12 @@ mod tests {
         assert_eq!(g.drift.verdict, "changing", "{:?}", g.drift);
         assert_eq!(g.drift.windows.len(), 4);
         assert!(
-            (g.drift.windows[0].bpm - 100.0).abs() < 0.3,
+            (g.drift.windows[0].bpm.unwrap() - 100.0).abs() < 0.3,
             "{:?}",
             g.drift
         );
         assert!(
-            (g.drift.windows[3].bpm - 120.0).abs() < 0.3,
+            (g.drift.windows[3].bpm.unwrap() - 120.0).abs() < 0.3,
             "{:?}",
             g.drift
         );
@@ -748,7 +889,8 @@ mod tests {
                         }
                         let ts = i as f64 / SR;
                         let tone = (std::f64::consts::TAU * 190.0 * ts).sin() as f32;
-                        out[s1 + i] += 0.5 * ((-ts / 0.07).exp() as f32) * (0.6 * noise() + 0.4 * tone);
+                        out[s1 + i] +=
+                            0.5 * ((-ts / 0.07).exp() as f32) * (0.6 * noise() + 0.4 * tone);
                     }
                 }
                 // hats on the eighths
@@ -784,14 +926,102 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
-    fn explore_drum_stem() {
+    fn drum_stem_first_beat_is_placed_at_the_attack() {
+        // kicks with a 4 ms attack ramp and a low sweep: the point of fastest rise is later
+        // than the start of the attack, and the grid must follow the start (M3/T8: the owner's
+        // 115 BPM stem read 25 ms late)
+        for offset in [0.012, 0.0373, 0.2, 0.4137] {
+            let a = drum_stem(115.0, offset, 40.0, &[]);
+            let g = analyze(&a, SR, 4, false).unwrap();
+            assert!((g.bpm - 115.0).abs() < 0.02, "{}", g.bpm);
+            let mut d = (g.first_beat_s - offset).rem_euclid(60.0 / 115.0);
+            if d > 0.26 {
+                d -= 60.0 / 115.0;
+            }
+            assert!(
+                d.abs() < 0.002,
+                "offset {offset}: first beat {}",
+                g.first_beat_s
+            );
+        }
+    }
+
+    #[test]
+    fn hits_at_a_known_sample_give_a_first_beat_within_two_milliseconds() {
+        for sample in [577usize, 1_791, 9_999, 19_201] {
+            let offset = sample as f64 / SR;
+            let a = track(100.0, offset, 30.0);
+            let g = analyze(&a, SR, 4, false).unwrap();
+            let period = 60.0 / g.bpm;
+            let mut d = (g.first_beat_s - offset).rem_euclid(period);
+            if d > period / 2.0 {
+                d -= period;
+            }
+            assert!(
+                d.abs() < 0.002,
+                "sample {sample}: first beat {}",
+                g.first_beat_s
+            );
+        }
+    }
+
+    #[test]
+    fn a_drumless_breakdown_does_not_make_the_tempo_drift() {
+        // 150 s of a programmed drum stem at 115 BPM with a 40 s breakdown (a pad and a lone
+        // cymbal swell): the breakdown's window reads an arbitrary tempo and is skipped
         let a = drum_stem(115.0, 0.012, 150.0, &[(60.0, 100.0)]);
-        let t = std::time::Instant::now();
         let g = analyze(&a, SR, 4, false).unwrap();
-        eprintln!("took {:?}", t.elapsed());
-        eprintln!("bpm {} first {} onset {} conf {}", g.bpm, g.first_beat_s, g.first_onset_s, g.confidence);
-        eprintln!("{:#?}", g.drift);
+        assert!((g.bpm - 115.0).abs() < 0.02, "{}", g.bpm);
+        assert_eq!(g.drift.verdict, "steady", "{:?}", g.drift);
+        assert!(g.drift.spread_bpm < 0.5, "{:?}", g.drift);
+        let skipped: Vec<_> = g.drift.windows.iter().filter(|w| !w.used).collect();
+        assert!(!skipped.is_empty(), "the breakdown is listed as skipped");
+        assert!(
+            skipped
+                .iter()
+                .all(|w| w.skipped.is_some() && w.from_s >= 55.0 && w.to_s <= 105.0)
+        );
+        assert!(g.drift.windows_used >= 3, "{:?}", g.drift);
+    }
+
+    #[test]
+    fn sparse_and_silent_sections_of_a_click_track_stay_steady() {
+        // 120 s of a 100 BPM click: bars 3-10 of every 12 are silent, so some 30 s windows
+        // hold almost nothing
+        let period = 0.6;
+        let times: Vec<(f64, f32)> = (0..)
+            .map(|i| (0.05 + i as f64 * period, i))
+            .take_while(|(t, _)| *t < 119.0)
+            .filter(|(t, _)| !(15.0..55.0).contains(t) && !(80.0..92.0).contains(t))
+            .map(|(t, i)| (t, if i % 4 == 0 { 0.9 } else { 0.5 }))
+            .collect();
+        let a = vec![clicks(&times, 120.0)];
+        let g = analyze(&a, SR, 4, false).unwrap();
+        assert!((g.bpm - 100.0).abs() < 0.05, "{}", g.bpm);
+        assert_eq!(g.drift.verdict, "steady", "{:?}", g.drift);
+        assert!((g.first_beat_s - 0.05).abs() < 0.002, "{}", g.first_beat_s);
+        // an all-silent window is listed without a tempo
+        let silent = vec![clicks(
+            &[
+                (0.05, 0.9),
+                (0.65, 0.5),
+                (1.25, 0.5),
+                (1.85, 0.5),
+                (2.45, 0.9),
+                (3.05, 0.5),
+                (3.65, 0.5),
+                (4.25, 0.5),
+            ],
+            100.0,
+        )];
+        let g = analyze(&silent, SR, 4, false).unwrap();
+        assert_eq!(g.drift.verdict, "steady", "{:?}", g.drift);
+        assert!(
+            g.drift
+                .windows
+                .iter()
+                .any(|w| w.bpm.is_none() && w.skipped == Some("no onsets"))
+        );
     }
 
     #[test]
