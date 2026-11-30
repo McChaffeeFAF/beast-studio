@@ -328,10 +328,7 @@ fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
     // reads, a mixer edit and a save of a project whose plugin state is already on disk
     let state_file = dir.join("plugins/ph-test-synth.state");
     let before = std::fs::read(&state_file).unwrap();
-    let agent = crate::Agent::new(
-        s.handle(),
-        Grants::fixed(Grant(vec![Scope::Full])),
-    );
+    let agent = crate::Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
     for (tool, args) in [
         ("run", json!({ "id": "project.get_settings", "params": {} })),
         ("run", json!({ "id": "plugin.list", "params": {} })),
