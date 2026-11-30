@@ -585,7 +585,10 @@ fn loop_crossfade_is_continuous_and_loops_turn_and_exit() {
         1,
     );
     assert!(bw[0][5990] > bw[0][5980], "forward into the loop");
-    assert!(bw[0][6010] < bw[0][6000] && bw[0][7000] < bw[0][6010], "then backwards");
+    assert!(
+        bw[0][6010] < bw[0][6000] && bw[0][7000] < bw[0][6010],
+        "then backwards"
+    );
     assert!(
         bw[0][10_010] > bw[0][9_990] + 0.1,
         "back at the loop end after reaching its start"
@@ -1243,4 +1246,90 @@ fn initial_controller_values_start_and_reset_the_controllers() {
     // without the setting every controller starts at 0
     let mut plain = build(vec![Group::new("g")], vec![conditioned(0.9, 1.0)], |_| {});
     assert_eq!(loud(&mut plain, &[on(0, 1, 60, 1.0)]), 0.0);
+}
+
+/// Mono and legato groups return to a key that is still down when the sounding one is let
+/// go: mono retriggers it, legato glides back to it without a new voice; a poly group in the
+/// same instrument is left alone, and letting go of a key that is not sounding changes
+/// nothing.
+#[test]
+fn mono_and_legato_return_to_the_held_key() {
+    for poly in [Polyphony::Legato, Polyphony::Mono] {
+        let mut g = Group::new("g");
+        g.polyphony = poly;
+        let mut p = Group::new("poly");
+        p.polyphony = Polyphony::Poly;
+        let (mut z0, mut z1) = (zone(0, (0, 127), 60), zone(1, (0, 127), 60));
+        z0.one_shot = false;
+        z1.one_shot = false;
+        let mut s = build(
+            vec![g, p],
+            vec![(z0, data(96_000, 0.5)), (z1, data(96_000, 0.5))],
+            |_| {},
+        );
+        let in_group = |s: &HausSampler, gi: usize| {
+            s.voices()
+                .iter()
+                .filter(|v| v.counts() && v.group == gi)
+                .map(|v| v.key)
+                .collect::<Vec<_>>()
+        };
+        // 60 held, 72 pressed over it, then 72 let go: back to 60
+        render(
+            &mut s,
+            &[on(0, 1, 60, 1.0), on(2000, 2, 72, 1.0)],
+            3000,
+            64,
+            1,
+        );
+        assert_eq!(in_group(&s, 0), vec![72], "{poly:?}: the newest key sounds");
+        let before = s
+            .voices()
+            .iter()
+            .filter(|v| v.counts() && v.group == 1)
+            .count();
+        assert_eq!(before, 2, "the poly group plays both notes");
+        render(&mut s, &[off(0, 2, 72)], 2000, 64, 1);
+        assert_eq!(in_group(&s, 0), vec![60], "{poly:?}: back to the held key");
+        let poly_voices = s
+            .voices()
+            .iter()
+            .filter(|v| v.counts() && v.group == 1)
+            .count();
+        assert_eq!(
+            poly_voices, 1,
+            "{poly:?}: the poly group's note 72 is released, 60 stays"
+        );
+        if poly == Polyphony::Legato {
+            let n = s
+                .voices()
+                .iter()
+                .filter(|v| v.counts() && v.group == 0)
+                .count();
+            assert_eq!(n, 1, "legato glides back on the same voice");
+        }
+        // letting go of the last key ends the group's note
+        render(&mut s, &[off(0, 1, 60)], 48_000, 64, 1);
+        assert!(in_group(&s, 0).is_empty(), "{poly:?}: released");
+    }
+    // a key that is not sounding (an older one) is let go: the sounding note stays
+    let mut g = Group::new("g");
+    g.polyphony = Polyphony::Mono;
+    let mut z = zone(0, (0, 127), 60);
+    z.one_shot = false;
+    let mut s = build(vec![g], vec![(z, data(96_000, 0.5))], |_| {});
+    render(
+        &mut s,
+        &[on(0, 1, 60, 1.0), on(1000, 2, 72, 1.0), off(2000, 1, 60)],
+        3000,
+        64,
+        1,
+    );
+    let keys: Vec<u8> = s
+        .voices()
+        .iter()
+        .filter(|v| v.counts())
+        .map(|v| v.key)
+        .collect();
+    assert_eq!(keys, vec![72]);
 }
