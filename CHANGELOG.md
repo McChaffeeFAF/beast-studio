@@ -40,6 +40,18 @@ after it in this file.
 
 ### Added
 
+- **Lyric, the face of Beast Studio (M3/T14):** the mascot's age-11 edition is the app icon (`.exe`,
+  window, packaged icons: `brand/icons/`), the splash (beside the wordmark, same timing, skip and
+  reduced-motion behaviour) and the About window (with the line that her art and the name are not
+  under the code licence). The brand art is all rights reserved and lives only in `brand/`
+  (regenerate it with `python brand/build.py`).
+  - **Neon Red**, Lyric's theme, is new and is the default for new installs; people who saved
+    another theme keep it (a user theme with no `base` still starts from Neon Slate). The wordmark
+    is set in Chakra Petch SemiBold (SIL OFL 1.1, `assets/fonts/`, in the notices), used for nothing
+    else.
+  - **Removed:** the procedural pad-grid mark (`ph_ui::brand::paint_mark`, `paint_logo`, `LIT`) and
+    its icon renderer (`ph_ui::icon::rgba`, `ico`, `SIZES`, the `app_icons` writer test), and
+    `packaging/icons/` (now `brand/icons/`).
 - **Beast Sampler:** a multi-sample instrument for large libraries.
   - **Opens** SFZ, SF2/SF3 soundfonts, DecentSampler (`.dspreset`, `.dsbundle`, `.dslibrary`) and
     EXS24 instruments, each with an import report that lists, in plain words, what was played as

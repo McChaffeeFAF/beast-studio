@@ -428,3 +428,13 @@ source = "https://github.com/google/fonts/tree/main/ofl/sharetechmono (Carrois T
 path = "fonts/OFL-sharetechmono.txt"
 license = "OFL-1.1"
 source = "https://github.com/google/fonts/blob/main/ofl/sharetechmono/OFL.txt"
+
+[[file]]
+path = "fonts/ChakraPetch-SemiBold.ttf"
+license = "OFL-1.1"
+source = "https://github.com/google/fonts/tree/main/ofl/chakrapetch (Chakra Petch Project Authors)"
+
+[[file]]
+path = "fonts/OFL-chakrapetch.txt"
+license = "OFL-1.1"
+source = "https://github.com/google/fonts/blob/main/ofl/chakrapetch/OFL.txt"

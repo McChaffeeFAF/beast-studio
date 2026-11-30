@@ -549,7 +549,7 @@ fn run_theme(theme: &str, prefix: &str, names: Names) {
     step(&mut h, 6);
     // only PH_SCREENSHOTS=1 writes the tracked PNGs: a plain `cargo test` leaves the tree clean
     if std::env::var_os("PH_SCREENSHOTS").is_some_and(|v| v == "1")
-        && let Ok(img) = h.render()
+        && let Ok(img) = render!(h)
     {
         img.save(shots().join(format!("{prefix}-long-names.png")))
             .unwrap();

@@ -125,6 +125,16 @@ pub const FONTS: &[(&str, &str, &str)] = &[
         "OFL-1.1",
         "https://github.com/google/fonts/blob/main/ofl/sharetechmono/OFL.txt",
     ),
+    (
+        "fonts/ChakraPetch-SemiBold.ttf",
+        "OFL-1.1",
+        "https://github.com/google/fonts/tree/main/ofl/chakrapetch (Chakra Petch Project Authors)",
+    ),
+    (
+        "fonts/OFL-chakrapetch.txt",
+        "OFL-1.1",
+        "https://github.com/google/fonts/blob/main/ofl/chakrapetch/OFL.txt",
+    ),
 ];
 
 /// The complete `PROVENANCE.toml` text.

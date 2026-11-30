@@ -85,6 +85,12 @@ fn harness(app: PhApp, w: f32, h: f32) -> H {
 }
 
 fn shots_dir() -> Option<PathBuf> {
+    // PH_SCREENSHOTS_DIR writes to a folder of your choice (a local review sheet) instead
+    if let Some(d) = std::env::var_os("PH_SCREENSHOTS_DIR").filter(|d| !d.is_empty()) {
+        let d = PathBuf::from(d);
+        std::fs::create_dir_all(&d).unwrap();
+        return Some(d);
+    }
     // only PH_SCREENSHOTS=1 writes the tracked PNGs: a plain `cargo test` leaves the tree clean
     (std::env::var_os("PH_SCREENSHOTS").is_some_and(|v| v == "1")).then(|| {
         let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots/M1");
@@ -104,7 +110,7 @@ fn shot_after(h: &mut H, name: &str, steps: usize) {
         h.step();
         std::thread::sleep(Duration::from_millis(25));
     }
-    let Ok(img) = h.render() else {
+    let Ok(img) = render!(h) else {
         eprintln!("SKIP {name}: no GPU adapter for offscreen rendering");
         return;
     };
@@ -289,6 +295,11 @@ fn tour(theme: &str, prefix: &str) {
 }
 
 #[test]
+fn screenshots_neon_red() {
+    tour("neon-red", "lyric");
+}
+
+#[test]
 fn screenshots_neon_slate() {
     tour("neon-slate", "neon");
 }
@@ -301,7 +312,11 @@ fn screenshots_red_line() {
 /// The loading screen, mid-way, in both themes.
 #[test]
 fn screenshots_of_the_splash() {
-    for (theme, prefix) in [("neon-slate", "neon"), ("red-line", "red")] {
+    for (theme, prefix) in [
+        ("neon-red", "lyric"),
+        ("neon-slate", "neon"),
+        ("red-line", "red"),
+    ] {
         let (fx, _) = fixture(false);
         let _keep = fx.dir;
         let mut app = fx.app;
@@ -467,14 +482,14 @@ fn big_project_stays_interactive() {
     h.state_mut().core.sel.channel = Some(ph_core::ChannelId(3));
     h.state_mut().core.fix_selection();
     let b = report(&mut h, "10 000-note piano roll in a floating window");
-    if h.render().is_ok() {
+    if render!(h).is_ok() {
         // GPU side: scroll the 10 000-note roll every frame and render the whole window offscreen
         let mut gpu = Vec::new();
         for i in 0..30 {
             h.state_mut().core.roll.view.x0 = (i * 5000) as f64;
             h.step();
             let t = Instant::now();
-            let _ = h.render().expect("render");
+            let _ = render!(h).expect("render");
             gpu.push(t.elapsed().as_secs_f64() * 1000.0);
         }
         let first = gpu.remove(0);

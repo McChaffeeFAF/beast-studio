@@ -5,6 +5,9 @@
 
 use crate::theme::Theme;
 
+/// The brand line: the art and the name are not under the code licence.
+pub const BRAND_LINE: &str = "Lyric and the Beast Studio name and art © Fluffy Beast Productions, not covered by the code licence.";
+
 /// The licence paragraphs of the About box.
 pub fn licence_text(asio: bool) -> Vec<String> {
     let mut out = vec![
@@ -26,7 +29,7 @@ pub fn licence_text(asio: bool) -> Vec<String> {
         );
     }
     out.push(
- "Third-party components and their licences, including the bundled Barlow, Barlow Condensed and Share Tech Mono fonts (SIL Open Font Licence 1.1) and the symphonia decoders (MPL-2.0, unmodified), are listed in THIRD_PARTY_NOTICES.md, shipped next to this program."
+ "Third-party components and their licences, including the bundled Barlow, Barlow Condensed, Share Tech Mono and Chakra Petch fonts (SIL Open Font Licence 1.1) and the symphonia decoders (MPL-2.0, unmodified), are listed in THIRD_PARTY_NOTICES.md, shipped next to this program."
             .into(),
     );
     out.push(
@@ -67,23 +70,38 @@ pub fn show(ctx: &egui::Context, theme: &Theme) -> bool {
                 }),
         )
         .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), 150.0),
-                egui::Sense::hover(),
-            );
-            crate::brand::paint_logo(
-                ui.painter(),
-                rect.center() + egui::vec2(0.0, 14.0),
-                0.9,
-                theme,
-                1.0,
-            );
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    egui::RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
-                        .font(egui::FontId::new(12.0, crate::fonts::mono()))
-                        .color(c.accent),
-                );
+            // Lyric beside the name, version and licence text
+            ui.horizontal_top(|ui| {
+                let h = 150.0;
+                let w = h * crate::brand::aspect(crate::brand::Art::About);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+                crate::brand::paint_art(ui.painter(), rect, crate::brand::Art::About, 1.0);
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 84.0),
+                        egui::Sense::hover(),
+                    );
+                    crate::brand::paint_wordmark(
+                        ui.painter(),
+                        rect.left(),
+                        rect.center().y,
+                        26.0,
+                        theme,
+                        1.0,
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
+                            .font(egui::FontId::new(12.0, crate::fonts::mono()))
+                            .color(c.accent),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(BRAND_LINE)
+                            .font(egui::FontId::new(11.5, crate::fonts::body()))
+                            .color(c.dim),
+                    );
+                });
             });
             ui.add_space(10.0);
             for p in licence_text(asio_build()).iter().skip(1) {
