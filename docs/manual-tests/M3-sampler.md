@@ -41,7 +41,12 @@ keyswitched articulations.
    - Save the project (Ctrl+S), close Beast Studio, start it again and open the project. The
      channel plays exactly as before, with your zone edit and default articulation.
    - **Load Beast Sampler instrument…** in the window loads the saved folder back onto the channel.
-7. **Optional: an importer you built outside the repository.** If one is installed through
+7. **Outputs.** If the instrument sends some groups to extra outputs (an SFZ with `output=`, a
+   drum kit with a separate snare output), right-click its channel in the rack: the menu has
+   an **Output 2** (and 3, ...) entry. Route it to an unused mixer insert, mute that insert,
+   and play: only the groups on that output go quiet. Choose "Follow the channel's insert" to
+   undo it. (A hosted plugin's extra outputs cannot be routed yet.)
+8. **Optional: an importer you built outside the repository.** If one is installed through
    the importer hook (`docs/formats/importer-hook.md`), drop one of its files on the rack and
    repeat steps 2 to 6 with it. Encrypted or licence-locked libraries must be refused with a
    plain message, never opened.
