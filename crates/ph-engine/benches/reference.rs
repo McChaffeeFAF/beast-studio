@@ -19,6 +19,10 @@
 //! preload) playing 64-note chords every bar, voice limit 64 (older voices are stolen with
 //! fades).
 //!
+//! M3/T8: the same piano with controller lanes (CC1, CC11, CC64 and pitch bend, a ramped point
+//! every 1/32 beat for the four bars, 2048 points) under the notes: the cost of generating the
+//! lane events block by block, against the piano alone.
+//!
 //! `cargo bench -p ph-engine` prints the DSP load (all cores, and one thread), then runs
 //! the criterion benchmarks.
 
@@ -253,8 +257,9 @@ fn automated_project() -> Project {
     e.finish().0
 }
 
-/// The reference project plus a 64-voice streamed piano (M3 criterion 6).
-fn piano_project() -> Project {
+/// The reference project plus a 64-voice streamed piano (M3 criterion 6); `lanes` adds
+/// dense controller lanes on the piano channel (M3/T8).
+fn piano_project(lanes: bool) -> Project {
     let mut e = Edit::new(&reference_project());
     let mut inst = HausInstrument::new("Bench Piano");
     inst.settings.voice_limit = 64;
@@ -295,6 +300,34 @@ fn piano_project() -> Project {
                 NoteSpec::new(key, bar * 4 * PPQ + n * 15, 4 * PPQ - n * 15),
             )
             .unwrap();
+        }
+    }
+    if lanes {
+        // four lanes, a smooth point every 30 ticks over the 4 bars (16 beats)
+        for (lane, controller) in [
+            Controller::Cc(1),
+            Controller::Cc(11),
+            Controller::Cc(64),
+            Controller::PitchBend,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for i in 0..(16 * PPQ / 30) {
+                let phase = (i as f64 / 24.0 + lane as f64).sin() * 0.5 + 0.5;
+                e.add_cc_point(
+                    pat,
+                    ch,
+                    CcPointSpec {
+                        controller,
+                        tick: i * 30,
+                        value: phase,
+                        curve: CurveKind::Linear,
+                        tension: 0.0,
+                    },
+                )
+                .unwrap();
+            }
         }
     }
     e.add_clip(1, pat, 0).unwrap();
@@ -378,6 +411,7 @@ enum Load {
     Audio,
     AudioAutomation,
     Piano,
+    PianoLanes,
 }
 
 fn engine(threads: usize, load: Load) -> (Engine, ph_engine::SimulatedDevice) {
@@ -395,7 +429,8 @@ fn engine(threads: usize, load: Load) -> (Engine, ph_engine::SimulatedDevice) {
         Load::Reference => reference_project(),
         Load::Audio => audio_project(),
         Load::AudioAutomation => automated_project(),
-        Load::Piano => piano_project(),
+        Load::Piano => piano_project(false),
+        Load::PianoLanes => piano_project(true),
     };
     engine.set_project(Arc::new(project)).unwrap();
     engine.transport(TransportCommand::Play);
@@ -500,6 +535,8 @@ fn perf_json(path: &str) {
         ("automation_one_thread", 1, Load::AudioAutomation),
         ("piano_all_cores", 0, Load::Piano),
         ("piano_one_thread", 1, Load::Piano),
+        ("piano_lanes_all_cores", 0, Load::PianoLanes),
+        ("piano_lanes_one_thread", 1, Load::PianoLanes),
     ] {
         let mut means = Vec::new();
         let mut medians = Vec::new();
@@ -561,6 +598,16 @@ fn bench(c: &mut Criterion) {
         ),
         ("all cores, + 64-voice streamed piano", 0, Load::Piano),
         ("one thread, + 64-voice streamed piano", 1, Load::Piano),
+        (
+            "all cores, + piano with controller lanes",
+            0,
+            Load::PianoLanes,
+        ),
+        (
+            "one thread, + piano with controller lanes",
+            1,
+            Load::PianoLanes,
+        ),
     ] {
         let (mean, median, worst) = loads(&block_times(threads, 2000, load));
         println!(
@@ -580,6 +627,8 @@ fn bench(c: &mut Criterion) {
         ("automation_one_thread", 1, Load::AudioAutomation),
         ("piano_all_cores", 0, Load::Piano),
         ("piano_one_thread", 1, Load::Piano),
+        ("piano_lanes_all_cores", 0, Load::PianoLanes),
+        ("piano_lanes_one_thread", 1, Load::PianoLanes),
     ] {
         let (_engine, mut dev) = engine(threads, load);
         g.bench_function(label, |b| b.iter(|| dev.pull(BUFFER as usize)));
