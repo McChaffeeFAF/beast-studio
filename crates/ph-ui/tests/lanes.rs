@@ -817,7 +817,7 @@ fn lane_snapshots() {
     for (name, c) in [("mod", MOD), ("bend", Controller::PitchBend)] {
         show_lane(&mut h, c);
         frames(&mut h, 3);
-        match h.render() {
+        match render!(h) {
             Ok(img) => img.save(dir.join(format!("lane_{name}.png"))).unwrap(),
             Err(e) => {
                 eprintln!("SKIP: no GPU adapter ({e})");

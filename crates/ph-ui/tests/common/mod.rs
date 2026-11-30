@@ -265,3 +265,17 @@ pub fn settle(app: &mut PhApp) {
 pub fn gpu_disabled() -> bool {
     std::env::var_os("PH_NO_GPU").is_some_and(|v| v == "1")
 }
+
+/// `h.render()`, except under `PH_NO_GPU=1`, where it answers an error at once: a harness built
+/// without `.wgpu()` still creates a wgpu renderer on its first `render()` (kittest's lazy
+/// default), and the software adapter on Linux CI crashes the whole test binary.
+#[macro_export]
+macro_rules! render {
+    ($h:expr) => {
+        if $crate::common::gpu_disabled() {
+            Err(String::from("PH_NO_GPU=1: offscreen rendering is off"))
+        } else {
+            $h.render()
+        }
+    };
+}

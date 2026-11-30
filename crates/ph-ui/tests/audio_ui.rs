@@ -858,7 +858,7 @@ fn snap(h: &mut H, dir: &std::path::Path, name: &str) {
         h.step();
         std::thread::sleep(Duration::from_millis(20));
     }
-    match h.render() {
+    match render!(h) {
         Ok(img) => img.save(dir.join(format!("{name}.png"))).unwrap(),
         Err(e) => eprintln!("no picture for {name}: {e}"),
     }

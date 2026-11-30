@@ -509,7 +509,7 @@ fn pictures_of_the_automation_ui_in_both_themes() {
         h.state_mut().core.send(mapping::transport("play"));
         until(&mut h, "playback", |a| a.core.live().status.position > 2000);
         frames(&mut h, 8);
-        let Ok(img) = h.render() else {
+        let Ok(img) = render!(h) else {
             eprintln!("SKIP {theme}: no GPU adapter for offscreen rendering");
             continue;
         };

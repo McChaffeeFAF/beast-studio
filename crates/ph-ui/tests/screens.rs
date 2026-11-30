@@ -110,7 +110,7 @@ fn shot_after(h: &mut H, name: &str, steps: usize) {
         h.step();
         std::thread::sleep(Duration::from_millis(25));
     }
-    let Ok(img) = h.render() else {
+    let Ok(img) = render!(h) else {
         eprintln!("SKIP {name}: no GPU adapter for offscreen rendering");
         return;
     };
@@ -482,14 +482,14 @@ fn big_project_stays_interactive() {
     h.state_mut().core.sel.channel = Some(ph_core::ChannelId(3));
     h.state_mut().core.fix_selection();
     let b = report(&mut h, "10 000-note piano roll in a floating window");
-    if h.render().is_ok() {
+    if render!(h).is_ok() {
         // GPU side: scroll the 10 000-note roll every frame and render the whole window offscreen
         let mut gpu = Vec::new();
         for i in 0..30 {
             h.state_mut().core.roll.view.x0 = (i * 5000) as f64;
             h.step();
             let t = Instant::now();
-            let _ = h.render().expect("render");
+            let _ = render!(h).expect("render");
             gpu.push(t.elapsed().as_secs_f64() * 1000.0);
         }
         let first = gpu.remove(0);

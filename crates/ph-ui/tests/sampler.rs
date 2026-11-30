@@ -990,7 +990,7 @@ accent_ink = "#ffffff"
                 v.articulation = Some(st);
             }
             r.frames(8);
-            match r.h.render() {
+            match render!(r.h) {
                 Ok(img) => img
                     .save(dir.join(format!("sampler-{theme}-{}x{}.png", w as u32, hgt as u32)))
                     .unwrap(),

@@ -114,7 +114,7 @@ fn a_proposal_shows_as_ghosts_and_accept_lands_it_as_the_agents_undo_step() {
     let before_clips = h.state().core.project.clips.len();
     let before_hist = h.state().core.history.len();
 
-    let plain = h.render().ok();
+    let plain = render!(h).ok();
     let id = propose(h.state(), &ids);
     until(&mut h, "the proposal reaches the UI", |a| pending(a, id));
     // nothing changed; the ghosts are there
@@ -155,7 +155,7 @@ fn a_proposal_shows_as_ghosts_and_accept_lands_it_as_the_agents_undo_step() {
 
     // the ghosts are painted: the frame differs from the same frame before the proposal
     // (skipped where there is no GPU adapter for offscreen rendering)
-    if let (Some(plain), Ok(with)) = (plain, h.render()) {
+    if let (Some(plain), Ok(with)) = (plain, render!(h)) {
         let changed = plain
             .pixels()
             .zip(with.pixels())
@@ -170,7 +170,7 @@ fn a_proposal_shows_as_ghosts_and_accept_lands_it_as_the_agents_undo_step() {
             with.save(dir.join("agent-proposal-roll.png")).unwrap();
             // and the playlist alone, where the ghost clip sits
             only(&mut h, &[]);
-            if let Ok(pl) = h.render() {
+            if let Ok(pl) = render!(h) {
                 pl.save(dir.join("agent-proposal-playlist.png")).unwrap();
             }
             only(&mut h, &[ph_ui::workspace::WindowId::PianoRoll]);
