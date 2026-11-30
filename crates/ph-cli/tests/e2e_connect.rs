@@ -210,7 +210,18 @@ async fn proxy_attaches_to_the_running_app_with_grants_and_live_events() {
         )
         .unwrap();
     wait_for(|| studio.handle().events().unwrap().last_seq() >= 2).await;
-    let (_, t) = tool(&c, "get_state", json!({})).await;
+    // the edit reaches the agent's session asynchronously: ask until the note shows up (a
+    // single read raced it on a loaded CI runner)
+    let mut t = Vec::new();
+    for _ in 0..50 {
+        t = tool(&c, "get_state", json!({})).await.1;
+        if t.iter()
+            .any(|x| x.contains("while_you_worked") && x.contains("tempo"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(
         t.iter()
             .any(|x| x.contains("while_you_worked") && x.contains("tempo")),
