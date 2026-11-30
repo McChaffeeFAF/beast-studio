@@ -153,6 +153,16 @@ fn settings_lines(o: &HausInstrument, n: &HausInstrument, lines: &mut Vec<String
     if (a.bend_up, a.bend_down) != (b.bend_up, b.bend_down) {
         parts.push(format!("bend +{}/-{} semitones", b.bend_up, b.bend_down));
     }
+    if a.initial_cc != b.initial_cc {
+        parts.push(format!(
+            "starting controllers {}",
+            b.initial_cc
+                .iter()
+                .map(|c| format!("CC{}={:.2}", c.controller, c.value))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+    }
     if a.default_articulation != b.default_articulation {
         parts.push(
             match b.default_articulation.and_then(|x| n.articulation(x)) {

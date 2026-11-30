@@ -576,6 +576,21 @@ fn loop_crossfade_is_continuous_and_loops_turn_and_exit() {
         pp[0][10_010] > pp[0][10_000],
         "turns again at the loop start"
     );
+    // backward: up to the loop end, then the loop region downwards, and again from its end
+    let bw = render(
+        &mut looped(0, LoopMode::Backward, LoopRelease::Continue),
+        &[on(0, 1, 60, 1.0)],
+        16_000,
+        256,
+        1,
+    );
+    assert!(bw[0][5990] > bw[0][5980], "forward into the loop");
+    assert!(bw[0][6010] < bw[0][6000] && bw[0][7000] < bw[0][6010], "then backwards");
+    assert!(
+        bw[0][10_010] > bw[0][9_990] + 0.1,
+        "back at the loop end after reaching its start"
+    );
+    assert!(bw[0][10_020] < bw[0][10_010], "and running down again");
     // sustain loop on a one-shot zone: loops while held, plays out after note-off
     let mut s = looped(0, LoopMode::Forward, LoopRelease::Exit);
     render(&mut s, &[on(0, 1, 60, 1.0)], 30_000, 256, 1);
@@ -1183,4 +1198,49 @@ fn all_features_identical_at_any_block_size() {
             .all(|(p, q)| p.to_bits() == q.to_bits());
         assert!(same, "block {name}");
     }
+}
+
+// ------------------------------------------------------------------------------ M3/T8
+
+/// A controller that starts at a value (SFZ `set_ccN`): a zone conditioned on it plays from
+/// the first note, a controller event moves it, and a reset returns to the starting value.
+#[test]
+fn initial_controller_values_start_and_reset_the_controllers() {
+    let conditioned = |lo: f32, hi: f32| {
+        let mut z = zone(0, (60, 60), 60);
+        z.cc_conditions.push(ph_core::CcCondition {
+            controller: 11,
+            lo,
+            hi,
+        });
+        (z, data(10_000, 0.5))
+    };
+    let mk = || {
+        build(vec![Group::new("g")], vec![conditioned(0.9, 1.0)], |i| {
+            i.settings.initial_cc.push(ph_core::InitialCc {
+                controller: 11,
+                value: 1.0,
+            });
+        })
+    };
+    let loud = |s: &mut HausSampler, events: &[Event]| {
+        let out = render(s, events, 2000, 256, 1);
+        out[0][..2000].iter().fold(0.0f32, |m, v| m.max(v.abs()))
+    };
+    assert!(
+        loud(&mut mk(), &[on(0, 1, 60, 1.0)]) > 0.1,
+        "plays at the starting value"
+    );
+    // a controller move takes the condition away; a reset brings the starting value back
+    let moved = [cc(0, 11, 0.2), on(10, 2, 60, 1.0)];
+    assert_eq!(loud(&mut mk(), &moved), 0.0);
+    let reset = Event {
+        frame: 20,
+        kind: EventKind::AllNotesOff,
+    };
+    let after = [cc(0, 11, 0.2), reset, on(30, 3, 60, 1.0)];
+    assert!(loud(&mut mk(), &after) > 0.1, "a reset restores the start");
+    // without the setting every controller starts at 0
+    let mut plain = build(vec![Group::new("g")], vec![conditioned(0.9, 1.0)], |_| {});
+    assert_eq!(loud(&mut plain, &[on(0, 1, 60, 1.0)]), 0.0);
 }

@@ -227,7 +227,18 @@ impl HausSampler {
             scratch: Box::new([]),
         };
         s.sync_params();
+        s.reset_controllers();
         s
+    }
+
+    /// Controllers, bend and pressure back to the instrument's starting values.
+    fn reset_controllers(&mut self) {
+        self.ctl.cc = [0.0; 128];
+        for &(c, v) in &self.plan.initial_cc {
+            self.ctl.cc[c as usize] = v;
+        }
+        self.ctl.bend = 0.0;
+        self.ctl.aftertouch = 0.0;
     }
 
     pub fn plan(&self) -> &Plan {
@@ -286,9 +297,7 @@ impl HausSampler {
         self.pool.reset();
         self.rr.reset();
         self.rng.reset();
-        self.ctl.cc = [0.0; 128];
-        self.ctl.bend = 0.0;
-        self.ctl.aftertouch = 0.0;
+        self.reset_controllers();
         self.held = [None; 128];
         self.articulation = self.plan.default_articulation;
         self.clock = 0;

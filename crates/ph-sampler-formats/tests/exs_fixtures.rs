@@ -316,9 +316,8 @@ fn f05() -> Fixture {
             );
             assert_eq!(
                 zone_at(i, 62, 100).looping.as_ref().unwrap().mode,
-                LoopMode::Forward
+                LoopMode::Backward
             );
-            has_note(i, "exs:loop-backward");
             assert_eq!(
                 zone_at(i, 64, 100).looping.as_ref().unwrap().mode,
                 LoopMode::PingPong

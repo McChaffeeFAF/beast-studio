@@ -393,6 +393,11 @@ fn fixtures() -> Vec<Fixture> {
                 assert_eq!(pw.crossfades[0].curve, CrossfadeCurve::Power);
                 assert_eq!(pw.cc_conditions[0].controller, 3);
                 assert_eq!(i.instrument.extra["sfz.control"], "set_cc1=64");
+                // the controller starts at its set value (64 of 127)
+                assert_eq!(i.instrument.settings.initial_cc.len(), 1);
+                let cc = i.instrument.settings.initial_cc[0];
+                assert_eq!(cc.controller, 1);
+                assert!((cc.value - 64.0 / 127.0).abs() < 1e-6);
                 has_note(i, "opcode:set_ccN");
             },
         },
@@ -403,7 +408,8 @@ fn fixtures() -> Vec<Fixture> {
                   <group> key=62\n<region> sample=plain.wav loop_mode=loop_continuous loop_type=alternate loop_crossfade=0.01\n\
                   <group> key=63\n<region> sample=loop.wav loop_mode=one_shot\n\
                   <group> key=64\n<region> sample=plain.wav direction=reverse offset=100 end=3999\n\
-                  <group> key=65\n<region> sample=plain.wav loop_mode=no_loop\n",
+                  <group> key=65\n<region> sample=plain.wav loop_mode=no_loop\n\
+                  <group> key=66\n<region> sample=plain.wav loop_mode=loop_continuous loop_type=backward loop_start=100 loop_end=1999\n",
             texts: vec![],
             samples: vec![("loop.wav", 12_000, Some((60, 1000, 2999))), s("plain.wav")],
             phrase: vec![
@@ -413,6 +419,7 @@ fn fixtures() -> Vec<Fixture> {
                 (63, 12, 1, 0.8),
                 (64, 16, 2, 0.8),
                 (65, 20, 2, 0.8),
+                (66, 24, 4, 0.8),
             ],
             check: |i| {
                 let by_key = |k: u8| {
@@ -441,6 +448,7 @@ fn fixtures() -> Vec<Fixture> {
                 let r = by_key(64);
                 assert_eq!((r.reverse, r.start, r.end), (true, 100, Some(4000)));
                 assert!(by_key(65).looping.is_none());
+                assert_eq!(by_key(66).looping.as_ref().unwrap().mode, LoopMode::Backward);
             },
         },
         Fixture {

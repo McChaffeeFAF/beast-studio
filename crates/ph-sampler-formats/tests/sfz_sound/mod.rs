@@ -123,17 +123,18 @@ pub fn check(id: &str, a: &AudioBuffer, i: &Imported) -> Result<(), String> {
                 expect(0.35) > 0.05 * 0.35 * 1.05,
             ))
         }
-        // CC layers and a CC crossfade, with every controller at 0 (`set_cc1` is kept as data:
-        // the model has no initial controller values, see the parity table): key 60 plays the
-        // low layer, key 62 only the soft side of the crossfade, key 64 nothing (its crossfade
-        // on CC 2 starts at 0 and CC 3 is below its condition)
+        // CC layers and a CC crossfade, with `set_cc1=64` as the starting value of CC 1 (about
+        // 0.504) and every other controller at 0: key 60 plays the high layer (tag 0.10), key
+        // 62 the soft and loud sides in equal parts (the crossfade is half way: 0.5 x 0.15 +
+        // 0.5 x 0.20 = 0.175), key 64 nothing (its crossfade on CC 2 starts at 0 and CC 3 is
+        // below its condition)
         "F-SFZ-07" => {
-            let k = tag(&x, 0) / 0.05;
-            r(near("CC 1 low layer alone", tag(&x, 0), k * 0.05, 1e-9))?;
+            let (t60, t62) = (tag(&x, 0), tag(&x, 4));
+            r(holds("CC 1 starts at 64: the high layer plays", t60 > 1e-4))?;
             r(near(
-                "crossfade at CC 0: soft only",
-                tag(&x, 4),
-                k * 0.15,
+                "crossfade half way at CC 1 = 64: soft and loud in equal parts",
+                t62 / t60,
+                0.175 / 0.10,
                 0.03,
             ))?;
             r(holds(

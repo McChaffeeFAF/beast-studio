@@ -199,6 +199,7 @@ const SETTINGS_FIELDS: &[&str] = &[
     "bend_down",
     "default_articulation",
     "preload_frames",
+    "initial_cc",
 ];
 
 /// `base` (an object) with the fields of `set` merged in; a `null` clears an optional field.
@@ -279,7 +280,8 @@ struct SetInstrument {
     name: Option<String>,
     /// Global settings to change: volume_db, pan, transpose (semitones), tune_cents,
     /// voice_limit, bend_up, bend_down (semitones), default_articulation, preload_frames
-    /// (null = engine default).
+    /// (null = engine default), initial_cc (a list of {controller, value} starting values,
+    /// value 0..1, such as [{"controller": 11, "value": 1.0}]; replaces the whole list).
     #[serde(default)]
     set: Map<String, Value>,
 }
