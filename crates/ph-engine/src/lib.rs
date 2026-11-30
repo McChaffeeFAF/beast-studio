@@ -40,6 +40,7 @@ mod runtime;
 mod sched;
 mod stats;
 mod stream;
+pub use stream::sim_wait_nanos;
 mod sync;
 pub mod tempo;
 #[cfg(all(test, not(loom)))]

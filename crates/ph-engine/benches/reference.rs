@@ -400,27 +400,78 @@ fn engine(threads: usize, load: Load) -> (Engine, ph_engine::SimulatedDevice) {
     engine.set_project(Arc::new(project)).unwrap();
     engine.transport(TransportCommand::Play);
     // warm up: voices sounding, caches hot
-    for _ in 0..200 {
+    let trace = std::env::var_os("PH_PERF_TRACE").is_some();
+    let mut warm = Vec::new();
+    for _ in 0..WARMUP_BLOCKS {
+        let t = Instant::now();
         dev.pull(BUFFER as usize);
+        warm.push(t.elapsed().as_secs_f64());
+    }
+    if trace {
+        let budget = BUFFER as f64 / SR as f64;
+        let first: Vec<String> = warm
+            .iter()
+            .take(6)
+            .map(|t| format!("{:.0}%", t / budget * 100.0))
+            .collect();
+        eprintln!("  warm-up blocks 0-5: {}", first.join(" "));
     }
     (engine, dev)
+}
+
+/// Blocks pulled before measuring.
+const WARMUP_BLOCKS: usize = 200;
+
+/// `PH_PERF_TRACE=1`: the worst blocks of a run, with where in the song they fall.
+fn trace_worst(times: &[f64]) {
+    if std::env::var_os("PH_PERF_TRACE").is_none() {
+        return;
+    }
+    let budget = BUFFER as f64 / SR as f64;
+    let mut idx: Vec<usize> = (0..times.len()).collect();
+    idx.sort_by(|a, b| times[*b].total_cmp(&times[*a]));
+    let rows: Vec<String> = idx
+        .iter()
+        .take(8)
+        .map(|&i| {
+            let at = (WARMUP_BLOCKS + i) as f64 * BUFFER as f64 / SR as f64;
+            format!("{:.0}% @{at:.2}s", times[i] / budget * 100.0)
+        })
+        .collect();
+    eprintln!("  worst blocks: {}", rows.join(", "));
 }
 
 /// Block times over `blocks` callbacks, in seconds.
 fn block_times(threads: usize, blocks: usize, load: Load) -> Vec<f64> {
     let (engine, mut dev) = engine(threads, load);
-    let times = (0..blocks)
+    let trace = std::env::var_os("PH_PERF_TRACE").is_some();
+    let mut raw: Vec<f64> = Vec::new();
+    // the simulated device waits for the prefetch thread when a block is not loaded yet (so
+    // the oracle tests compare equal data); that wait is the simulation's, not the audio
+    // thread's work, so it comes off the block's time
+    let times: Vec<f64> = (0..blocks)
         .map(|_| {
+            let w0 = ph_engine::sim_wait_nanos();
             let t = Instant::now();
             let b = dev.pull(BUFFER as usize);
             let dt = t.elapsed().as_secs_f64();
             std::hint::black_box(&b);
-            dt
+            let waited = (ph_engine::sim_wait_nanos() - w0) as f64 * 1e-9;
+            if trace {
+                raw.push(dt);
+            }
+            (dt - waited).max(0.0)
         })
         .collect();
     let st = engine.stats();
     assert!(st.warnings.is_empty(), "{:?}", st.warnings);
     assert_eq!(st.underruns, 0, "streaming fell behind");
+    if trace {
+        let budget = BUFFER as f64 / SR as f64;
+        let worst_raw = raw.iter().copied().fold(0.0, f64::max) / budget * 100.0;
+        eprintln!("  worst block before taking the prefetch wait off: {worst_raw:.0}%");
+    }
+    trace_worst(&times);
     times
 }
 
