@@ -594,6 +594,14 @@ fn loop_crossfade_is_continuous_and_loops_turn_and_exit() {
         "back at the loop end after reaching its start"
     );
     assert!(bw[0][10_020] < bw[0][10_010], "and running down again");
+    // a sustain loop that is running backwards is left forwards: on to the end of the sample
+    let mut s = looped(0, LoopMode::Backward, LoopRelease::Exit);
+    render(&mut s, &[on(0, 1, 60, 1.0)], 8_000, 256, 1);
+    let tail = render(&mut s, &[off(0, 1, 60)], 4_000, 256, 1);
+    assert!(
+        tail[0][3_000] > tail[0][100] + 0.2,
+        "after the release the voice plays forwards out of the loop"
+    );
     // sustain loop on a one-shot zone: loops while held, plays out after note-off
     let mut s = looped(0, LoopMode::Forward, LoopRelease::Exit);
     render(&mut s, &[on(0, 1, 60, 1.0)], 30_000, 256, 1);
@@ -1312,6 +1320,36 @@ fn mono_and_legato_return_to_the_held_key() {
         render(&mut s, &[off(0, 1, 60)], 48_000, 64, 1);
         assert!(in_group(&s, 0).is_empty(), "{poly:?}: released");
     }
+    // a one-shot zone in a mono group (an open and a closed hat) plays out: letting go of its
+    // key does not bring the older key back
+    let mut g = Group::new("hats");
+    g.polyphony = Polyphony::Mono;
+    let (mut open, mut closed) = (zone(0, (60, 60), 60), zone(0, (62, 62), 62));
+    open.one_shot = true;
+    closed.one_shot = true;
+    let mut s = build(
+        vec![g],
+        vec![(open, data(96_000, 0.5)), (closed, data(96_000, 0.5))],
+        |_| {},
+    );
+    render(
+        &mut s,
+        &[on(0, 1, 60, 1.0), on(1000, 2, 62, 1.0), off(2000, 2, 62)],
+        3000,
+        64,
+        1,
+    );
+    let keys: Vec<u8> = s
+        .voices()
+        .iter()
+        .filter(|v| v.counts())
+        .map(|v| v.key)
+        .collect();
+    assert_eq!(
+        keys,
+        vec![62],
+        "the closed hat plays out; the open hat does not return"
+    );
     // a key that is not sounding (an older one) is let go: the sounding note stays
     let mut g = Group::new("g");
     g.polyphony = Polyphony::Mono;

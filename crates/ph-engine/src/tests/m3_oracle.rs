@@ -620,17 +620,31 @@ fn multi_out_ports_reach_their_inserts_and_live_equals_offline() {
         "{m2} {a2}"
     );
 
-    // live equals offline, with the routing changing mid-song (a plan swap)
+    // live equals offline, with the routing changing mid-song (a plan swap): unrouted, then
+    // the aux port to the muted insert, then to the unmuted one
+    let plain = multi_out_song(|_, _| {});
     let script = vec![
         (0, Act::T(TransportCommand::Play)),
         (30_720, Act::P(Arc::new(muted.clone()))),
         (71_680, Act::P(Arc::new(unity.clone()))),
     ];
-    let reference = run_offline(&unity, &script, frames, 256, 1);
+    let reference = run_offline(&plain, &script, frames, 256, 1);
+    // the swap itself works (a reused sampler keeps its extra outputs): the main note before
+    // it plays, the aux note while the muted routing is in place is silent
+    assert!(
+        (reference[0][12_000] - m0).abs() < 1e-4,
+        "{}",
+        reference[0][12_000]
+    );
+    assert!(
+        reference[0][60_000].abs() < 1e-4,
+        "the aux note is silenced after the swap: {}",
+        reference[0][60_000]
+    );
     for (block, workers) in [(64, 1), (1000, 2)] {
-        let off = run_offline(&unity, &script, frames, block, workers);
+        let off = run_offline(&plain, &script, frames, block, workers);
         assert_bits_eq(&reference, &off, &format!("offline block {block}"));
     }
-    let live = run_sim(&unity, &script, frames, 128, 512, 2);
+    let live = run_sim(&plain, &script, frames, 128, 512, 2);
     assert_bits_eq(&reference, &live, "live");
 }

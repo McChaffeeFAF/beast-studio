@@ -324,6 +324,38 @@ fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
         json!({ "channel": ch, "volume": 0.5 }),
     );
     assert_eq!(created(&s), 0, "no plugin was instantiated");
+    // the way `beast-studio-cli run` reaches the studio: through the agent interface, with
+    // reads, a mixer edit and a save of a project whose plugin state is already on disk
+    let state_file = dir.join("plugins/ph-test-synth.state");
+    let before = std::fs::read(&state_file).unwrap();
+    let agent = crate::Agent::new(
+        s.handle(),
+        Grants::fixed(Grant(vec![Scope::Full])),
+    );
+    for (tool, args) in [
+        ("run", json!({ "id": "project.get_settings", "params": {} })),
+        ("run", json!({ "id": "plugin.list", "params": {} })),
+        ("get_state", json!({ "view": "plugins" })),
+        ("get_state", json!({ "view": "overview" })),
+        (
+            "run",
+            json!({ "id": "mixer.set_volume", "params": { "insert": 0, "volume": 0.8 } }),
+        ),
+        ("run", json!({ "id": "file.save", "params": {} })),
+    ] {
+        let out = agent.call("claude", tool, args.clone());
+        assert!(!out.is_error, "{tool} {args}: {:?}", out.blocks);
+    }
+    assert_eq!(
+        created(&s),
+        0,
+        "the agent's reads, an edit and a save started no plugin"
+    );
+    assert_eq!(
+        std::fs::read(&state_file).unwrap(),
+        before,
+        "a save leaves the plugin's saved state alone"
+    );
     assert!(s.engine.plugins().is_empty());
     // the lazy plan is not a failure: no warning about the plugin channel
     assert!(

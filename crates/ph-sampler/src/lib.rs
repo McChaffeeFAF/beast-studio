@@ -545,6 +545,9 @@ impl HausSampler {
                         && v.held
                         && v.note_id == note_id
                         && plan.groups[v.group].polyphony != Polyphony::Poly
+                        // a one-shot (a drum hit) plays out: letting go of its key does not
+                        // bring an older one back
+                        && !plan.zones[v.zone].one_shot
                 });
                 if sounding
                     && let Some((k2, (vel2, _, id2))) = self

@@ -405,7 +405,7 @@ struct ZoneAdd {
     /// Zones to add. Each needs group (id), sample (a registry sample id, or a path relative
     /// to the instrument folder) and root_key; optional: keys [lo, hi] and velocity [lo, hi]
     /// (inclusive, 0..=127, default all), tune (semitones), fine (cents), volume_db, pan,
-    /// start, end, loop {mode forward|ping_pong, start, end, crossfade, on_release
+    /// start, end, loop {mode forward|ping_pong|backward, start, end, crossfade, on_release
     /// continue|exit} (frames of the file), reverse, trigger (attack|release), one_shot,
     /// release_decay_db, round_robin (position, 0-based), cc_conditions, crossfades.
     zones: Vec<Map<String, Value>>,

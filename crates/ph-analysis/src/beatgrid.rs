@@ -110,7 +110,9 @@ pub struct Drift {
     pub spread_bpm: f64,
     /// The spread as a percentage of the median window tempo.
     pub spread_pct: f64,
-    /// `steady`, `drifting` (a few percent) or `changing` (tempo steps or a free performance).
+    /// `steady`, `drifting` (a few percent) or `changing` (tempo steps or a free performance),
+    /// judged on the windows used; `unclear` when the audio has several windows but fewer
+    /// than two are reliable (no hits to compare).
     pub verdict: &'static str,
 }
 
@@ -632,8 +634,8 @@ fn drift_of(
         .collect();
     let windows_used = firm.len();
     firm.sort_by(f64::total_cmp);
-    // fewer than two judged windows say nothing about drift: steady (the skipped ones are
-    // listed with their reasons)
+    // fewer than two judged windows say nothing about drift (the skipped ones are listed
+    // with their reasons)
     let (spread, pct) = match (firm.first(), firm.last()) {
         (Some(lo), Some(hi)) if firm.len() >= 2 => {
             let median = firm[firm.len() / 2];
@@ -641,7 +643,10 @@ fn drift_of(
         }
         _ => (0.0, 0.0),
     };
-    let verdict = if pct < STEADY_PCT {
+    let verdict = if windows_used < 2 && windows.len() > 1 {
+        // nothing to compare: say so rather than call it steady
+        "unclear"
+    } else if pct < STEADY_PCT {
         "steady"
     } else if pct < DRIFT_PCT {
         "drifting"
@@ -851,6 +856,18 @@ mod tests {
     /// ramp), snare on beats 2 and 4, eighth-note hats, the first kick at `offset` s. Bars
     /// listed in `gaps` (seconds ranges) are drumless: a soft pad and a lone cymbal swell.
     fn drum_stem(bpm: f64, offset: f64, seconds: f64, gaps: &[(f64, f64)]) -> Vec<Vec<f32>> {
+        drum_stem_with(bpm, offset, seconds, gaps, 0.004)
+    }
+
+    /// [`drum_stem`] with the kick's attack ramp in seconds (a soft sub-bass kick ramps for
+    /// 10 ms or more).
+    fn drum_stem_with(
+        bpm: f64,
+        offset: f64,
+        seconds: f64,
+        gaps: &[(f64, f64)],
+        attack: f64,
+    ) -> Vec<Vec<f32>> {
         let n = (seconds * SR) as usize;
         let mut out = vec![0.0f32; n];
         let mut seed = 7u32;
@@ -878,7 +895,7 @@ mod tests {
                     let ts = i as f64 / SR;
                     let f = 48.0 + 102.0 * (-ts / 0.03).exp();
                     phase += std::f64::consts::TAU * f / SR;
-                    let att = (ts / 0.004).min(1.0);
+                    let att = (ts / attack).min(1.0);
                     out[s0 + i] += (0.9 * att * (-ts / 0.12).exp() * phase.sin()) as f32;
                 }
                 if k % 2 == 1 {
@@ -944,6 +961,37 @@ mod tests {
                 g.first_beat_s
             );
         }
+    }
+
+    #[test]
+    fn a_soft_kick_is_placed_at_its_attack_not_where_the_energy_peaks() {
+        // a kick that ramps in over 14 ms with the snare and hats laid on its beats: the
+        // detector's own onset (the fastest energy rise) sits well after the start
+        let offset = 0.012;
+        let a = drum_stem_with(115.0, offset, 40.0, &[], 0.014);
+        let raw = crate::tempo::onsets(&a, SR, 0.5);
+        // the detector's onsets against the true beats, over a stretch in the middle
+        let period = 60.0 / 115.0;
+        let lates: Vec<f64> = (8..24)
+            .filter_map(|k| {
+                let t = offset + k as f64 * period;
+                raw.iter()
+                    .map(|o| *o as f64 / SR - t)
+                    .find(|d| d.abs() < 0.1)
+            })
+            .map(|d| d * 1000.0)
+            .collect();
+        let late_ms = lates.iter().sum::<f64>() / lates.len() as f64;
+        let g = analyze(&a, SR, 4, false).unwrap();
+        assert!(
+            (g.first_beat_s - offset).abs() < 0.002,
+            "first beat {} against the true {offset}",
+            g.first_beat_s
+        );
+        assert!(
+            late_ms > 3.0,
+            "the detector's onset is late ({late_ms:.1} ms): the grid corrects it"
+        );
     }
 
     #[test]
@@ -1015,7 +1063,8 @@ mod tests {
             100.0,
         )];
         let g = analyze(&silent, SR, 4, false).unwrap();
-        assert_eq!(g.drift.verdict, "steady", "{:?}", g.drift);
+        // with next to nothing to compare, the verdict says so instead of "steady"
+        assert_eq!(g.drift.verdict, "unclear", "{:?}", g.drift);
         assert!(
             g.drift
                 .windows
