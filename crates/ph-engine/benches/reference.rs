@@ -19,6 +19,10 @@
 //! preload) playing 64-note chords every bar, voice limit 64 (older voices are stolen with
 //! fades).
 //!
+//! M3/T8: the same piano with controller lanes (CC1, CC11, CC64 and pitch bend, a ramped point
+//! every 1/32 beat for the four bars, 2048 points) under the notes: the cost of generating the
+//! lane events block by block, against the piano alone.
+//!
 //! `cargo bench -p ph-engine` prints the DSP load (all cores, and one thread), then runs
 //! the criterion benchmarks.
 
@@ -253,8 +257,9 @@ fn automated_project() -> Project {
     e.finish().0
 }
 
-/// The reference project plus a 64-voice streamed piano (M3 criterion 6).
-fn piano_project() -> Project {
+/// The reference project plus a 64-voice streamed piano (M3 criterion 6); `lanes` adds
+/// dense controller lanes on the piano channel (M3/T8).
+fn piano_project(lanes: bool) -> Project {
     let mut e = Edit::new(&reference_project());
     let mut inst = HausInstrument::new("Bench Piano");
     inst.settings.voice_limit = 64;
@@ -295,6 +300,34 @@ fn piano_project() -> Project {
                 NoteSpec::new(key, bar * 4 * PPQ + n * 15, 4 * PPQ - n * 15),
             )
             .unwrap();
+        }
+    }
+    if lanes {
+        // four lanes, a smooth point every 30 ticks over the 4 bars (16 beats)
+        for (lane, controller) in [
+            Controller::Cc(1),
+            Controller::Cc(11),
+            Controller::Cc(64),
+            Controller::PitchBend,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for i in 0..(16 * PPQ / 30) {
+                let phase = (i as f64 / 24.0 + lane as f64).sin() * 0.5 + 0.5;
+                e.add_cc_point(
+                    pat,
+                    ch,
+                    CcPointSpec {
+                        controller,
+                        tick: i * 30,
+                        value: phase,
+                        curve: CurveKind::Linear,
+                        tension: 0.0,
+                    },
+                )
+                .unwrap();
+            }
         }
     }
     e.add_clip(1, pat, 0).unwrap();
@@ -378,6 +411,7 @@ enum Load {
     Audio,
     AudioAutomation,
     Piano,
+    PianoLanes,
 }
 
 fn engine(threads: usize, load: Load) -> (Engine, ph_engine::SimulatedDevice) {
@@ -395,33 +429,88 @@ fn engine(threads: usize, load: Load) -> (Engine, ph_engine::SimulatedDevice) {
         Load::Reference => reference_project(),
         Load::Audio => audio_project(),
         Load::AudioAutomation => automated_project(),
-        Load::Piano => piano_project(),
+        Load::Piano => piano_project(false),
+        Load::PianoLanes => piano_project(true),
     };
     engine.set_project(Arc::new(project)).unwrap();
     engine.transport(TransportCommand::Play);
     // warm up: voices sounding, caches hot
-    for _ in 0..200 {
+    let trace = std::env::var_os("PH_PERF_TRACE").is_some();
+    let mut warm = Vec::new();
+    for _ in 0..WARMUP_BLOCKS {
+        let t = Instant::now();
         dev.pull(BUFFER as usize);
+        warm.push(t.elapsed().as_secs_f64());
+    }
+    if trace {
+        let budget = BUFFER as f64 / SR as f64;
+        let first: Vec<String> = warm
+            .iter()
+            .take(6)
+            .map(|t| format!("{:.0}%", t / budget * 100.0))
+            .collect();
+        eprintln!("  warm-up blocks 0-5: {}", first.join(" "));
     }
     (engine, dev)
 }
 
-/// Block times over `blocks` callbacks, in seconds.
-fn block_times(threads: usize, blocks: usize, load: Load) -> Vec<f64> {
+/// Blocks pulled before measuring.
+const WARMUP_BLOCKS: usize = 200;
+
+/// `PH_PERF_TRACE=1`: the worst blocks of a run, with where in the song they fall.
+fn trace_worst(times: &[f64]) {
+    if std::env::var_os("PH_PERF_TRACE").is_none() {
+        return;
+    }
+    let budget = BUFFER as f64 / SR as f64;
+    let mut idx: Vec<usize> = (0..times.len()).collect();
+    idx.sort_by(|a, b| times[*b].total_cmp(&times[*a]));
+    let rows: Vec<String> = idx
+        .iter()
+        .take(8)
+        .map(|&i| {
+            let at = (WARMUP_BLOCKS + i) as f64 * BUFFER as f64 / SR as f64;
+            format!("{:.0}% @{at:.2}s", times[i] / budget * 100.0)
+        })
+        .collect();
+    eprintln!("  worst blocks: {}", rows.join(", "));
+}
+
+/// Block times over `blocks` callbacks, in seconds: with the simulated device's wait for the
+/// prefetch thread taken off, and as measured (`raw`).
+///
+/// The simulated device waits for the prefetch thread when a block is not loaded yet (so the
+/// oracle tests compare equal data); that wait is the simulation's, not the audio thread's
+/// work. It is summed over every thread that waited, so on all cores it can exceed the
+/// block's wall time and the adjusted time is clamped at 0: the adjusted all-cores figures
+/// are a lower bound, the raw ones an upper bound, and with one thread (where only the
+/// pulling thread waits) the adjustment is exact.
+fn block_times(threads: usize, blocks: usize, load: Load) -> (Vec<f64>, Vec<f64>) {
     let (engine, mut dev) = engine(threads, load);
-    let times = (0..blocks)
+    let trace = std::env::var_os("PH_PERF_TRACE").is_some();
+    let mut raw: Vec<f64> = Vec::new();
+    let times: Vec<f64> = (0..blocks)
         .map(|_| {
+            let w0 = ph_engine::sim_wait_nanos();
             let t = Instant::now();
             let b = dev.pull(BUFFER as usize);
             let dt = t.elapsed().as_secs_f64();
             std::hint::black_box(&b);
-            dt
+            let waited = (ph_engine::sim_wait_nanos() - w0) as f64 * 1e-9;
+            raw.push(dt);
+            (dt - waited).max(0.0)
         })
         .collect();
     let st = engine.stats();
     assert!(st.warnings.is_empty(), "{:?}", st.warnings);
     assert_eq!(st.underruns, 0, "streaming fell behind");
-    times
+    if trace {
+        let budget = BUFFER as f64 / SR as f64;
+        let worst_raw = raw.iter().copied().fold(0.0, f64::max) / budget * 100.0;
+        eprintln!("  worst block before taking the prefetch wait off: {worst_raw:.0}%");
+    }
+    trace_worst(&times);
+    (times, raw)
 }
 
 /// Mean, median and worst DSP load (block time / buffer duration).
@@ -449,15 +538,22 @@ fn perf_json(path: &str) {
         ("automation_one_thread", 1, Load::AudioAutomation),
         ("piano_all_cores", 0, Load::Piano),
         ("piano_one_thread", 1, Load::Piano),
+        ("piano_lanes_all_cores", 0, Load::PianoLanes),
+        ("piano_lanes_one_thread", 1, Load::PianoLanes),
     ] {
         let mut means = Vec::new();
         let mut medians = Vec::new();
         let mut worsts = Vec::new();
+        let (mut raw_means, mut raw_worsts) = (Vec::new(), Vec::new());
         for _ in 0..5 {
-            let (mean, median, worst) = loads(&block_times(threads, 2000, load));
+            let (adjusted, raw) = block_times(threads, 2000, load);
+            let (mean, median, worst) = loads(&adjusted);
+            let (raw_mean, _, raw_worst) = loads(&raw);
             means.push(mean);
             medians.push(median);
             worsts.push(worst);
+            raw_means.push(raw_mean);
+            raw_worsts.push(raw_worst);
         }
         let mid = |v: &mut Vec<f64>| {
             v.sort_by(f64::total_cmp);
@@ -466,10 +562,14 @@ fn perf_json(path: &str) {
         fields.push(format!(
             "  \"{label}_dsp_load_mean_pct\": {:.2},
   \"{label}_dsp_load_median_pct\": {:.2},
-  \"{label}_dsp_load_worst_pct\": {:.2}",
+  \"{label}_dsp_load_worst_pct\": {:.2},
+  \"{label}_dsp_load_raw_mean_pct\": {:.2},
+  \"{label}_dsp_load_raw_worst_pct\": {:.2}",
             mid(&mut means),
             mid(&mut medians),
-            mid(&mut worsts)
+            mid(&mut worsts),
+            mid(&mut raw_means),
+            mid(&mut raw_worsts)
         ));
     }
     let json = format!(
@@ -510,13 +610,27 @@ fn bench(c: &mut Criterion) {
         ),
         ("all cores, + 64-voice streamed piano", 0, Load::Piano),
         ("one thread, + 64-voice streamed piano", 1, Load::Piano),
+        (
+            "all cores, + piano with controller lanes",
+            0,
+            Load::PianoLanes,
+        ),
+        (
+            "one thread, + piano with controller lanes",
+            1,
+            Load::PianoLanes,
+        ),
     ] {
-        let (mean, median, worst) = loads(&block_times(threads, 2000, load));
+        let (adjusted, raw) = block_times(threads, 2000, load);
+        let (mean, median, worst) = loads(&adjusted);
+        let (raw_mean, _, raw_worst) = loads(&raw);
         println!(
-            "reference project, 48 kHz / {BUFFER} frames, {label}: DSP load {:.1}% mean, {:.1}% median, {:.1}% worst block",
+            "reference project, 48 kHz / {BUFFER} frames, {label}: DSP load {:.1}% mean, {:.1}% median, {:.1}% worst block (as measured: {:.1}% mean, {:.1}% worst)",
             mean * 100.0,
             median * 100.0,
-            worst * 100.0
+            worst * 100.0,
+            raw_mean * 100.0,
+            raw_worst * 100.0
         );
     }
     let mut g = c.benchmark_group("reference_project_block_256");
@@ -529,6 +643,8 @@ fn bench(c: &mut Criterion) {
         ("automation_one_thread", 1, Load::AudioAutomation),
         ("piano_all_cores", 0, Load::Piano),
         ("piano_one_thread", 1, Load::Piano),
+        ("piano_lanes_all_cores", 0, Load::PianoLanes),
+        ("piano_lanes_one_thread", 1, Load::PianoLanes),
     ] {
         let (_engine, mut dev) = engine(threads, load);
         g.bench_function(label, |b| b.iter(|| dev.pull(BUFFER as usize)));

@@ -62,20 +62,20 @@ opcode onto; the importer reports it, and a model change is needed to support it
 | `sw_vel` | §4.4 | skip | | | reported | `opcodes::leftover` |
 | CC conditions `loccN/hiccN`, HD CCs, bend, channel aftertouch | §4.5 | must | `loccN`/`hiccN`, `lohdccN`/`hihdccN` (CC 0–127) | | bend and aftertouch conditions, extended-CC conditions (model gap, reported) | F-SFZ-07 |
 | Poly aftertouch, program, bpm, timer conditions | §4.5 | skip | | | reported | `opcodes::leftover` |
-| `set_ccN`, sustain opcodes | §4.5 | must | | `set_ccN`/`set_hdccN` kept in `extra["sfz.control"]` (model gap: no initial controller values) | `sustain_sw=off`, `sustain_cc`, `sustain_lo` (model gap, reported) | F-SFZ-07 |
+| `set_ccN`, sustain opcodes | §4.5 | must | 2026-11-29 (M3/T8): `set_ccN` (0-127) and `set_hdccN` (0-1) start the controller at that value (`settings.initial_cc`, also kept in `extra["sfz.control"]`); a reset returns to it | | `sustain_sw=off`, `sustain_cc`, `sustain_lo` (model gap, reported) | F-SFZ-07 (sound checked at CC 1 = 64); ph-sampler `initial_controller_values_start_and_reset_the_controllers` |
 | CC-triggered regions `on_loccN/on_hiccN` | §4.6 | must | | | regions skipped and reported (model gap: zones trigger from notes only) | `region` mapper |
 | Extended CCs 128, 129, 131, 133, 135, 136 | §4.7 | must | as modulation sources: 128 bend, 129 aftertouch, 130 poly pressure, 131 velocity, 135 random | 133 (key) and 136 (bipolar random) through the nearest source (reported) | others (reported) | `cc_source` |
 | `offset`, `offset_random`, `offset_onccN`, `end` | §5 | must | 2026-11-05 (`end` inclusive; `end=0`/`-1` regions skipped) | | | F-SFZ-08 (sound checked) |
 | `delay`, `delay_random` | §5 | must | | `delay` added to the amp envelope's delay (reported) | `delay_random` (model gap, reported) | `region` mapper |
 | `direction=reverse` | §5 | must | 2026-11-05 | | | F-SFZ-08 (sound checked) |
-| `count`, sync/beats opcodes, `sample_fadeout` | §5 | approx / skip | | `count` as one-shot | sync/beats, `sample_fadeout` (reported) | |
+| `count`, sync/beats opcodes, `sample_fadeout` | §5 | approx / skip | | `count` as one-shot | sync/beats, `sample_fadeout` (reported) | `region` mapper (reported leftovers) |
 | Loop modes, `loop_start/end`, file loop default, ARIA whole-sample rule | §5.1 | must | 2026-11-05 (`smpl` loop default; `loop_sustain` = loop exits at note-off) | loops reaching outside the played range are cut to fit (reported) | | F-SFZ-08 (sound checked) |
-| `loop_type` (alternate, backward), `loop_crossfade` | §5.1 | must | `alternate` (ping-pong), `loop_crossfade` (seconds to frames) | `backward` as forward (reported) | | F-SFZ-08 (sound checked) |
+| `loop_type` (alternate, backward), `loop_crossfade` | §5.1 | must | `alternate` (ping-pong), `backward` (2026-11-29, M3/T8: forward to the loop end, then the loop region backwards), `loop_crossfade` (seconds to frames) | | | F-SFZ-08 (sound checked); ph-sampler `loop_crossfade_is_continuous_and_loops_turn_and_exit` |
 | `volume`, `amplitude`, `pan`, `width`, `position`, `output` | §6 | must | `volume`, `amplitude`, per-level volumes/amplitudes (summed in dB), `pan`, `output` (0–15) | | `width`, `position` (model gap, reported) | F-SFZ-01, F-SFZ-02 |
 | Velocity curve: `amp_veltrack`, `amp_velcurve_N`, `amp_random`, `amp_keytrack` | §6 | must | `amp_random`, `amp_keytrack` (+ `amp_keycenter`) as modulation routes | `amp_veltrack`, `amp_velcurve_N`: the sampler's own velocity response (reported) | | F-SFZ-03 (sound checked) |
 | CC gain/pan/amplitude modulation with `_curveccN` | §6 | must | `gain_onccN`, `pan_onccN` with `_curveccN` | | `amplitude_onccN` (model gap: no linear-gain route, reported) | F-SFZ-14 (sound checked at controller 0 only) |
 | `_smoothccN`, `_stepccN` | §6 | skip | | | reported | `opcodes::leftover` |
-| Crossfades key / velocity / CC with `gain` and `power` curves | §6.1 | must | velocity and CC (0–127) crossfades, both curves | overlapping ranges put in order (reported) | key crossfades (model gap, reported) | F-SFZ-03, F-SFZ-07 (sound checked; 07 at controller 0: `set_cc1` is a model gap) |
+| Crossfades key / velocity / CC with `gain` and `power` curves | §6.1 | must | velocity and CC (0–127) crossfades, both curves | overlapping ranges put in order (reported) | key crossfades (model gap, reported) | F-SFZ-03, F-SFZ-07 (sound checked; 07 with CC 1 starting at 64 from `set_cc1`) |
 | Pitch: keycenter, keytrack, tune, transpose, veltrack, random, bend range | §7 | must | all (keytrack ≠ 100 and veltrack/random as routes; bend range instrument-wide) | regions with different bend ranges share the first (reported) | | F-SFZ-01 |
 | `pitch_onccN` | §7 | must | 2026-11-05 (route) | | | `region` mapper |
 | `ampeg_*` DAHDSR and `vel2*` | §8.1 | must | DAHDSR (group amp envelope) | | `vel2*`, `ampeg_start` (model gap, reported) | F-SFZ-09 (sound checked) |
@@ -214,7 +214,7 @@ and the attack rises (08).
 | 0x40 variant and plist blocks 0x0A/0x0B | §1.3 | data | 0x0A/0x0B kept as hex in `extra["exs.block.*"]`; the 0x40 flag read as standard (reported) | | types 5, 7, 8 skipped, others listed as unknown | F-EXS-10 |
 | Instrument block counts cross-check | §2 | must | 2026-11-05 (mismatches reported) | | | F-EXS-01 |
 | Zone mapping, tunes, volume, pan, pitch off, reverse, one-shot | §3 | must | 2026-11-05 (option bits per the two-source reading; pitch off as a fixed-pitch route; object-id sample fallback) | pan: ±50 scale unless a value beyond ±50 shows the −64…63 one (disputed; reported) | | F-EXS-04, F-EXS-10 |
-| Zone loops (direction, crossfade, play-to-end) | §3 | must | forward, ping-pong, crossfade ms → frames, play-to-end (loop exits), loop off with points | backward loops play forward; linear crossfades use the sampler's curve (reported) | loop tune (reported) | F-EXS-05 (sound checked) |
+| Zone loops (direction, crossfade, play-to-end) | §3 | must | forward, ping-pong, backward (2026-11-29, M3/T8), crossfade ms → frames, play-to-end (loop exits), loop off with points | linear crossfades use the sampler's curve (reported) | loop tune (reported) | F-EXS-05 (sound checked) |
 | Zone output assignment | §3 | must | 2026-11-05 (option bit 6 → group output) | | | F-EXS-04 |
 | Groups: volume, pan, polyphony, exclusive, limits, mute | §4 | must | volume, pan, polyphony, velocity/key limits (zones clipped, zones outside dropped) | exclusive groups share one one-voice group; mute as −144 dB (reported) | fixed sample select, release-trigger time (reported) | F-EXS-06 |
 | Release-trigger groups | §4 | must | 2026-11-05 | release-trigger decay at 3 dB/s (reported) | | F-EXS-06 |
@@ -230,6 +230,29 @@ and the attack rises (08).
 | Parameters: filter 2, LFOs, glide, velocity curve, random pitch, crossfade | §6 | approx | | | kept as data in `extra["exs.params"]` (reported when set) | F-EXS-08 |
 | Modulation matrix | §6 | data | kept in `extra["exs.params"]` | | not mapped (enumerations undocumented) | F-EXS-08 |
 | Malformed input never panics | §1 | must | 2026-11-05 | | | `malformed_files_are_refused_never_panic`, `fuzz_exs`, `fuzz_exs_mutated` |
+
+## Known gaps (after M3)
+
+What the importers read but the Beast Sampler model does not play yet (M3/T8, 2026-11-29). Each is reported on import, never dropped silently; the rows above name the opcode or chunk. Moved to a later milestone unless a library the owner uses needs it sooner.
+
+**Cheap ones done in M3/T8:** initial controller values (`set_ccN`, `settings.initial_cc`, also settable with `sampler.set`), backward loops (SFZ `loop_type=backward`, EXS backward direction), and mono and legato groups returning to a key that is still held.
+
+**Playing and triggering:**
+- CC-triggered regions (SFZ `on_loccN`, DecentSampler `onLoCCN`): zones trigger from notes only.
+- `first` and `legato` triggers, and DecentSampler `previousNotes` and `legatoInterval`: they play as attack.
+- Bend and aftertouch conditions on zones, extended-CC (above 127) conditions, `sustain_sw`, `sustain_cc` and `sustain_lo`, `note_polyphony`, `delay_random`.
+- Key crossfades (SFZ), and `amplitude_onccN` (no linear-gain modulation route).
+- SF2 velocity substitution, and the default modulators for vibrato depth by pressure and by mod wheel.
+
+**Sound shaping:**
+- Multi-point (flex) envelopes (SFZ `egN_*`), `ampeg_start`, `vel2*`, and LFO phase and amplitude targets.
+- Group EQ from SFZ `eqN_*` (kept as data), effects on aux buses, and DecentSampler outputs 2-8 (they play on the main output).
+- `width` and `position` (SFZ), loop tune (EXS), the EXS modulation matrix and second filter, and EXS compressed (CAF/AAC) samples.
+
+**Routing:**
+- Multi-out (M3/T8): the built-in sampler's group outputs reach their own mixer inserts. **Hosted plugins' extra output ports are not routed:** the plan reads only a plugin's main output.
+
+**Scripts and panels (M3b):** Luau scripts, the KSP layer, instrument controls and skins. DecentSampler `<ui>` data and SFZ labels are kept in the instrument, reported as "not run yet".
 
 ## Formats from other importers
 

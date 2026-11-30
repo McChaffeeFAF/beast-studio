@@ -164,6 +164,13 @@ pub fn set(project: &mut Project, path: ObjectPath, value: Option<&Value>) -> Mo
                 if ch.insert.0 as usize > MIXER_INSERTS {
                     return invalid(format!("no insert {}", ch.insert));
                 }
+                if let Some((port, to)) = ch
+                    .outputs
+                    .iter()
+                    .find(|(p, to)| **p >= MAX_OUTPUT_BUSES || to.0 as usize > MIXER_INSERTS)
+                {
+                    return invalid(format!("output port {port} routed to no insert {to}"));
+                }
                 if let InstrumentSpec::MultiSampler {
                     instrument: Some(i),
                     ..
@@ -763,6 +770,7 @@ impl Edit {
             pan: 0.0,
             muted: false,
             insert: InsertId(0),
+            outputs: Default::default(),
         };
         self.put_typed(ObjectPath::Channel(id), Some(&ch))?;
         let mut order = (*self.work.channel_order).clone();

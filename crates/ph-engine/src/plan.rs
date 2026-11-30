@@ -144,6 +144,9 @@ pub(crate) struct Preview {
 pub(crate) struct ChannelState {
     pub proc: Option<Box<dyn Processor>>,
     pub out: [Vec<f32>; 2],
+    /// The extra stereo outputs of a multi-out instrument (ports 1 and up, M3/T8), with the
+    /// strip gain ramps each one has (the channel strip applies to every port alike).
+    pub extra: Vec<ExtraOut>,
     pub events: Vec<Event>,
     pub active: Vec<Active>,
     pub preview: Vec<Preview>,
@@ -158,6 +161,12 @@ pub(crate) struct ChannelState {
     /// Voice-limit parameter and its value before overload shedding lowered it.
     pub poly: Option<ParamId>,
     pub poly_saved: Option<f64>,
+}
+
+/// One extra output port of a multi-out channel instrument.
+pub(crate) struct ExtraOut {
+    pub out: [Vec<f32>; 2],
+    pub ramp: [Ramp; 2],
 }
 
 /// Audio-thread state of a mixer insert's bus (not its effects).
@@ -244,6 +253,9 @@ pub(crate) struct Edge {
     pub gain: f32,
     /// Send-level automation (index into [`Plan::autos`]).
     pub auto: Option<usize>,
+    /// Which output port of the source node: 0 = its main output; 1 and up are the extra
+    /// outputs of a multi-out channel instrument (M3/T8).
+    pub port: u8,
 }
 
 pub(crate) struct Node {
@@ -472,6 +484,8 @@ pub(crate) struct ChannelShadow {
     pub identity: Option<String>,
     pub params: BTreeMap<String, f64>,
     pub desc: Option<Arc<NodeDescriptor>>,
+    /// Extra output ports the channel's instrument has (multi-out, M3/T8).
+    pub extra_ports: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -739,9 +753,28 @@ fn new_channel_state(proc: Option<Box<dyn Processor>>, n: usize, gain: [f32; 2])
     let poly = proc
         .as_ref()
         .and_then(|p| p.descriptor().param_id("polyphony"));
+    // extra stereo outputs of a built-in multi-out instrument (a plugin's ports are not
+    // routed; its main output is all the plan reads)
+    let extra = proc
+        .as_ref()
+        .filter(|p| p.descriptor().id == ph_sampler::ID)
+        .map(|p| {
+            p.descriptor()
+                .audio_outputs
+                .iter()
+                .skip(1)
+                .take(ph_core::MAX_OUTPUT_BUSES as usize - 1)
+                .map(|_| ExtraOut {
+                    out: zeros(n),
+                    ramp: [Ramp::new(gain[0]), Ramp::new(gain[1])],
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     ChannelState {
         proc,
         out: zeros(n),
+        extra,
         events: Vec::with_capacity(EVENT_CAP),
         active: Vec::with_capacity(ACTIVE_CAP),
         preview: Vec::with_capacity(PREVIEW_CAP),
@@ -833,7 +866,17 @@ pub(crate) fn compile(
     // ---- inserts in use: fed by a channel, transitively through sends/routing
     let mut used = vec![false; n_inserts];
     used[0] = true;
+    // extra output ports of multi-out instruments feed their own inserts (M3/T8)
+    let out_target = |c: &ph_core::Channel, port: u32| -> u16 {
+        match c.outputs.get(&port) {
+            Some(i) if (i.0 as usize) < n_inserts => i.0 as u16,
+            _ => target(c),
+        }
+    };
     let mut stack: Vec<usize> = chans.iter().map(|c| target(c) as usize).collect();
+    for c in &chans {
+        stack.extend(c.outputs.keys().map(|p| out_target(c, *p) as usize));
+    }
     while let Some(i) = stack.pop() {
         if used[i] {
             continue;
@@ -1030,6 +1073,12 @@ pub(crate) fn compile(
                     let desc = proc.as_ref().map(|p| Arc::new(p.descriptor().clone()));
                     (Some(Box::new(new_channel_state(proc, n, gain))), desc)
                 };
+                let extra_ports = desc.as_ref().filter(|d| d.id == ph_sampler::ID).map(|d| {
+                    d.audio_outputs
+                        .len()
+                        .saturating_sub(1)
+                        .min(ph_core::MAX_OUTPUT_BUSES as usize - 1)
+                });
                 shadow.channels.insert(
                     ch.id,
                     ChannelShadow {
@@ -1037,6 +1086,7 @@ pub(crate) fn compile(
                         identity,
                         params: ps,
                         desc,
+                        extra_ports,
                     },
                 );
                 let stat = board.push(ch.name.clone(), Some(ObjectPath::Channel(ch.id)));
@@ -1109,13 +1159,33 @@ pub(crate) fn compile(
                         src: c,
                         gain: 1.0,
                         auto: None,
+                        port: 0,
                     })
                     .collect();
+                // the extra outputs of multi-out channels, by channel then port
+                for (c, ch) in chans.iter().enumerate() {
+                    let ports = shadow
+                        .channels
+                        .get(&ch.id)
+                        .and_then(|s| s.extra_ports)
+                        .unwrap_or(0);
+                    for port in 1..=ports {
+                        if out_target(ch, port as u32) == *x {
+                            inputs.push(Edge {
+                                src: c,
+                                gain: 1.0,
+                                auto: None,
+                                port: port as u8,
+                            });
+                        }
+                    }
+                }
                 if *x == 0 {
                     inputs.extend((n_ch..n_ch + n_tr).map(|src| Edge {
                         src,
                         gain: 1.0,
                         auto: None,
+                        port: 0,
                     }));
                 }
                 for (y, g, is_send) in ins_inputs.get(x).into_iter().flatten() {
@@ -1130,6 +1200,7 @@ pub(crate) fn compile(
                                 })
                             })
                             .flatten(),
+                        port: 0,
                     });
                 }
                 let edge_ramps: Vec<Ramp> = inputs.iter().map(|e| Ramp::new(e.gain)).collect();

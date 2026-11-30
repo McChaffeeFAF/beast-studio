@@ -450,6 +450,58 @@ fn channel_menu(
                 }
             });
         });
+        // a multi-out Beast Sampler instrument: each extra output port to its own insert
+        let extra_ports = match &ch.instrument {
+            ph_core::InstrumentSpec::MultiSampler {
+                instrument: Some(i),
+                ..
+            } => core
+                .project
+                .instruments
+                .get(i)
+                .map_or(0, |i| i.max_output()),
+            _ => 0,
+        };
+        for port in 1..=extra_ports.min(ph_core::MAX_OUTPUT_BUSES - 1) {
+            let routed = ch.outputs.get(&port).map(|i| i.0);
+            let title = match routed {
+                Some(i) => format!("Output {} to insert {i}", port + 1),
+                None => format!("Output {} (follows the channel)", port + 1),
+            };
+            ui.menu_button(title, |ui| {
+                ui.set_max_height(300.0);
+                ui.set_max_width(widgets::MENU_W);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if ui
+                        .add(egui::Button::selectable(
+                            routed.is_none(),
+                            "Follow the channel's insert",
+                        ))
+                        .clicked()
+                    {
+                        core.send(mapping::channel_output(ch.id, port, None));
+                        ui.close();
+                    }
+                    for i in 0..=32u32 {
+                        let name = core
+                            .project
+                            .mixer
+                            .get(i as usize)
+                            .map_or(String::new(), |m| m.name.clone());
+                        if ui
+                            .add(
+                                egui::Button::selectable(routed == Some(i), format!("{i}  {name}"))
+                                    .truncate(),
+                            )
+                            .clicked()
+                        {
+                            core.send(mapping::channel_output(ch.id, port, Some(i)));
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
         if menu_item(ui, "Open in piano roll", "").clicked() {
             core.panel_requests
                 .push((PanelId::PianoRoll, PanelAction::Open));

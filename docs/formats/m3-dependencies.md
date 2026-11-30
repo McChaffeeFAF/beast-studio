@@ -60,3 +60,10 @@ a steady tone). Nothing is committed and no crate was added.
 
 - `cargo deny check` passes with the M3/T0 tree (no new crates).
 - Licences above are from `cargo metadata` on this tree (2026-11-05).
+
+## Added later in M3 (T12 and maintenance)
+
+| need | crate | version in `Cargo.lock` | licence | `deny.toml` | used by | notes |
+|---|---|---|---|---|---|---|
+| Ogg Vorbis export | `vorbis_rs` (with `aotuv_lancer_vorbis_sys`, `ogg_next_sys`, built by `cc`) | 0.5.6 | BSD-3-Clause | allowed | `ph-formats::encode` | Bindings to libvorbis (aoTuV). The C source is compiled by the build script, so a C compiler is needed, as it already is for the plugin host's shim. Decoding stays with `symphonia`. |
+| MCP server | `rmcp` | 3.11 | Apache-2.0 | allowed | `ph-control`, `ph-cli` | Updated for the RUSTSEC fixes (maintenance, not a new dependency). |

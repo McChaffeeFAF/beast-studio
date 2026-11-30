@@ -34,8 +34,9 @@
 //!
 //! Output port 0 is the main stereo output. A group with `output: n` (n ≥ 1) plays into port
 //! `n` (named `out <n + 1>`); the descriptor lists ports up to the highest bus a group uses.
-//! A host that passes fewer ports than that (the engine passes only port 0, until the
-//! mixer routes extra outputs, M3/T8) gets those buses mixed into port 0, so nothing is lost.
+//! The engine passes every port and routes each to a mixer insert (`Channel.outputs`, M3/T8);
+//! a host that passes fewer ports than that gets those buses mixed into port 0, so nothing
+//! is lost.
 
 pub mod effects;
 pub mod env;
@@ -177,8 +178,9 @@ pub struct HausSampler {
     rng: Rng,
     ctl: Controls,
     articulation: usize,
-    /// Per key: (velocity, frame it started) while held, for release triggers.
-    held: [Option<(f32, u64)>; 128],
+    /// Per key: (velocity, frame it started, note id) while held, for release triggers and
+    /// for a mono or legato group's return to a key still down.
+    held: [Option<(f32, u64, u32)>; 128],
     /// Frames since the last reset.
     clock: u64,
     /// Per group, the round-robin position of the note being triggered (`u32::MAX` = not
@@ -227,7 +229,18 @@ impl HausSampler {
             scratch: Box::new([]),
         };
         s.sync_params();
+        s.reset_controllers();
         s
+    }
+
+    /// Controllers, bend and pressure back to the instrument's starting values.
+    fn reset_controllers(&mut self) {
+        self.ctl.cc = [0.0; 128];
+        for &(c, v) in &self.plan.initial_cc {
+            self.ctl.cc[c as usize] = v;
+        }
+        self.ctl.bend = 0.0;
+        self.ctl.aftertouch = 0.0;
     }
 
     pub fn plan(&self) -> &Plan {
@@ -286,9 +299,7 @@ impl HausSampler {
         self.pool.reset();
         self.rr.reset();
         self.rng.reset();
-        self.ctl.cc = [0.0; 128];
-        self.ctl.bend = 0.0;
-        self.ctl.aftertouch = 0.0;
+        self.reset_controllers();
         self.held = [None; 128];
         self.articulation = self.plan.default_articulation;
         self.clock = 0;
@@ -306,6 +317,7 @@ impl HausSampler {
         fine: f32,
         trigger: ZoneTrigger,
         held_seconds: f64,
+        mono_only: bool,
     ) {
         let vel7 = midi_velocity(velocity);
         self.rr_pos.fill(u32::MAX);
@@ -333,6 +345,10 @@ impl HausSampler {
             }
             let gi = z.group;
             let g = &plan.groups[gi];
+            // a return to a held key moves only the mono and legato groups' voices
+            if mono_only && g.polyphony == Polyphony::Poly {
+                continue;
+            }
             if let Some(p) = z.round_robin {
                 if self.rr_pos[gi] == u32::MAX {
                     self.rr_pos[gi] = self.rr.advance(gi, g.rr_len, g.round_robin, &mut self.rng);
@@ -506,7 +522,7 @@ impl HausSampler {
                     return;
                 }
                 if let Some(h) = self.held.get_mut(key as usize) {
-                    *h = Some((velocity, self.clock + e.frame as u64));
+                    *h = Some((velocity, self.clock + e.frame as u64, note_id));
                 }
                 self.start_note(
                     note_id,
@@ -516,16 +532,57 @@ impl HausSampler {
                     fine_pitch,
                     ZoneTrigger::Attack,
                     0.0,
+                    false,
                 );
             }
             EventKind::NoteOff { note_id, key, .. } => {
                 let plan = self.plan.clone();
-                self.pool.release(&plan, note_id);
-                if let Some((velocity, t0)) = self.held.get_mut(key as usize).and_then(|h| h.take())
+                let leaving = self.held.get_mut(key as usize).and_then(|h| h.take());
+                // mono and legato groups: letting go of the sounding key while an earlier one
+                // is still down returns to that key (a retrigger for mono, a glide for
+                // legato), and the voices it moves are no longer this note's to release
+                let sounding = self.pool.voices.iter().any(|v| {
+                    v.counts()
+                        && v.held
+                        && v.note_id == note_id
+                        && plan.groups[v.group].polyphony != Polyphony::Poly
+                        // a one-shot (a drum hit) plays out: letting go of its key does not
+                        // bring an older one back
+                        && !plan.zones[v.zone].one_shot
+                });
+                if sounding
+                    && let Some((k2, (vel2, _, id2))) = self
+                        .held
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, h)| h.map(|h| (k, h)))
+                        .max_by_key(|(_, h)| h.1)
                 {
+                    self.start_note(
+                        id2,
+                        k2 as u8,
+                        vel2,
+                        0.0,
+                        0.0,
+                        ZoneTrigger::Attack,
+                        0.0,
+                        true,
+                    );
+                }
+                self.pool.release(&plan, note_id);
+                if let Some((velocity, t0, _)) = leaving {
                     let held =
                         (self.clock + e.frame as u64).saturating_sub(t0) as f64 / self.sample_rate;
-                    self.start_note(note_id, key, velocity, 0.0, 0.0, ZoneTrigger::Release, held);
+                    self.start_note(
+                        note_id,
+                        key,
+                        velocity,
+                        0.0,
+                        0.0,
+                        ZoneTrigger::Release,
+                        held,
+                        false,
+                    );
                 }
             }
             EventKind::AllNotesOff => self.clear(),

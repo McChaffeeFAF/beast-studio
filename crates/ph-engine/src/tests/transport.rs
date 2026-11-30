@@ -246,6 +246,7 @@ fn stats_warn_about_unplayable_instruments_and_effects() {
             pan: 0.0,
             muted: false,
             insert: InsertId(0),
+            outputs: Default::default(),
         };
         p.channels = Arc::new([(id, c.clone())].into_iter().collect());
         p.channel_order = Arc::new(vec![id]);

@@ -38,6 +38,18 @@ pub const STREAM_MIN_SECONDS: f64 = 10.0;
 /// (and counting an underrun).
 const WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Time simulated-device readers have spent waiting for the prefetch thread, in nanoseconds
+/// (see [`sim_wait_nanos`]). Only the `Wait` policy adds to it; it is not a real-time path.
+static SIM_WAIT_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How long, in total, readers on the simulated device have waited for the prefetch thread.
+/// A perf benchmark subtracts it from a block's time: that wait is the simulation's way of
+/// keeping the oracle exact (a real device would play silence and count an underrun), so it
+/// says nothing about the audio thread's own work (M3/T8).
+pub fn sim_wait_nanos() -> u64 {
+    SIM_WAIT_NS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// How a reader treats a block that is not loaded yet.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum StreamPolicy {
@@ -325,9 +337,17 @@ impl Cache {
                     if let Some(slot) = self.find(k)
                         && slot.copy(k, off, n, [&mut *l, &mut *r], at)
                     {
+                        SIM_WAIT_NS.fetch_add(
+                            t0.elapsed().as_nanos() as u64,
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
                         return true;
                     }
                     if t0.elapsed() > WAIT_LIMIT {
+                        SIM_WAIT_NS.fetch_add(
+                            t0.elapsed().as_nanos() as u64,
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
                         return false;
                     }
                     std::thread::yield_now();

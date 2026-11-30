@@ -69,6 +69,10 @@ fn gpu_setup() -> eframe::egui_wgpu::WgpuSetup {
 }
 
 fn harness_gpu(app: PhApp, w: f32, h: f32) -> H {
+    // PH_NO_GPU (Linux CI): no renderer at all; the GPU timing below is then skipped
+    if gpu_disabled() {
+        return harness(app, w, h);
+    }
     Harness::builder()
         .with_size(egui::vec2(w, h))
         .with_pixels_per_point(1.0)

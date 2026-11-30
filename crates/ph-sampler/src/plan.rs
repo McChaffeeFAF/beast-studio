@@ -53,6 +53,8 @@ pub struct PlanLoop {
     pub end: u64,
     pub crossfade: u64,
     pub ping_pong: bool,
+    /// Plays forward to the end, then the loop backwards ([`ph_core::LoopMode::Backward`]).
+    pub backward: bool,
     pub exit_on_release: bool,
 }
 
@@ -120,6 +122,8 @@ pub struct Plan {
     pub articulations: Vec<PlanArticulation>,
     /// Articulation active before any switch.
     pub default_articulation: usize,
+    /// Controller values the instrument starts with.
+    pub initial_cc: Vec<(u8, f32)>,
     /// Instrument gain (linear), pan, transpose (semitones incl. tune).
     pub gain: f32,
     pub pan: f32,
@@ -179,6 +183,7 @@ impl Plan {
                             end,
                             crossfade: l.crossfade.min(end - start).min(start),
                             ping_pong: l.mode == ph_core::LoopMode::PingPong,
+                            backward: l.mode == ph_core::LoopMode::Backward,
                             exit_on_release: l.on_release == LoopRelease::Exit,
                         })
                     }),
@@ -285,6 +290,12 @@ impl Plan {
                 .default_articulation
                 .and_then(|d| art_ids.iter().position(|x| *x == d))
                 .unwrap_or(0),
+            initial_cc: s
+                .initial_cc
+                .iter()
+                .filter(|c| c.controller < 128)
+                .map(|c| (c.controller, c.value.clamp(0.0, 1.0)))
+                .collect(),
             gain: db(s.volume_db),
             pan: s.pan,
             transpose: s.transpose as f64 + s.tune_cents as f64 / 100.0,

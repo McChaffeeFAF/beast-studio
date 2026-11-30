@@ -199,6 +199,7 @@ const SETTINGS_FIELDS: &[&str] = &[
     "bend_down",
     "default_articulation",
     "preload_frames",
+    "initial_cc",
 ];
 
 /// `base` (an object) with the fields of `set` merged in; a `null` clears an optional field.
@@ -279,7 +280,8 @@ struct SetInstrument {
     name: Option<String>,
     /// Global settings to change: volume_db, pan, transpose (semitones), tune_cents,
     /// voice_limit, bend_up, bend_down (semitones), default_articulation, preload_frames
-    /// (null = engine default).
+    /// (null = engine default), initial_cc (a list of {controller, value} starting values,
+    /// value 0..1, such as [{"controller": 11, "value": 1.0}]; replaces the whole list).
     #[serde(default)]
     set: Map<String, Value>,
 }
@@ -403,7 +405,7 @@ struct ZoneAdd {
     /// Zones to add. Each needs group (id), sample (a registry sample id, or a path relative
     /// to the instrument folder) and root_key; optional: keys [lo, hi] and velocity [lo, hi]
     /// (inclusive, 0..=127, default all), tune (semitones), fine (cents), volume_db, pan,
-    /// start, end, loop {mode forward|ping_pong, start, end, crossfade, on_release
+    /// start, end, loop {mode forward|ping_pong|backward, start, end, crossfade, on_release
     /// continue|exit} (frames of the file), reverse, trigger (attack|release), one_shot,
     /// release_decay_db, round_robin (position, 0-based), cc_conditions, crossfades.
     zones: Vec<Map<String, Value>>,

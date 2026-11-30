@@ -389,6 +389,8 @@ impl VoicePool {
             let z = &plan.zones[v.zone];
             if z.looping.as_ref().is_some_and(|l| l.exit_on_release) {
                 v.looping = false;
+                // a ping-pong or backward loop may be running backwards: play on forwards
+                v.dir = 1.0;
             }
             if !z.one_shot {
                 v.amp.release();

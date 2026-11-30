@@ -793,7 +793,21 @@ impl Host for EngineHost {
         if refs.is_empty() {
             return Ok(Vec::new());
         }
-        let live = self.engine.plugin_states();
+        let mut live = self.engine.plugin_states();
+        // A plugin with neither a running instance nor a saved file: the engine has not built it
+        // yet. Either the session is lazy (M3/T8) and has not started its plugins, or the
+        // change that added it is still on its way to the engine (the bridge thread hands
+        // changes over on its own), as when a save follows `plugin.add_instrument` at once.
+        // Give the engine the project being saved and start the plugins, so the state is not
+        // silently left out.
+        if refs
+            .iter()
+            .any(|r| !live.contains_key(r) && !self.project_dir.join(r).is_file())
+        {
+            let _ = self.engine.set_project(Arc::new(project.clone()));
+            let _ = self.engine.activate_plugins();
+            live = self.engine.plugin_states();
+        }
         let mut written = Vec::new();
         for r in refs {
             let rel = Path::new(&r);

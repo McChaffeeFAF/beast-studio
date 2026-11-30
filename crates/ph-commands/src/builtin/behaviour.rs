@@ -307,6 +307,27 @@ fn channel_commands() {
         (c.name.as_str(), c.color, c.volume, c.pan, c.muted, c.insert),
         ("Boom", 0xff0000, 0.5, -0.25, true, InsertId(2))
     );
+    // multi-out (M3/T8): an extra output port routes to its own insert and can be reset
+    let out = r.run(
+        "channel.set_insert",
+        json!({ "channel": kick, "port": 2, "insert": 3 }),
+    );
+    assert_eq!(out.result["port"], 2);
+    let c = r.p().channel(ChannelId(kick)).unwrap().clone();
+    assert_eq!(c.outputs.get(&2), Some(&InsertId(3)));
+    assert_eq!(c.insert, InsertId(2), "the main output is untouched");
+    r.run("channel.set_insert", json!({ "channel": kick, "port": 2 }));
+    assert!(r.p().channel(ChannelId(kick)).unwrap().outputs.is_empty());
+    for bad in [
+        json!({ "channel": kick, "port": 16, "insert": 1 }),
+        json!({ "channel": kick, "port": 1, "insert": 99 }),
+        json!({ "channel": kick }),
+    ] {
+        assert!(
+            matches!(r.err("channel.set_insert", bad), CmdError::Model(_)),
+            "bad routing refused"
+        );
+    }
     for bad in [
         (
             "channel.set_volume",
