@@ -1,0 +1,56 @@
+# Neon Red: Lyric's theme and the default Beast Studio theme (M3/T14, owner decision 2026-11-27).
+# Built from her palette (brand/): near-black surfaces with a slight plum cast, cool white text,
+# the neon red #ff3b5c as the accent, a deeper red for fills, and warm orange as the second colour.
+# Unlike Red Line (wine-black surfaces, pink-white text, cyan agents) the surfaces are neutral
+# charcoal-plum, the text is cool, and agents are mint.
+id = "neon-red"
+name = "Neon Red"
+dark = true
+
+[colors]
+bg0 = "#0d0a0c"        # deepest: workspace background, wells
+bg1 = "#101010"        # bars and docks
+bg2 = "#171316"        # window body
+bg3 = "#21191e"        # title bars, controls
+bg4 = "#2c2229"        # raised: hover, knob caps
+line = "#3a2e35"
+line_soft = "#251d22"
+text = "#f4f4f6"
+dim = "#adb2c0"
+faint = "#6f6a74"      # disabled only
+accent = "#ff3b5c"
+accent_hot = "#ff8a9d"
+accent_ink = "#1a0409" # text on an accent fill
+accent_dim = "#a82634" # the deeper red: selection fills, window rims
+lcd = "#070506"
+warn = "#ff8a3b"       # the warm second colour
+clip = "#ffd23f"
+agent = "#38e8c0"
+pad = "#1c1519"
+pad_group = "#261c22"
+knob_track = "#33272e"
+pattern = ["#ff3b5c", "#ff8a3b", "#ffc857", "#d8dce6", "#8b7cff"]
+# semantic extras
+ok = "#4fe08f"
+error = "#ff6b4a"
+
+[glow]
+glow = 0.6
+glow_soft = 0.2
+tint = 0.12
+
+[metrics]
+density = "comfortable"   # or "compact"
+rounding = 3.0
+radius_sm = 2.0
+radius_md = 3.0
+radius_lg = 6.0
+spacing = 8.0             # base unit on the 4 px grid
+row_height = 26.0
+scale = 1.0
+font_caption = 10.0
+font_label = 11.5
+font_body = 13.0
+font_title = 12.5
+font_readout = 13.0
+font_lcd = 24.0

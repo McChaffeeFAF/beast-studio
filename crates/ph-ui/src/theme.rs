@@ -1,5 +1,5 @@
 //! Themes (DESIGN section 9): TOML files of colour tokens and metrics. Two ship built in
-//! (Neon Slate, the default, and Red Line); users drop more into `<config>/themes/`.
+//! (Neon Red, the default, Neon Slate and Red Line); users drop more into `<config>/themes/`.
 //!
 //! This module and `themes/*.toml` are the only places a colour is written down. Everything
 //! else reads [`Colors`] (a test scans the sources for colour literals).
@@ -151,13 +151,19 @@ pub struct Theme {
     pub metrics: Metrics,
 }
 
+pub const NEON_RED_TOML: &str = include_str!("../themes/neon-red.toml");
 pub const NEON_SLATE_TOML: &str = include_str!("../themes/neon-slate.toml");
 pub const RED_LINE_TOML: &str = include_str!("../themes/red-line.toml");
-/// The default theme's id.
-pub const DEFAULT_THEME: &str = "neon-slate";
+/// The default theme's id: Lyric's Neon Red, for new installs.
+pub const DEFAULT_THEME: &str = "neon-red";
+/// The built-in a user theme starts from when its file names no `base`, and where the retired
+/// `dark`/`light` names land. It stays Neon Slate (the default before Neon Red) so themes people
+/// already saved keep their look.
+pub const FALLBACK_BASE: &str = "neon-slate";
 
 /// The built-in themes: id, display name, source.
 pub const BUILTIN: &[(&str, &str, &str)] = &[
+    ("neon-red", "Neon Red", NEON_RED_TOML),
     ("neon-slate", "Neon Slate", NEON_SLATE_TOML),
     ("red-line", "Red Line", RED_LINE_TOML),
 ];
@@ -189,6 +195,11 @@ pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+/// The tint that draws a picture unchanged, faded by `alpha` (pictures are not themed).
+pub fn picture_tint(alpha: f32) -> Color32 {
+    Color32::WHITE.gamma_multiply(alpha.clamp(0.0, 1.0))
 }
 
 /// A colour for a channel/pattern (0xRRGGBB).
@@ -236,6 +247,10 @@ fn overlay(base: &mut toml::Table, user: &toml::Table) {
 }
 
 impl Theme {
+    pub fn neon_red() -> Self {
+        Self::from_toml(NEON_RED_TOML).expect("built-in Neon Red theme")
+    }
+
     pub fn neon_slate() -> Self {
         Self::from_toml(NEON_SLATE_TOML).expect("built-in Neon Slate theme")
     }
@@ -246,7 +261,7 @@ impl Theme {
 
     /// The default theme.
     pub fn default_theme() -> Self {
-        Self::neon_slate()
+        Self::neon_red()
     }
 
     /// Parses a theme file. A theme may name a `base` built-in (default Neon Slate); keys it
@@ -256,7 +271,7 @@ impl Theme {
         let base_id = table
             .remove("base")
             .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_else(|| DEFAULT_THEME.to_string());
+            .unwrap_or_else(|| FALLBACK_BASE.to_string());
         let base_src =
             builtin_source(&base_id).ok_or_else(|| format!("unknown base theme {base_id:?}"))?;
         let mut merged: toml::Table = toml::from_str(base_src).map_err(|e| e.to_string())?;
@@ -457,7 +472,7 @@ pub fn load(name_or_path: &str) -> Result<Theme, String> {
 pub fn load_from(name_or_path: &str, config: Option<&Path>) -> Result<Theme, String> {
     // the old dark/light themes were retired; saved settings may still name them
     let name_or_path = match name_or_path {
-        "dark" | "light" => DEFAULT_THEME,
+        "dark" | "light" => FALLBACK_BASE,
         n => n,
     };
     if let Some(src) = builtin_source(name_or_path) {
@@ -615,7 +630,7 @@ mod tests {
 
     #[test]
     fn new_objects_take_theme_colours_clear_of_the_agent_hue() {
-        for t in [Theme::neon_slate(), Theme::red_line()] {
+        for t in [Theme::neon_red(), Theme::neon_slate(), Theme::red_line()] {
             let agent = hue(t.colors.agent).expect("the agent colour has a hue");
             let v = t.object_colors();
             assert!(v.len() >= 3, "{}: {v:x?}", t.id);
@@ -648,6 +663,7 @@ mod tests {
     fn zone_map_snapshots_use_the_default_theme_colours() {
         use ph_control::zone_colours;
         let t = Theme::default_theme();
+        assert_eq!(t.id, "neon-red");
         assert_eq!(t.object_colors(), zone_colours::OBJECT_COLOURS.to_vec());
         let mut inst = ph_core::HausInstrument::new("x");
         for (n, c) in [(0u32, 0u32), (1, 0), (2, 0x123456), (3, 0), (4, 0)] {
@@ -720,9 +736,11 @@ mod tests {
     }
 
     #[test]
-    fn old_theme_names_map_to_the_default() {
+    fn old_theme_names_map_to_neon_slate_and_new_installs_get_neon_red() {
         assert_eq!(load("dark").unwrap().id, "neon-slate");
         assert_eq!(load("light").unwrap().id, "neon-slate");
+        assert_eq!(Theme::default_theme().id, "neon-red");
+        assert_eq!(DEFAULT_THEME, "neon-red");
         assert_eq!(load("red-line").unwrap().id, "red-line");
     }
 
@@ -738,7 +756,8 @@ mod tests {
         std::fs::write(dir.path().join("themes/broken.toml"), "name = ").unwrap();
         let (list, errors) = available(Some(dir.path()));
         assert!(list.iter().any(|(i, n)| i == "mine" && n == "Mine"));
-        assert_eq!(list[0].0, "neon-slate");
+        assert_eq!(list[0].0, "neon-red");
+        assert_eq!(list[1].0, "neon-slate");
         assert_eq!(errors.len(), 1);
         let t = load_from("mine", Some(dir.path())).unwrap();
         assert_eq!(t.colors.accent, Color32::from_rgb(0x11, 0x22, 0x33));
@@ -773,8 +792,8 @@ mod tests {
     }
 
     #[test]
-    fn text_stays_readable_on_every_surface_in_both_themes() {
-        for t in [Theme::neon_slate(), Theme::red_line()] {
+    fn text_stays_readable_on_every_surface_in_every_theme() {
+        for t in [Theme::neon_red(), Theme::neon_slate(), Theme::red_line()] {
             let c = &t.colors;
             for (name, bg) in [
                 ("bg0", c.bg0),
@@ -846,6 +865,19 @@ mod tests {
         assert_ne!(a.colors.accent, b.colors.accent);
         assert_ne!(a.colors.agent, b.colors.agent);
         assert_ne!(a.colors.clip, b.colors.clip);
+        // Neon Red names every key Red Line does and is not a recolour of it
+        let n = Theme::neon_red();
+        assert!(
+            keys(RED_LINE_TOML)
+                .iter()
+                .all(|k| keys(NEON_RED_TOML).contains(k))
+        );
+        assert_ne!(n.colors.bg0, b.colors.bg0);
+        assert_ne!(n.colors.text, b.colors.text);
+        assert_ne!(n.colors.agent, b.colors.agent);
+        assert_ne!(n.colors.warn, b.colors.warn);
+        assert_ne!(n.colors.pattern, b.colors.pattern);
+        assert_ne!(n.colors.accent_dim, b.colors.accent_dim);
     }
 
     #[test]

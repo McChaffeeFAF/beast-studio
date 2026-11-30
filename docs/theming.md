@@ -1,9 +1,9 @@
 # Making and sharing a theme
 
-Beast Studio has two built-in themes, **Neon Slate** (the default) and **Red Line**. A theme is
+Beast Studio has three built-in themes: **Neon Red** (the default for new installs: Lyric's theme, plum-black surfaces and a neon red accent), **Neon Slate** and **Red Line**. A theme is
 one TOML file. Everything the app draws reads its colours and sizes from the theme, so a file
 can change the whole look. (The old Dark and Light themes are gone: a settings file that still
-names them falls back to Neon Slate.)
+names them falls back to Neon Slate. Someone who saved another theme keeps it; only a new install starts on Neon Red.)
 
 ## Try one in a minute
 
@@ -27,7 +27,7 @@ names them falls back to Neon Slate.)
    remembered.
 
 A user theme only needs the keys it changes; everything else comes from its `base` (a built-in
-theme: `neon-slate`, the default, or `red-line`). A file that does not parse is listed in the
+theme: `neon-red`, the default, `neon-slate` or `red-line`; a file with no `base` starts from `neon-slate`, as before Neon Red existed, so saved themes keep their look). A file that does not parse is listed in the
 Theme menu with the reason instead of being dropped.
 
 To share a theme, send the file. To use one you were sent, drop it into `themes/`.

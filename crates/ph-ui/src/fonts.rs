@@ -5,6 +5,8 @@
 //! - **Barlow**: content the user typed (names, hints), kept in the case it was typed.
 //! - **Share Tech Mono**: readouts (tempo, the bar/beat/tick LCD, dB values, timings).
 //!
+//! - **Chakra Petch SemiBold**: the "BEAST STUDIO" wordmark and nothing else ([`wordmark`]).
+//!
 //! The files live in `assets/fonts` with provenance entries and licence texts.
 //!
 //! **CJK fallback** (M1 follow-up, M2/T10): names in Chinese, Japanese or Korean need glyphs
@@ -24,6 +26,7 @@ const BARLOW_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Barlow-Regul
 const BARLOW_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Barlow-Medium.ttf");
 const COND_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/BarlowCondensed-Medium.ttf");
 const COND_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/BarlowCondensed-SemiBold.ttf");
+const CHAKRA: &[u8] = include_bytes!("../../../assets/fonts/ChakraPetch-SemiBold.ttf");
 const MONO: &[u8] = include_bytes!("../../../assets/fonts/ShareTechMono-Regular.ttf");
 
 /// Labels, menus, tabs, buttons: Barlow Condensed Medium.
@@ -42,6 +45,10 @@ pub fn body() -> FontFamily {
 pub fn body_medium() -> FontFamily {
     FontFamily::Name("body-medium".into())
 }
+/// The "BEAST STUDIO" wordmark only: Chakra Petch SemiBold.
+pub fn wordmark() -> FontFamily {
+    FontFamily::Name("wordmark".into())
+}
 /// Readouts: Share Tech Mono.
 pub fn mono() -> FontFamily {
     FontFamily::Monospace
@@ -56,6 +63,7 @@ pub fn definitions() -> FontDefinitions {
         ("Barlow Condensed", COND_MEDIUM),
         ("Barlow Condensed SemiBold", COND_SEMIBOLD),
         ("Share Tech Mono", MONO),
+        ("Chakra Petch SemiBold", CHAKRA),
     ] {
         d.font_data
             .insert(name.into(), Arc::new(FontData::from_static(bytes)));
@@ -69,6 +77,8 @@ pub fn definitions() -> FontDefinitions {
         .insert(cond(), fam(&["Barlow Condensed", "Barlow"]));
     d.families
         .insert(cond_bold(), fam(&["Barlow Condensed SemiBold", "Barlow"]));
+    d.families
+        .insert(wordmark(), fam(&["Chakra Petch SemiBold", "Barlow"]));
     d.families
         .insert(body_medium(), fam(&["Barlow Medium", "Barlow"]));
     // CJK: the system's faces, after every family's own (so Latin text never changes)
@@ -259,7 +269,14 @@ mod tests {
         out.textures_delta.clear();
         // Han, kana, Hangul (no spaces: egui reports whitespace as glyphless)
         let text = "\u{957f}\u{540d}\u{524d}\u{30c1}\u{30e3}\u{30f3}\u{30cd}\u{30eb}\u{d55c}\u{ad6d}\u{c5b4}";
-        for family in [body(), body_medium(), cond(), cond_bold(), mono()] {
+        for family in [
+            body(),
+            body_medium(),
+            cond(),
+            cond_bold(),
+            mono(),
+            wordmark(),
+        ] {
             let ok =
                 ctx.fonts_mut(|f| f.has_glyphs(&egui::FontId::new(13.0, family.clone()), text));
             assert_eq!(ok, cjk_complete(), "{family:?}");

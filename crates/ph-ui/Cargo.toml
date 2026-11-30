@@ -29,8 +29,9 @@ ron.workspace = true
 memory-stats = "1"
 # reads a system font's character map (the CJK fallback, `fonts.rs`); already in the tree via epaint
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
+# decodes the embedded brand PNGs (window icon, Lyric, the title-area mark)
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [dev-dependencies]
 egui_kittest.workspace = true
 tempfile.workspace = true
-image = { version = "0.25", default-features = false, features = ["png"] }

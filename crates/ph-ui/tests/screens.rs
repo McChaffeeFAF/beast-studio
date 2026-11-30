@@ -81,6 +81,12 @@ fn harness(app: PhApp, w: f32, h: f32) -> H {
 }
 
 fn shots_dir() -> Option<PathBuf> {
+    // PH_SCREENSHOTS_DIR writes to a folder of your choice (a local review sheet) instead
+    if let Some(d) = std::env::var_os("PH_SCREENSHOTS_DIR").filter(|d| !d.is_empty()) {
+        let d = PathBuf::from(d);
+        std::fs::create_dir_all(&d).unwrap();
+        return Some(d);
+    }
     // only PH_SCREENSHOTS=1 writes the tracked PNGs: a plain `cargo test` leaves the tree clean
     (std::env::var_os("PH_SCREENSHOTS").is_some_and(|v| v == "1")).then(|| {
         let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots/M1");
@@ -285,6 +291,11 @@ fn tour(theme: &str, prefix: &str) {
 }
 
 #[test]
+fn screenshots_neon_red() {
+    tour("neon-red", "lyric");
+}
+
+#[test]
 fn screenshots_neon_slate() {
     tour("neon-slate", "neon");
 }
@@ -297,7 +308,11 @@ fn screenshots_red_line() {
 /// The loading screen, mid-way, in both themes.
 #[test]
 fn screenshots_of_the_splash() {
-    for (theme, prefix) in [("neon-slate", "neon"), ("red-line", "red")] {
+    for (theme, prefix) in [
+        ("neon-red", "lyric"),
+        ("neon-slate", "neon"),
+        ("red-line", "red"),
+    ] {
         let (fx, _) = fixture(false);
         let _keep = fx.dir;
         let mut app = fx.app;

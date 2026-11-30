@@ -151,8 +151,9 @@ fn no_colour_literals_outside_the_theme() {
 #[test]
 fn switching_the_theme_restyles_the_running_app() {
     let (mut h, _ids, _dir) = start();
-    let neon = ph_ui::theme::Theme::neon_slate();
-    assert_eq!(h.state().core.theme.id, "neon-slate");
+    // a new install starts on Neon Red
+    let neon = ph_ui::theme::Theme::neon_red();
+    assert_eq!(h.state().core.theme.id, "neon-red");
     assert_eq!(h.ctx.global_style().visuals.panel_fill, neon.colors.bg1);
     h.state_mut().set_theme("red-line");
     frames(&mut h, 3);
@@ -164,7 +165,7 @@ fn switching_the_theme_restyles_the_running_app() {
         red.colors.accent
     );
     // and back, without restarting
-    h.state_mut().set_theme("neon-slate");
+    h.state_mut().set_theme("neon-red");
     frames(&mut h, 3);
     assert_eq!(h.ctx.global_style().visuals.panel_fill, neon.colors.bg1);
 }

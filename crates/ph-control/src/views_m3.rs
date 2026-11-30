@@ -572,10 +572,10 @@ fn instrument(p: &Project, i: &HausInstrument, page: &mut Page) -> Value {
     })
 }
 
-/// The colours new objects get in the default theme (Neon Slate's pattern palette, less the
+/// The colours new objects get in the default theme (Neon Red's pattern palette, less the
 /// hue next to the agent colour: `ph_ui::Theme::object_colors`). The sampler window colours a
 /// group without its own colour by its place in this list, and so does the zone-map snapshot.
-pub const OBJECT_COLOURS: [u32; 4] = [0x38c6ff, 0x2dd4bf, 0x94a3b8, 0xf472b6];
+pub const OBJECT_COLOURS: [u32; 5] = [0xff3b5c, 0xff8a3b, 0xffc857, 0xd8dce6, 0x8b7cff];
 
 /// A group's colour on the zone map: its own, else the default theme's for its place.
 pub fn group_colour(i: &HausInstrument, g: ph_core::GroupId) -> u32 {

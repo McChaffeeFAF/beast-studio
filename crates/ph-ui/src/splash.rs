@@ -1,4 +1,4 @@
-//! The loading screen: the mark and wordmark on the deepest surface with a sweeping bar. It
+//! The loading screen: Lyric beside the wordmark on the deepest surface with a sweeping bar. It
 //! shows over the first frames of the real app (the engine is already running by then), fades
 //! out, and any click or key skips it. With reduced motion it is static and short.
 
@@ -72,15 +72,29 @@ impl Splash {
                 let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::hover());
                 let p = ui.painter();
                 p.rect_filled(rect, 0.0, c.bg0.gamma_multiply(alpha));
-                let centre = rect.center() - Vec2::new(0.0, 10.0);
                 let fade = |col: Color32| col.gamma_multiply(alpha);
-                // the mark and the name
+                // Lyric beside the name: the pair is centred as a group
                 let scale = (rect.height() / 520.0).clamp(0.8, 1.6);
-                crate::brand::paint_logo(p, centre, scale, theme, alpha);
-                // the loading bar
-                let bar_w = 240.0 * scale;
-                let bar = Rect::from_center_size(
-                    Pos2::new(centre.x, centre.y + 96.0 * scale),
+                let art_h = (rect.height() * 0.62).clamp(220.0, 520.0);
+                let art_w = art_h * crate::brand::aspect(crate::brand::Art::Splash);
+                let size = 44.0 * scale;
+                let name_w = crate::brand::wordmark_width(p, size);
+                let gap = 36.0 * scale;
+                let total = art_w + gap + name_w;
+                let left = rect.center().x - total / 2.0;
+                let mid_y = rect.center().y - 10.0;
+                let art = Rect::from_min_size(
+                    Pos2::new(left, mid_y - art_h / 2.0),
+                    Vec2::new(art_w, art_h),
+                );
+                crate::brand::paint_art(p, art, crate::brand::Art::Splash, alpha);
+                let text_x = art.right() + gap;
+                let name_y = mid_y - 14.0 * scale;
+                crate::brand::paint_wordmark(p, text_x, name_y, size, theme, alpha);
+                // the loading bar, under the name
+                let bar_w = name_w;
+                let bar = Rect::from_min_size(
+                    Pos2::new(text_x, name_y + size * 1.15 + 26.0 * scale),
                     Vec2::new(bar_w, 3.0),
                 );
                 p.rect_filled(bar, 1.5, fade(c.bg3));
@@ -97,8 +111,8 @@ impl Splash {
                 crate::paint::glow_rect(p, seg, 1, fade(c.accent), 0.8);
                 p.rect_filled(seg, 1.5, fade(c.accent));
                 p.text(
-                    Pos2::new(centre.x, bar.bottom() + 16.0),
-                    Align2::CENTER_CENTER,
+                    Pos2::new(text_x, bar.bottom() + 16.0),
+                    Align2::LEFT_CENTER,
                     "STARTING THE AUDIO ENGINE",
                     FontId::new(11.0, crate::fonts::cond()),
                     fade(c.dim),

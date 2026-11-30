@@ -1,6 +1,6 @@
 # Beast Studio
 
-*Formerly Patternhaus.* Beast Studio is part of the Fluffy Beast Productions family, alongside Beast Karaoke and Beast DJ.
+*Formerly Patternhaus.* Lyric, the third of the Fluffy Beast Productions sisters, is Beast Studio's mascot, and her theme is Neon Red. Beast Studio is part of the Fluffy Beast Productions family, alongside Beast Karaoke and Beast DJ.
 
 An open-source, pattern-based digital audio workstation in Rust, in the workflow tradition of FL Studio. AI agents can drive every part of it.
 
@@ -90,7 +90,7 @@ Beast Studio is implemented from public specifications, documentation and observ
 
 ## Trademarks and brand assets
 
-"Beast Studio", "Beast Sampler", the Lyric character and the Fluffy Beast Productions names and art are not licensed under MIT or Apache-2.0. The licences cover the source code only. A fork must use a different name and must not use the brand art. Brand assets, when they are added, live in [`brand/`](brand/) under [their own licence](brand/LICENSE-BRAND.md).
+"Beast Studio", "Beast Sampler", the Lyric character and the Fluffy Beast Productions names and art are not licensed under MIT or Apache-2.0. The licences cover the source code only. A fork must use a different name and must not use the brand art. The brand assets (Lyric's art, the app icon, the splash and About pictures) live in [`brand/`](brand/) under [their own licence](brand/LICENSE-BRAND.md), all rights reserved. The Chakra Petch wordmark font is separate: it is SIL OFL 1.1 and sits in `assets/fonts/`.
 
 ## Contributing
 

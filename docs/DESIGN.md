@@ -319,7 +319,8 @@ Shortcuts and gestures are functional conventions, so we match them for muscle m
 
 The aim is a professional first impression, at FL-level density and polish, in our own visual language. FL's trade dress is never copied.
 - **Themes:**
-  - **Neon Slate** (default): slate surfaces, neon blue `#38c6ff` accent, purple for agents.
+  - **Neon Red** (default, Lyric's theme): plum-black surfaces, red `#ff3b5c` accent, warm orange second colour, mint for agents.
+  - **Neon Slate**: slate surfaces, neon blue `#38c6ff` accent, purple for agents.
   - **Red Line** (alternate): wine-black surfaces, red `#ff3b5c` accent, cyan for agents, yellow for clipping.
 - **Neon means something:** playhead, active steps, meters, selection, and the focused window's edge glow. Glow is used only on live elements.
 - **Type** (all OFL, bundled, replacing egui's default fonts):

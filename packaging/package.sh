@@ -18,7 +18,7 @@ cp "$bin_dir/beast-studio$exe" "$bin_dir/beast-studio-cli$exe" "$bin_dir/ph-plug
 cp -r assets "$stage/assets"
 cp THIRD_PARTY_NOTICES.md LICENSE-MIT LICENSE-APACHE "$stage/"
 cp packaging/README.txt "$stage/README.txt"
-cp -r packaging/icons "$stage/icons"
+cp -r brand/icons "$stage/icons"
 if [ "$flavour" = "gpl" ]; then
   cp packaging/GPL-NOTICE.txt "$stage/GPL-NOTICE.txt"
 fi
