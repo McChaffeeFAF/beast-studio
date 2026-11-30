@@ -107,6 +107,7 @@ fn start_with(gpu: bool) -> Rig {
     let sample = SampleId(out.result["sample"].as_u64().unwrap() as u32);
     pump_until(&mut app, 5000, |a| a.core.project.clips.contains_key(&clip));
     let gpu = gpu
+        && !gpu_disabled()
         && std::panic::catch_unwind(|| {
             Harness::builder()
                 .with_size(Vec2::new(64.0, 64.0))

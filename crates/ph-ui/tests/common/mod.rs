@@ -72,7 +72,7 @@ fn sampler(name: &str) -> InstrumentSpec {
 }
 
 /// The M1 criterion-2 beat, built with the same requests the UI sends: 3 sampler channels
-/// and a Haus Synth bass, step patterns, bass notes, EQ + compressor on the bass insert, a
+/// and a Beast Synth bass, step patterns, bass notes, EQ + compressor on the bass insert, a
 /// reverb send, and an 8 bar arrangement.
 pub fn build_beat(session: &SessionHandle) -> Ids {
     run(session, mapping::set_tempo(124.0));
@@ -256,4 +256,12 @@ pub fn settle(app: &mut PhApp) {
     }
     // one more round for what follows a change (flashes, follow-up reads)
     pump_until(app, 60, |_| false);
+}
+
+/// `PH_NO_GPU=1` turns the offscreen GPU renderer off for every UI test: the tests then check
+/// shapes only and skip their pixel checks, as on a machine with no GPU. Linux CI sets it,
+/// because the software Vulkan driver there crashed test processes intermittently (SIGSEGV).
+#[allow(dead_code)]
+pub fn gpu_disabled() -> bool {
+    std::env::var_os("PH_NO_GPU").is_some_and(|v| v == "1")
 }
