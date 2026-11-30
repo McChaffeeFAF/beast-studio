@@ -448,7 +448,10 @@ fn fixtures() -> Vec<Fixture> {
                 let r = by_key(64);
                 assert_eq!((r.reverse, r.start, r.end), (true, 100, Some(4000)));
                 assert!(by_key(65).looping.is_none());
-                assert_eq!(by_key(66).looping.as_ref().unwrap().mode, LoopMode::Backward);
+                assert_eq!(
+                    by_key(66).looping.as_ref().unwrap().mode,
+                    LoopMode::Backward
+                );
             },
         },
         Fixture {

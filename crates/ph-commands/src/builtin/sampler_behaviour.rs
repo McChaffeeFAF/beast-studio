@@ -1270,7 +1270,9 @@ fn sampler_set_initial_controller_values() {
     assert_eq!(out["instrument"], 0);
     let cc = r.inst().settings.initial_cc.clone();
     assert_eq!(
-        cc.iter().map(|c| (c.controller, c.value)).collect::<Vec<_>>(),
+        cc.iter()
+            .map(|c| (c.controller, c.value))
+            .collect::<Vec<_>>(),
         vec![(11, 1.0), (1, 0.25)]
     );
     for bad in [

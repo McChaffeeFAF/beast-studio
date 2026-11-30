@@ -1590,9 +1590,10 @@ pub fn map(parsed: &Parsed, name: &str, main_dir: Option<&Path>, notes: &mut Not
                     let x = if hd { x } else { x / 127.0 };
                     let value = x.clamp(0.0, 1.0) as f32;
                     inst.settings.initial_cc.retain(|e| e.controller != c);
-                    inst.settings
-                        .initial_cc
-                        .push(ph_core::InitialCc { controller: c, value });
+                    inst.settings.initial_cc.push(ph_core::InitialCc {
+                        controller: c,
+                        value,
+                    });
                     notes.kept(
                         format!("opcode:{fam}"),
                         "the controller starts at this value (also kept as data)",

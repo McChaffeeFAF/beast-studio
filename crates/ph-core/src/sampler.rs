@@ -1011,7 +1011,10 @@ pub fn validate_instrument_header(i: &HausInstrument) -> ModelResult<()> {
         check_key("initial_cc controller", c.controller)?;
         check("initial_cc value", c.value, 0.0, 1.0)?;
         if !seen.insert(c.controller) {
-            return bad(format!("initial_cc lists controller {} twice", c.controller));
+            return bad(format!(
+                "initial_cc lists controller {} twice",
+                c.controller
+            ));
         }
     }
     let mut ids = std::collections::BTreeSet::new();
