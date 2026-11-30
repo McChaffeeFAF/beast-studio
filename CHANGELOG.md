@@ -108,6 +108,8 @@ after it in this file.
 - Offline renders (export, agent `render` and `analyze`) bring their plugins up in offline mode,
   and `BEAST_STUDIO_PLUGIN_SETTLE_SECONDS` can give a plugin that loads in the background time to
   finish first.
+- Saving right after adding a hosted plugin could leave that plugin's state out of the saved
+  project (the engine had not built the plugin yet); saving now makes sure it is running first.
 - A plugin's embedded editor window fits its plugin and follows its resizes, and opening one no
   longer deadlocks.
 
