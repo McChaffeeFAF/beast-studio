@@ -818,6 +818,7 @@ impl Mapper<'_> {
                     let mode = match o.kw("loop_type").as_deref() {
                         None | Some("forward") => LoopMode::Forward,
                         Some("alternate") => LoopMode::PingPong,
+                        Some("backward") => LoopMode::Backward,
                         Some(t) => {
                             o.notes.approx(
                                 format!("opcode:loop_type={t}"),
@@ -1577,11 +1578,32 @@ pub fn map(parsed: &Parsed, name: &str, main_dir: Option<&Path>, notes: &mut Not
     for (k, v) in &parsed.control {
         control_text.push(format!("{k}={v}"));
         let fam = family(k);
-        if k.starts_with("set_cc") || k.starts_with("set_hdcc") {
-            notes.kept(
-                format!("opcode:{fam}"),
-                "initial controller values are kept as data; the sampler starts controllers at its defaults",
-            );
+        if let Some((hd, n)) = k
+            .strip_prefix("set_hdcc")
+            .map(|n| (true, n))
+            .or_else(|| k.strip_prefix("set_cc").map(|n| (false, n)))
+        {
+            // initial controller values (§4.5): `set_ccN` is 0..127, `set_hdccN` is 0..1
+            let value = v.trim().parse::<f64>().ok().filter(|x| x.is_finite());
+            match (n.parse::<u8>().ok().filter(|c| *c < 128), value) {
+                (Some(c), Some(x)) => {
+                    let x = if hd { x } else { x / 127.0 };
+                    let value = x.clamp(0.0, 1.0) as f32;
+                    inst.settings.initial_cc.retain(|e| e.controller != c);
+                    inst.settings.initial_cc.push(ph_core::InitialCc {
+                        controller: c,
+                        value,
+                    });
+                    notes.kept(
+                        format!("opcode:{fam}"),
+                        "the controller starts at this value (also kept as data)",
+                    );
+                }
+                _ => notes.kept(
+                    format!("opcode:{fam}"),
+                    "not a controller 0-127 with a number: kept as data only",
+                ),
+            }
         } else if k.starts_with("label_") {
             notes.kept(
                 format!("opcode:{fam}"),

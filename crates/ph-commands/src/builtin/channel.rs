@@ -67,7 +67,7 @@ pub fn register(r: &mut Registry) {
     ));
     r.register(typed(
         "channel.set_insert",
-        "Route a channel to a mixer insert (0 = master).",
+        "Route a channel to a mixer insert (0 = master); with `port` (1 and up), one extra output of a multi-out instrument such as a Beast Sampler group.",
         Scope::Compose,
         MUTATES,
         set_insert,
@@ -327,19 +327,58 @@ pub(crate) fn solo_channel(s: &mut Session, params: Value) -> CmdResult<SessionO
 struct SetInsert {
     /// Channel id.
     channel: ChannelId,
-    /// Mixer insert, 0 = master, 1..=32.
-    insert: u32,
+    /// Mixer insert, 0 = master, 1..=32. Optional for an extra output port (`port` 1 and up):
+    /// leaving it out sends that port to the channel's own insert again.
+    #[serde(default)]
+    insert: Option<u32>,
+    /// Instrument output port (multi-out, e.g. a Beast Sampler group's `output`): 0 (default)
+    /// is the main output, 1 and up are the extra outputs. A port that is not routed follows
+    /// the channel's insert.
+    #[serde(default)]
+    port: Option<u32>,
 }
 
 fn set_insert(ctx: &mut CommandCtx<'_>, p: SetInsert) -> CmdResult<CommandOutput> {
     let name = channel_name(ctx.project, p.channel)?;
-    let target = insert(ctx.project, p.insert)?;
+    let port = p.port.unwrap_or(0);
+    if port >= ph_core::MAX_OUTPUT_BUSES {
+        return Err(CmdError::Model(ph_core::ModelError::Invalid(format!(
+            "port {port}: output ports go from 0 (main) to {}",
+            ph_core::MAX_OUTPUT_BUSES - 1
+        ))));
+    }
     let mut ed = Edit::new(ctx.project);
-    ed.update_channel(p.channel, |c| c.insert = target)?;
+    if port == 0 {
+        let want = p.insert.ok_or_else(|| {
+            CmdError::Model(ph_core::ModelError::Invalid(
+                "insert: the main output needs an insert (0 = master)".to_string(),
+            ))
+        })?;
+        let target = insert(ctx.project, want)?;
+        ed.update_channel(p.channel, |c| c.insert = target)?;
+        return Ok(CommandOutput::from_edit(
+            ed,
+            json!({ "channel": p.channel, "insert": want }),
+            format!("routed {name} to insert {want}"),
+        ));
+    }
+    let target = p.insert.map(|i| insert(ctx.project, i)).transpose()?;
+    ed.update_channel(p.channel, |c| match target {
+        Some(t) => {
+            c.outputs.insert(port, t);
+        }
+        None => {
+            c.outputs.remove(&port);
+        }
+    })?;
+    let summary = match p.insert {
+        Some(i) => format!("routed output {} of {name} to insert {i}", port + 1),
+        None => format!("output {} of {name} follows its insert again", port + 1),
+    };
     Ok(CommandOutput::from_edit(
         ed,
-        json!({ "channel": p.channel, "insert": p.insert }),
-        format!("routed {name} to insert {}", p.insert),
+        json!({ "channel": p.channel, "port": port, "insert": p.insert }),
+        summary,
     ))
 }
 
@@ -430,6 +469,7 @@ fn clone(ctx: &mut CommandCtx<'_>, p: ChannelOnly) -> CmdResult<CommandOutput> {
         c.pan = src.pan;
         c.muted = src.muted;
         c.insert = src.insert;
+        c.outputs = src.outputs.clone();
     })?;
     let at = ctx
         .project

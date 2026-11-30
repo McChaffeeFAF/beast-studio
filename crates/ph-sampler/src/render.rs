@@ -582,6 +582,17 @@ pub fn render_voice(
                     v.dir = 1.0;
                 }
             }
+            Some(l) if l.backward => {
+                let (ls, le) = (l.start as f64, l.end as f64);
+                let len = le - ls;
+                if v.dir > 0.0 && prev < le && v.pos >= le {
+                    // forward to the end, then turn and run the loop backwards
+                    v.pos = le - (v.pos - le) % len - 1.0;
+                    v.dir = -1.0;
+                } else if v.dir < 0.0 && prev >= ls && v.pos < ls {
+                    v.pos = le - (ls - v.pos) % len;
+                }
+            }
             Some(l) => {
                 let (ls, le) = (l.start as f64, l.end as f64);
                 let len = le - ls;

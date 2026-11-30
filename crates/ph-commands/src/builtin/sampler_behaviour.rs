@@ -1259,3 +1259,36 @@ fn sampler_import_reads_a_registered_format_and_cuts_its_container_samples() {
     }
     assert_eq!(r.s.project().instruments.len(), 1);
 }
+
+#[test]
+fn sampler_set_initial_controller_values() {
+    let mut r = Rig::piano();
+    let out = r.run(
+        "sampler.set",
+        json!({ "instrument": 0, "set": { "initial_cc": [{ "controller": 11, "value": 1.0 }, { "controller": 1, "value": 0.25 }] } }),
+    );
+    assert_eq!(out["instrument"], 0);
+    let cc = r.inst().settings.initial_cc.clone();
+    assert_eq!(
+        cc.iter()
+            .map(|c| (c.controller, c.value))
+            .collect::<Vec<_>>(),
+        vec![(11, 1.0), (1, 0.25)]
+    );
+    for bad in [
+        json!([{ "controller": 128, "value": 0.5 }]),
+        json!([{ "controller": 1, "value": 1.5 }]),
+        json!([{ "controller": 1, "value": 0.5 }, { "controller": 1, "value": 0.6 }]),
+    ] {
+        r.err(
+            "sampler.set",
+            json!({ "instrument": 0, "set": { "initial_cc": bad } }),
+        );
+    }
+    // null clears the list
+    r.run(
+        "sampler.set",
+        json!({ "instrument": 0, "set": { "initial_cc": null } }),
+    );
+    assert!(r.inst().settings.initial_cc.is_empty());
+}

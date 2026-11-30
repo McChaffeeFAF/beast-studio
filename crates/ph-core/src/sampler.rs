@@ -112,6 +112,20 @@ pub struct InstrumentSettings {
     /// disk). `None` = the engine default (`ph_sampler::DEFAULT_PRELOAD_FRAMES`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preload_frames: Option<u32>,
+    /// Controller values the instrument starts with (and returns to when all notes are
+    /// reset). SFZ `set_ccN` maps here. A controller lane or a live controller moves them as
+    /// usual.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_cc: Vec<InitialCc>,
+}
+
+/// A controller's starting value ([`InstrumentSettings::initial_cc`]).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct InitialCc {
+    /// Controller number, 0..=127.
+    pub controller: u8,
+    /// Starting value, 0..=1.
+    pub value: f32,
 }
 
 impl Default for InstrumentSettings {
@@ -126,6 +140,7 @@ impl Default for InstrumentSettings {
             bend_down: 2.0,
             default_articulation: None,
             preload_frames: None,
+            initial_cc: Vec::new(),
         }
     }
 }
@@ -454,6 +469,8 @@ pub enum LoopMode {
     #[default]
     Forward,
     PingPong,
+    /// Plays forward to the loop end, then runs the loop region backwards, over and over.
+    Backward,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -989,6 +1006,17 @@ pub fn validate_instrument_header(i: &HausInstrument) -> ModelResult<()> {
     }
     check("bend_up", s.bend_up, 0.0, 48.0)?;
     check("bend_down", s.bend_down, 0.0, 48.0)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for c in &s.initial_cc {
+        check_key("initial_cc controller", c.controller)?;
+        check("initial_cc value", c.value, 0.0, 1.0)?;
+        if !seen.insert(c.controller) {
+            return bad(format!(
+                "initial_cc lists controller {} twice",
+                c.controller
+            ));
+        }
+    }
     let mut ids = std::collections::BTreeSet::new();
     for a in &i.articulations {
         if !ids.insert(a.id) {

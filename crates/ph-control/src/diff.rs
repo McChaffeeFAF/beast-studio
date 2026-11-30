@@ -140,6 +140,22 @@ pub fn diff(before: &Project, after: &Project) -> Diff {
                 if o.insert != c.insert {
                     lines.push(format!("{}: routed to insert {}", c.name, c.insert));
                 }
+                // multi-out routing (M3/T8)
+                if o.outputs != c.outputs {
+                    for port in o.outputs.keys().chain(c.outputs.keys()) {
+                        let (was, now) = (o.outputs.get(port), c.outputs.get(port));
+                        if was == now {
+                            continue;
+                        }
+                        lines.push(match now {
+                            Some(to) => {
+                                format!("{}: output {} routed to insert {to}", c.name, port + 1)
+                            }
+                            None => format!("{}: output {} follows its insert", c.name, port + 1),
+                        });
+                    }
+                    lines.dedup();
+                }
             }
         }
     }

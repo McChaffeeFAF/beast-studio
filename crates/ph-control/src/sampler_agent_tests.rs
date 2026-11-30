@@ -311,3 +311,102 @@ fn instrument_report_uris_name_an_instrument() {
         Some(7)
     );
 }
+
+// ------------------------------------------------------------------------------ M3/T8
+
+/// Contiguous stretches of sound in a file (above -40 dBFS, gaps of 100 ms or more split).
+fn sound_segments(path: &Path) -> usize {
+    let d = ph_formats::decode::decode_file(path).unwrap();
+    let gap = (0.1 * d.sample_rate) as usize;
+    let (mut segments, mut quiet) = (0usize, gap);
+    for i in 0..d.frames() {
+        let loud = d.channels.iter().any(|c| c[i].abs() > 0.01);
+        if loud {
+            if quiet >= gap {
+                segments += 1;
+            }
+            quiet = 0;
+        } else {
+            quiet += 1;
+        }
+    }
+    segments
+}
+
+#[test]
+fn an_agent_routes_a_groups_output_to_an_insert_and_hears_the_difference() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = studio(dir.path());
+    let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
+    let lib = dir.path().join("incoming/duo");
+    std::fs::create_dir_all(&lib).unwrap();
+    tone(&lib.join("main.wav"), 261.63, 0.3);
+    tone(&lib.join("aux.wav"), 392.0, 0.3);
+    let sfz = lib.join("duo.sfz");
+    std::fs::write(
+        &sfz,
+        "<region> sample=main.wav key=60\n<region> sample=aux.wav key=62 output=1\n",
+    )
+    .unwrap();
+    let out = call(
+        &a,
+        "run",
+        json!({ "id": "sampler.import", "params": { "path": sfz.to_string_lossy(), "collect": true } }),
+    );
+    let ch = out.value().unwrap()["results"][0]["result"]["channel"].clone();
+    let run = |id: &str, params: Value| {
+        call(&a, "run", json!({ "id": id, "params": params }));
+    };
+    run("pattern.add", json!({}));
+    run(
+        "note.add",
+        json!({ "pattern": 0, "channel": ch, "notes": [
+            { "key": 60, "start": 0, "length": 480 },
+            { "key": 62, "start": 1920, "length": 480 }
+        ] }),
+    );
+    run(
+        "playlist.add_clip",
+        json!({ "track": 0, "pattern": 0, "start": 0 }),
+    );
+    let export = |name: &str| {
+        run(
+            "file.export_audio",
+            json!({ "path": format!("samples/{name}.wav"), "bit_depth": 32, "include_tail": false }),
+        );
+        sound_segments(&dir.path().join(format!("samples/{name}.wav")))
+    };
+    assert_eq!(export("plain"), 2, "both groups sound with no routing");
+
+    // the aux output goes to insert 1, which is muted: only the main group is left
+    call(
+        &a,
+        "route_channel",
+        json!({ "channel": ch, "port": 1, "insert": 1 }),
+    );
+    run("mixer.set_mute", json!({ "insert": 1, "muted": true }));
+    assert_eq!(
+        export("muted"),
+        1,
+        "the routed output is silenced by its insert"
+    );
+    let st = call(&a, "get_state", json!({ "view": "channels" }))
+        .value()
+        .unwrap()
+        .to_string();
+    assert!(
+        st.contains("out 2 -> insert 1"),
+        "the channel view lists the routing: {st}"
+    );
+
+    // unmuted again, and reset to follow the channel's insert
+    run("mixer.set_mute", json!({ "insert": 1, "muted": false }));
+    assert_eq!(export("unmuted"), 2);
+    call(&a, "route_channel", json!({ "channel": ch, "port": 1 }));
+    run("mixer.set_mute", json!({ "insert": 1, "muted": true }));
+    assert_eq!(
+        export("reset"),
+        2,
+        "a port without a route follows the channel's insert"
+    );
+}

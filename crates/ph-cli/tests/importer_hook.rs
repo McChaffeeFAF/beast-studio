@@ -77,6 +77,7 @@ async fn open(project: &Path, importers: Importers) -> (Mcp, ph_control::Studio)
         grant: ph_commands::Grant::full(),
         plugins: Default::default(),
         importers,
+        lazy_plugins: false,
     })
     .unwrap();
     let (server_end, client_end) = tokio::io::duplex(1 << 20);

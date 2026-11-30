@@ -576,6 +576,32 @@ fn loop_crossfade_is_continuous_and_loops_turn_and_exit() {
         pp[0][10_010] > pp[0][10_000],
         "turns again at the loop start"
     );
+    // backward: up to the loop end, then the loop region downwards, and again from its end
+    let bw = render(
+        &mut looped(0, LoopMode::Backward, LoopRelease::Continue),
+        &[on(0, 1, 60, 1.0)],
+        16_000,
+        256,
+        1,
+    );
+    assert!(bw[0][5990] > bw[0][5980], "forward into the loop");
+    assert!(
+        bw[0][6010] < bw[0][6000] && bw[0][7000] < bw[0][6010],
+        "then backwards"
+    );
+    assert!(
+        bw[0][10_010] > bw[0][9_990] + 0.1,
+        "back at the loop end after reaching its start"
+    );
+    assert!(bw[0][10_020] < bw[0][10_010], "and running down again");
+    // a sustain loop that is running backwards is left forwards: on to the end of the sample
+    let mut s = looped(0, LoopMode::Backward, LoopRelease::Exit);
+    render(&mut s, &[on(0, 1, 60, 1.0)], 8_000, 256, 1);
+    let tail = render(&mut s, &[off(0, 1, 60)], 4_000, 256, 1);
+    assert!(
+        tail[0][3_000] > tail[0][100] + 0.2,
+        "after the release the voice plays forwards out of the loop"
+    );
     // sustain loop on a one-shot zone: loops while held, plays out after note-off
     let mut s = looped(0, LoopMode::Forward, LoopRelease::Exit);
     render(&mut s, &[on(0, 1, 60, 1.0)], 30_000, 256, 1);
@@ -1183,4 +1209,165 @@ fn all_features_identical_at_any_block_size() {
             .all(|(p, q)| p.to_bits() == q.to_bits());
         assert!(same, "block {name}");
     }
+}
+
+// ------------------------------------------------------------------------------ M3/T8
+
+/// A controller that starts at a value (SFZ `set_ccN`): a zone conditioned on it plays from
+/// the first note, a controller event moves it, and a reset returns to the starting value.
+#[test]
+fn initial_controller_values_start_and_reset_the_controllers() {
+    let conditioned = |lo: f32, hi: f32| {
+        let mut z = zone(0, (60, 60), 60);
+        z.cc_conditions.push(ph_core::CcCondition {
+            controller: 11,
+            lo,
+            hi,
+        });
+        (z, data(10_000, 0.5))
+    };
+    let mk = || {
+        build(vec![Group::new("g")], vec![conditioned(0.9, 1.0)], |i| {
+            i.settings.initial_cc.push(ph_core::InitialCc {
+                controller: 11,
+                value: 1.0,
+            });
+        })
+    };
+    let loud = |s: &mut HausSampler, events: &[Event]| {
+        let out = render(s, events, 2000, 256, 1);
+        out[0][..2000].iter().fold(0.0f32, |m, v| m.max(v.abs()))
+    };
+    assert!(
+        loud(&mut mk(), &[on(0, 1, 60, 1.0)]) > 0.1,
+        "plays at the starting value"
+    );
+    // a controller move takes the condition away; a reset brings the starting value back
+    let moved = [cc(0, 11, 0.2), on(10, 2, 60, 1.0)];
+    assert_eq!(loud(&mut mk(), &moved), 0.0);
+    let reset = Event {
+        frame: 20,
+        kind: EventKind::AllNotesOff,
+    };
+    let after = [cc(0, 11, 0.2), reset, on(30, 3, 60, 1.0)];
+    assert!(loud(&mut mk(), &after) > 0.1, "a reset restores the start");
+    // without the setting every controller starts at 0
+    let mut plain = build(vec![Group::new("g")], vec![conditioned(0.9, 1.0)], |_| {});
+    assert_eq!(loud(&mut plain, &[on(0, 1, 60, 1.0)]), 0.0);
+}
+
+/// Mono and legato groups return to a key that is still down when the sounding one is let
+/// go: mono retriggers it, legato glides back to it without a new voice; a poly group in the
+/// same instrument is left alone, and letting go of a key that is not sounding changes
+/// nothing.
+#[test]
+fn mono_and_legato_return_to_the_held_key() {
+    for poly in [Polyphony::Legato, Polyphony::Mono] {
+        let mut g = Group::new("g");
+        g.polyphony = poly;
+        let mut p = Group::new("poly");
+        p.polyphony = Polyphony::Poly;
+        let (mut z0, mut z1) = (zone(0, (0, 127), 60), zone(1, (0, 127), 60));
+        z0.one_shot = false;
+        z1.one_shot = false;
+        let mut s = build(
+            vec![g, p],
+            vec![(z0, data(96_000, 0.5)), (z1, data(96_000, 0.5))],
+            |_| {},
+        );
+        let in_group = |s: &HausSampler, gi: usize| {
+            s.voices()
+                .iter()
+                .filter(|v| v.counts() && v.group == gi)
+                .map(|v| v.key)
+                .collect::<Vec<_>>()
+        };
+        // 60 held, 72 pressed over it, then 72 let go: back to 60
+        render(
+            &mut s,
+            &[on(0, 1, 60, 1.0), on(2000, 2, 72, 1.0)],
+            3000,
+            64,
+            1,
+        );
+        assert_eq!(in_group(&s, 0), vec![72], "{poly:?}: the newest key sounds");
+        let before = s
+            .voices()
+            .iter()
+            .filter(|v| v.counts() && v.group == 1)
+            .count();
+        assert_eq!(before, 2, "the poly group plays both notes");
+        render(&mut s, &[off(0, 2, 72)], 2000, 64, 1);
+        assert_eq!(in_group(&s, 0), vec![60], "{poly:?}: back to the held key");
+        let poly_voices = s
+            .voices()
+            .iter()
+            .filter(|v| v.counts() && v.group == 1)
+            .count();
+        assert_eq!(
+            poly_voices, 1,
+            "{poly:?}: the poly group's note 72 is released, 60 stays"
+        );
+        if poly == Polyphony::Legato {
+            let n = s
+                .voices()
+                .iter()
+                .filter(|v| v.counts() && v.group == 0)
+                .count();
+            assert_eq!(n, 1, "legato glides back on the same voice");
+        }
+        // letting go of the last key ends the group's note
+        render(&mut s, &[off(0, 1, 60)], 48_000, 64, 1);
+        assert!(in_group(&s, 0).is_empty(), "{poly:?}: released");
+    }
+    // a one-shot zone in a mono group (an open and a closed hat) plays out: letting go of its
+    // key does not bring the older key back
+    let mut g = Group::new("hats");
+    g.polyphony = Polyphony::Mono;
+    let (mut open, mut closed) = (zone(0, (60, 60), 60), zone(0, (62, 62), 62));
+    open.one_shot = true;
+    closed.one_shot = true;
+    let mut s = build(
+        vec![g],
+        vec![(open, data(96_000, 0.5)), (closed, data(96_000, 0.5))],
+        |_| {},
+    );
+    render(
+        &mut s,
+        &[on(0, 1, 60, 1.0), on(1000, 2, 62, 1.0), off(2000, 2, 62)],
+        3000,
+        64,
+        1,
+    );
+    let keys: Vec<u8> = s
+        .voices()
+        .iter()
+        .filter(|v| v.counts())
+        .map(|v| v.key)
+        .collect();
+    assert_eq!(
+        keys,
+        vec![62],
+        "the closed hat plays out; the open hat does not return"
+    );
+    // a key that is not sounding (an older one) is let go: the sounding note stays
+    let mut g = Group::new("g");
+    g.polyphony = Polyphony::Mono;
+    let mut z = zone(0, (0, 127), 60);
+    z.one_shot = false;
+    let mut s = build(vec![g], vec![(z, data(96_000, 0.5))], |_| {});
+    render(
+        &mut s,
+        &[on(0, 1, 60, 1.0), on(1000, 2, 72, 1.0), off(2000, 1, 60)],
+        3000,
+        64,
+        1,
+    );
+    let keys: Vec<u8> = s
+        .voices()
+        .iter()
+        .filter(|v| v.counts())
+        .map(|v| v.key)
+        .collect();
+    assert_eq!(keys, vec![72]);
 }

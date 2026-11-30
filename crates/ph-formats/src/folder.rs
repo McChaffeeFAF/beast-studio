@@ -186,7 +186,13 @@ pub fn validate(p: &Project) -> FormatResult<()> {
         }
     }
     for (id, ch) in p.channels.iter() {
-        if ch.id != *id || ch.insert.0 as usize > MIXER_INSERTS {
+        if ch.id != *id
+            || ch.insert.0 as usize > MIXER_INSERTS
+            || ch
+                .outputs
+                .iter()
+                .any(|(p, to)| *p >= ph_core::MAX_OUTPUT_BUSES || to.0 as usize > MIXER_INSERTS)
+        {
             return bad(format!("channel {id} is malformed"));
         }
     }

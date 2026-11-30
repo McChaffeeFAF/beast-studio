@@ -865,10 +865,7 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
             if le > ls {
                 let mode = match zr.loop_dir {
                     2 => LoopMode::PingPong,
-                    1 => {
-                        notes.approx("exs:loop-backward", "backward loops play forward");
-                        LoopMode::Forward
-                    }
+                    1 => LoopMode::Backward,
                     _ => LoopMode::Forward,
                 };
                 let xf = (zr.loop_xfade_ms as u64 * rate.max(1) as u64 / 1000).min(le - ls);

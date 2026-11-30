@@ -97,6 +97,14 @@ pub fn channel_insert(c: ChannelId, insert: u32) -> Request {
         json!({ "channel": c, "insert": insert }),
     )
 }
+/// Routes output `port` (1 and up) of a multi-out instrument to `insert`, or back to the
+/// channel's own insert with `None` (M3/T8).
+pub fn channel_output(c: ChannelId, port: u32, insert: Option<u32>) -> Request {
+    req(
+        "channel.set_insert",
+        json!({ "channel": c, "port": port, "insert": insert }),
+    )
+}
 pub fn channel_move(c: ChannelId, index: usize) -> Request {
     req("channel.move", json!({ "channel": c, "index": index }))
 }
