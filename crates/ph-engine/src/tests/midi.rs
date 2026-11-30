@@ -197,9 +197,14 @@ fn midi_learn_maps_the_next_controller_and_mapped_ones_become_control_events() {
             target: target.clone()
         }]
     );
-    // mapped: a Control event with the 0..1 value
+    // mapped: a Control event with the 0..1 value. Wait for this exact one: the unmapped CC
+    // sent first can reach the MIDI thread after learning began, and then the learning CC
+    // (value 10) arrives as a Control event of its own first.
     fake.send("Test Keys", &[0xb0, 21, 127]);
-    let seen = wait_event(&svc, |e| matches!(e, MidiEvent::Control { .. }));
+    let seen = wait_event(
+        &svc,
+        |e| matches!(e, MidiEvent::Control { value, .. } if *value == 1.0),
+    );
     assert!(seen.contains(&MidiEvent::Control {
         target: target.clone(),
         value: 1.0,
