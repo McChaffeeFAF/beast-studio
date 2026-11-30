@@ -124,6 +124,7 @@ readers; writers never produce them.
 | `bend_up`, `bend_down` | float | semitones, 0..=48 | 2.0 |
 | `default_articulation` | integer | an articulation `id` | absent = the first articulation |
 | `preload_frames` | integer | frames of each sample kept in memory; the rest streams | absent = engine default (32768) |
+| `initial_cc` | array of tables | controller start values (M3/T8): each has `controller` (0..=127) and `value` (0..=1), a controller at most once. The controller starts there and returns to it on a reset (stop); a controller lane or a live controller moves it as usual | absent = every controller starts at 0 |
 
 ### 4.2 `[source]` (provenance)
 
@@ -179,7 +180,7 @@ in all of them. An instrument without articulations plays every group.
 | `lfos` | array of tables | at most 4; `{ shape, rate, delay, fade }`: shape `sine` (default), `triangle`, `square`, `saw_up`, `saw_down`, `random` (seeded sample and hold); `rate` Hz 0.01..=100; `delay`, `fade` seconds | empty |
 | `voice_limit` | integer | ≥ 1 | absent = only the instrument's limit |
 | `stealing` | string | `oldest`, `quietest`, `newest`, `none` (the new note does not sound) | `oldest` |
-| `polyphony` | string | `poly`, `mono` (a new note retriggers), `legato` (an overlapping note glides without retriggering) | `poly` |
+| `polyphony` | string | `poly`, `mono` (a new note retriggers), `legato` (an overlapping note glides without retriggering). In both, letting go of the sounding key while an earlier key is still held returns to that key (a retrigger for `mono`, a glide for `legato`) | `poly` |
 | `portamento` | float | glide seconds for mono/legato, 0..=10 | 0.0 |
 | `round_robin` | string | `sequential` (positions 0, 1, 2, ... in turn) or `random` (seeded; never the same position twice in a row when there are two or more) | `sequential` |
 | `output` | integer | output bus: 0 = main, 1..=15 = extra outputs (multi-out) | 0 |
@@ -235,7 +236,7 @@ in all of them. An instrument without articulations plays every group.
 
 | key | type | unit | default |
 |---|---|---|---|
-| `mode` | string | `forward` or `ping_pong` | `forward` |
+| `mode` | string | `forward`, `ping_pong`, or `backward` (M3/T8: plays forward to the loop end, then runs the loop region backwards, again and again) | `forward` |
 | `start` | integer | first looped frame; inside `start..end` of the zone | required |
 | `end` | integer | one past the last looped frame | required |
 | `crossfade` | integer | frames before `end`, at most the loop length | 0 |
