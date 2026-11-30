@@ -242,10 +242,16 @@ pub fn run(options: Options) -> eframe::Result {
         }),
     );
     // The window is closed and the app (with its studio and engine) dropped: shut hosted
-    // plugins down in order, or end without their exit code if they cannot (see ph-cli).
-    if !ph_engine::plugins::shutdown(std::time::Duration::from_secs(10)) {
-        eprintln!("warning: a plugin did not shut down in time; exiting without its cleanup");
-        ph_engine::plugins::hard_exit(if result.is_ok() { 0 } else { 1 });
+    // plugins down in order and end without running their exit code (see ph-cli). The error,
+    // if any, is reported first, because on Windows this does not return when plugins ran.
+    if let Err(e) = &result
+        && ph_engine::plugins::plugins_started()
+    {
+        eprintln!("beast-studio: {e}");
     }
+    ph_engine::plugins::exit_after_shutdown(
+        std::time::Duration::from_secs(10),
+        if result.is_ok() { 0 } else { 1 },
+    );
     result
 }

@@ -33,6 +33,55 @@ pub mod clap;
 pub mod embed;
 pub mod exit_diag;
 
+/// Whether any plugin was ever loaded in this process (the plugins' main thread started).
+/// When it was, [`exit_after_shutdown`] does not return on Windows.
+pub fn plugins_started() -> bool {
+    main_thread::started()
+}
+
+/// Shuts hosted plugins down for the end of the process, then ends it with `code`. Returns
+/// (doing nothing) only when no plugin was ever loaded, or, outside Windows, when the orderly
+/// [`shutdown`] finished; the caller then exits normally.
+///
+/// On Windows the instances are destroyed in order as in [`shutdown`], but the modules are
+/// **not** told to exit: Kontakt 7 faulted inside its own `ExitDll` in about 1 render in 16
+/// (2026-11-29, a null write at stage "exiting modules" while its background threads were
+/// still running). The process then ends with [`hard_exit`] (`TerminateProcess`), which runs
+/// no DLL detach code at all, so neither that nor the original fault at normal process exit
+/// can happen. Windows crash dialogs are switched off first, so a plugin fault this late can
+/// never put a window on the screen. Everything the program writes is saved and flushed
+/// before this is called.
+pub fn exit_after_shutdown(timeout: std::time::Duration, code: i32) {
+    if main_thread::started() {
+        end_process(timeout, code);
+    }
+}
+
+#[cfg(windows)]
+fn end_process(timeout: std::time::Duration, code: i32) -> ! {
+    // SAFETY: plain call; only changes how this process reports its own faults
+    unsafe {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+        };
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    }
+    if !shutdown_inner(timeout, false) {
+        eprintln!("warning: a plugin did not shut down in time; exiting without its cleanup");
+    }
+    exit_diag::stage("terminating");
+    hard_exit(code)
+}
+
+#[cfg(not(windows))]
+fn end_process(timeout: std::time::Duration, code: i32) {
+    if !shutdown(timeout) {
+        eprintln!("warning: a plugin did not shut down in time; exiting without its cleanup");
+        exit_diag::stage("hard exit");
+        hard_exit(code);
+    }
+}
+
 /// Ends the process now with `code`, without running exit handlers or any loaded module's
 /// shutdown code (Windows: `TerminateProcess`). Standard output and error are flushed first.
 /// Only for when [`shutdown`] could not finish: a plugin left loaded faults in its own DLL
@@ -56,6 +105,10 @@ pub fn hard_exit(code: i32) -> ! {
 /// false when the main thread did not finish within `timeout` (a hung plugin); the caller
 /// then exits anyway. Never starts the main thread just to stop it.
 pub fn shutdown(timeout: std::time::Duration) -> bool {
+    shutdown_inner(timeout, true)
+}
+
+fn shutdown_inner(timeout: std::time::Duration, exit_modules: bool) -> bool {
     if !main_thread::started() {
         return true;
     }
@@ -118,6 +171,10 @@ pub fn shutdown(timeout: std::time::Duration) -> bool {
         main.run_timeout(vst3::since_last_destroy, left()).flatten(),
         SETTLE,
     );
+    if !exit_modules {
+        stage("shutdown: done (modules left loaded)");
+        return true;
+    }
     stage("shutdown: exiting modules");
     let done = main.run_timeout(vst3::exit_modules, left()).is_some();
     stage("shutdown: done");

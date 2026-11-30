@@ -627,16 +627,11 @@ where
             2
         }
     };
-    // Hosted plugins are shut down in order before the process exits (see
-    // `ph_engine::plugins::shutdown`). If that cannot finish (a plugin's own teardown hangs or
-    // loops), the process ends without running any plugin's exit code: everything this
-    // program writes is already saved and flushed at this point, and letting the plugin's
-    // DLL detach run instead is what crashed (Kontakt 7, 2026-11).
-    if !ph_engine::plugins::shutdown(std::time::Duration::from_secs(10)) {
-        eprintln!("warning: a plugin did not shut down in time; exiting without its cleanup");
-        ph_engine::plugins::exit_diag::stage("hard exit");
-        ph_engine::plugins::hard_exit(code as i32);
-    }
+    // Hosted plugins are shut down in order and, on Windows, the process then ends without
+    // running any plugin's exit code (see `ph_engine::plugins::exit_after_shutdown`):
+    // everything this program writes is already saved and flushed at this point, and a
+    // plugin's own exit code is what crashed (Kontakt 7, 2026-11).
+    ph_engine::plugins::exit_after_shutdown(std::time::Duration::from_secs(10), code as i32);
     ph_engine::plugins::exit_diag::stage("returning from main");
     ExitCode::from(code)
 }

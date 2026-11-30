@@ -58,3 +58,48 @@ fn shutdown_destroys_every_instance_before_the_module_exits() {
     );
     let _ = std::fs::remove_file(&log);
 }
+
+/// The end of a real process (ph-cli, ph-app): instances are destroyed, the module is *not*
+/// told to exit, and the process ends with the given code. Runs this test binary again as a
+/// child, because the call ends the process.
+#[test]
+fn exit_after_shutdown_ends_the_process_without_exit_dll() {
+    let Some(path) = test_plugins().vst3.clone() else {
+        return;
+    };
+    if std::env::var_os("PH_EXIT_CHILD").is_some() {
+        let infos = Vst3Format::new().scan(&path).unwrap();
+        let mut i = Vst3Format::new().instantiate(&infos[0]).unwrap();
+        i.activate(&ActivateInfo {
+            sample_rate: 48_000.0,
+            max_frames: 128,
+            quality: Quality::Live,
+            seed: 1,
+        });
+        drop(i);
+        exit_after_shutdown(Duration::from_secs(20), 7);
+        unreachable!("exit_after_shutdown returned after a plugin was loaded");
+    }
+    let log = std::env::temp_dir().join(format!("ph-vst3-exit-child-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "exit_after_shutdown_ends_the_process_without_exit_dll",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("PH_EXIT_CHILD", "1")
+        .env("PH_TEST_VST3_EXIT_LOG", &log)
+        .status()
+        .unwrap();
+    assert_eq!(
+        status.code(),
+        Some(7),
+        "the child ended with the given code"
+    );
+    assert!(
+        std::fs::read_to_string(&log).unwrap_or_default().is_empty(),
+        "ExitDll did not run"
+    );
+    let _ = std::fs::remove_file(&log);
+}
