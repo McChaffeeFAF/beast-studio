@@ -4,6 +4,9 @@ All notable changes to Beast Studio (formerly Patternhaus). Versions follow the 
 
 ## Unreleased
 
+### Fixed
+- **Exit crash with Kontakt, the rest of it.** About 1 render in 16 with ten Kontakt instances still crashed inside Kontakt's own module exit. Beast Studio now ends the process right after the plugins are shut down, without running that code, and a late plugin fault can no longer show a Windows crash dialog.
+
 ### Renamed
 - **Renamed from Patternhaus to Beast Studio.** The product is Beast Studio, the built-in sampler is Beast Sampler (formerly Haus Sampler); it stays open source (MIT OR Apache-2.0), while the name, the mascot and the brand art are not under that licence (`brand/`, README "Trademarks and brand assets"). Crate, type, module and test-plugin names, and everything saved in projects or catalogue entries (`factory:drums/haus808/...`, the `patternhaus-instrument` format name, plugin-state files), are unchanged.
   - **Binaries:** `ph-app` is `beast-studio`, `patternhaus-cli` is `beast-studio-cli`; the launchers are `Beast Studio.bat` / `beast-studio.sh`; release zips are named `beast-studio-...`. `ph-plugin-scan` keeps its name (the test helper and the packaging find it too).
