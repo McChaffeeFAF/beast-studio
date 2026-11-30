@@ -4,7 +4,7 @@
 
 An open-source, pattern-based digital audio workstation in Rust, in the workflow tradition of FL Studio. AI agents can drive every part of it.
 
-> **Status: pre-alpha.** Milestone 1, "make a beat", is complete (`v0.1.0-m1`, see [CHANGELOG.md](CHANGELOG.md)). You can program drums and a synth, mix with the built-in effects, arrange, play live, save, and export WAV/FLAC, by hand or through an AI agent. Expect rough edges.
+> **Status: pre-alpha.** Milestone 1, "make a beat", is released (`v0.1.0-m1`, see [CHANGELOG.md](CHANGELOG.md)). Milestone 2, "make a song" (automation, audio clips and recording, plugin hosting, FLP import), and milestone 3, the Beast Sampler, are built and tested; their tags (`v0.2.0-m2`, then `v0.3.0-m3`) wait for the owner's hands-on checks. You can program drums and a synth, play multi-sample instruments, host CLAP and VST3 plugins, mix with the built-in effects, arrange, play live, save, and export WAV, FLAC or Ogg, by hand or through an AI agent. Expect rough edges.
 
 ## Editions
 
@@ -60,6 +60,17 @@ Beast Studio was called Patternhaus until 2026-11-27. Nothing you set up under t
 | MCP server and resources | server `beast-studio`, resources such as `beast-studio://events` | `patternhaus://...` URIs are read as aliases. |
 | Default project folders | `Documents/Beast Studio Projects`, `./beast-studio-project` | Existing folders still open; the launchers and the CLI fall back to the old ones when only those exist. |
 
+## Beast Sampler and the plugin catalogue
+
+What milestone 3 added, as it works today (the details are in [docs/milestones/M3.md](docs/milestones/M3.md)):
+
+- **Beast Sampler** plays real multi-sample libraries. It opens SFZ, SF2/SF3, DecentSampler and EXS24 instruments, with an import report that lists what was approximated, skipped or kept for later. It streams big libraries from disk, and plays velocity layers, round robins, release triggers, keyswitched articulations, loops, mono and legato groups, a modulation matrix, per-group effects and separate outputs. Instruments are saved in an open native format ([docs/formats/haus-instrument.md](docs/formats/haus-instrument.md)).
+- **Not yet:** scripts (Luau and Kontakt-style scripting) and instrument skins are milestone 3b, so libraries that depend on them play without their scripted behaviour; the report says so. Every format's per-feature coverage, and what is still missing, is in [docs/parity/haus-sampler.md](docs/parity/haus-sampler.md). Encrypted or licence-locked libraries are refused, never opened.
+- **Importer hook:** more formats can be added by a separately built importer, with no change to Beast Studio ([docs/formats/importer-hook.md](docs/formats/importer-hook.md)).
+- **Plugin catalogue:** a hosted plugin instrument you have set up in its own editor can be saved with a playing guide (range, keyswitches, controllers), found by search and added to any project, by you or by an agent ([docs/formats/catalogue.md](docs/formats/catalogue.md)). The plugin's state is stored as the plugin gave it, never parsed.
+- **Controller lanes** (CC 0-119 and pitch bend) under the piano roll shape dynamics on a sampler or a hosted plugin, and round-trip through MIDI files.
+- **For agents:** `sampler.*`, `catalogue.*` and `cc.*` commands, a zones view with a playing guide, a zone-map snapshot, and `analyze` for the tempo and beat grid of a render, a sample or a clip.
+
 ## Developing
 
 Start with [AGENTS.md](AGENTS.md). Before a PR, run:
@@ -71,15 +82,16 @@ cargo test --workspace && cargo xtask check && cargo deny check
 
 Other repository tasks:
 - `cargo xtask golden [--update]`: the golden renders;
-- `cargo xtask perf`: the performance gate on the reference machine;
+- `cargo xtask perf`: the performance gate on the reference machine (`--report` only prints);
+- `cargo xtask sampler-stress`: the streaming stress test over a generated library of about 2 GB;
 - `cargo xtask notices`: regenerates the third-party notices.
 
 ## What it will be
 
 - **Pattern workflow:** channel rack, step sequencer, piano roll, playlist and mixer, plus modular routing, an audio editor, live performance mode, and slicing and time-stretch.
 - **Agent-drivable:** every action in the app is a command. The UI, a CLI, a JSON-RPC channel and an MCP server all use the same commands. Agents can edit live alongside you, with per-author undo. They can also "hear" the result through loudness, spectrum, key and chord analysis, and spectrogram images.
-- **Beast Sampler:** a deep multi-sample instrument. It opens SFZ, SF2/SF3, DecentSampler and EXS instruments, saves them in an open native format, and takes more formats through a documented importer hook. It does not circumvent encrypted or licence-locked libraries.
-- **Plugins:** CLAP and VST3 (later AU and LV2), with crash isolation and a 32-bit bridge.
+- **Beast Sampler:** a deep multi-sample instrument (built in milestone 3; scripts and skins follow in 3b). It opens SFZ, SF2/SF3, DecentSampler and EXS instruments, saves them in an open native format, and takes more formats through a documented importer hook. It does not circumvent encrypted or licence-locked libraries.
+- **Plugins:** CLAP and VST3 are hosted in-process today (with a crash guard and a catalogue of set-up instruments); AU and LV2, sandboxed plugins and a 32-bit bridge come later.
 - **Real-time safe engine:** multicore, with 64-bit summing on the master, and an offline renderer that serves as the test oracle.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the full design and milestones.

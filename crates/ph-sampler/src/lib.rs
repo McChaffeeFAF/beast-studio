@@ -34,8 +34,9 @@
 //!
 //! Output port 0 is the main stereo output. A group with `output: n` (n ≥ 1) plays into port
 //! `n` (named `out <n + 1>`); the descriptor lists ports up to the highest bus a group uses.
-//! A host that passes fewer ports than that (the engine passes only port 0, until the
-//! mixer routes extra outputs, M3/T8) gets those buses mixed into port 0, so nothing is lost.
+//! The engine passes every port and routes each to a mixer insert (`Channel.outputs`, M3/T8);
+//! a host that passes fewer ports than that gets those buses mixed into port 0, so nothing
+//! is lost.
 
 pub mod effects;
 pub mod env;

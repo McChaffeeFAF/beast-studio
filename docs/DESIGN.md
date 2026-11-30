@@ -49,6 +49,8 @@ A feature counts as done only when both columns are ticked.
 - **M3, Beast Sampler:** the multi-sample engine, SFZ/SF2/DecentSampler/EXS, and an importer hook for formats built outside the project.
 - **M4, Pro:** the modular-routing UI, live performance mode, plugin delay compensation (PDC), sandboxed plugins, stems, DAWproject, Linux and macOS.
 
+*Status note, 2026-11-29 (M3/T8; no decision changed):* M1 is released and M2 is built (its tag waits for the owner). M3 is built and tested: the Beast Sampler engine, the SFZ, SF2/SF3, DecentSampler and EXS24 importers, the native format, the importer hook, multi-out, the hosted-plugin catalogue (an owner addition, 2026-11-05) and controller lanes. **Moved to M3b:** the Luau script host, the KSP compatibility layer and declarative instrument skins (they are read, kept and reported as "not run yet"). **Moved to M4:** the Beast Sampler as a CLAP/VST3 plugin for other DAWs, and routing of a hosted plugin's extra output ports. What each importer plays and what it still lacks is in `docs/parity/haus-sampler.md`.
+
 ## 2. Architecture and crate layering
 
 **Decided 2026-10-10.** The owner approved the layering; Claude owns crate-level details and flags anything that affects users. Engine first, with a thin UI on top. The layering is checked in CI, so a crate may only depend on crates below it:
@@ -281,6 +283,8 @@ How it works:
   5. **Kontakt:** *revised 2026-11-05 by the owner:* not part of this repository. Beast Studio provides a generic importer hook (M3/T6); a Kontakt importer, if any, is a separate component outside the public project.
   6. **KSP scripts:** run by the KSP compatibility layer described above.
 - **Hard boundary:** no circumvention of encrypted or licence-locked libraries, such as NI "Player" libraries and Native Access–activated content. That would break anti-circumvention law and the libraries' licences. When the sampler meets one, it says so plainly.
+
+*Status note, 2026-11-29 (M3/T8; no decision changed):* shipped in M3 are the zone, group and articulation model, streaming, release triggers, round robins, crossfades, mono and legato groups (with glide and return to a held key), the modulation matrix, per-group effects, true multi-out for the built-in sampler's groups, the native format, and the SFZ, SF2/SF3, DecentSampler and EXS24 importers with a per-feature parity table. **Not yet (M3b):** Luau scripting, the KSP compatibility layer (`docs/parity/ksp.md` is not started) and instrument skins. **Not yet (M4):** the sampler as a plugin build, and routing a hosted plugin's extra outputs. A list of the features each importer reads but does not yet play is "Known gaps (after M3)" in `docs/parity/haus-sampler.md`.
 
 ## 9. UI
 
