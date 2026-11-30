@@ -41,10 +41,10 @@ keyswitched articulations.
    - Save the project (Ctrl+S), close Beast Studio, start it again and open the project. The
      channel plays exactly as before, with your zone edit and default articulation.
    - **Load Beast Sampler instrument…** in the window loads the saved folder back onto the channel.
-7. **Optional: your private Kontakt reader.** If your separately built Kontakt importer is
-   installed (M3/T6 hook), drop an unencrypted `.nki` on the rack and repeat steps 2 to 6
-   with it. Encrypted or licence-locked libraries must be refused with a plain message,
-   never opened.
+7. **Optional: an importer you built outside the repository.** If one is installed through
+   the importer hook (`docs/formats/importer-hook.md`), drop one of its files on the rack and
+   repeat steps 2 to 6 with it. Encrypted or licence-locked libraries must be refused with a
+   plain message, never opened.
 
 Report anything that sounds different from the library's own player, with the Import report
 tab's contents, so the parity table (`docs/parity/haus-sampler.md`) can be updated.
