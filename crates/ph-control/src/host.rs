@@ -174,6 +174,41 @@ fn normalise(base: &Path, path: &str) -> Option<PathBuf> {
 }
 
 impl Host for EngineHost {
+    fn script_status(
+        &self,
+        project: &Project,
+        instrument: ph_core::InstrumentId,
+    ) -> CmdResult<ScriptStatus> {
+        let e = &self.engine;
+        let underruns = e.stats().script_underruns;
+        let latency = e.script_latency_frames();
+        let playing: Vec<ph_core::ChannelId> =
+            project.channels_playing(instrument).map(|c| c.id).collect();
+        let instances = e
+            .script_instances()
+            .into_iter()
+            .filter(|s| playing.contains(&s.channel))
+            .map(|s| ScriptInstanceStatus {
+                channel: s.channel,
+                running: s.running,
+                lines: s
+                    .lines
+                    .into_iter()
+                    .map(|l| ScriptLogLine {
+                        time: l.time,
+                        level: l.level.to_string(),
+                        line: l.line,
+                        message: l.message,
+                    })
+                    .collect(),
+                total: s.total,
+                script_underruns: underruns,
+                latency_frames: latency,
+            })
+            .collect();
+        Ok(ScriptStatus { instances })
+    }
+
     fn transport(&mut self, cmd: TransportCmd) -> CmdResult<TransportState> {
         let e = &self.engine;
         let status = match cmd {

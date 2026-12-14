@@ -3176,6 +3176,7 @@ dependencies = [
  "ph-core",
  "ph-dsp",
  "ph-node",
+ "ph-script",
 ]
 
 [[package]]
@@ -3191,6 +3192,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ph-script"
+version = "0.3.0"
+dependencies = [
+ "rtrb",
 ]
 
 [[package]]

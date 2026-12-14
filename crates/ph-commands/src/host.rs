@@ -255,6 +255,54 @@ pub trait Host {
         let _ = (controller, device);
         Err(no_midi())
     }
+
+    // ---- script host (M3b/T0). Additive default: no engine, so no script runs.
+
+    /// The script state of every channel that plays `instrument`: log lines (oldest first),
+    /// script underruns, live-input latency. Hosts without an engine report nothing running.
+    fn script_status(
+        &self,
+        project: &Project,
+        instrument: ph_core::InstrumentId,
+    ) -> CmdResult<ScriptStatus> {
+        let _ = (project, instrument);
+        Ok(ScriptStatus::default())
+    }
+}
+
+/// What [`Host::script_status`] reports for one instrument (`sampler.script_log`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScriptStatus {
+    /// One entry per channel whose instrument instance runs a script.
+    pub instances: Vec<ScriptInstanceStatus>,
+}
+
+/// One running script instance (a channel playing the instrument).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScriptInstanceStatus {
+    pub channel: ph_core::ChannelId,
+    /// True while the script runs (false when it could not be made or hit its memory cap).
+    pub running: bool,
+    /// Kept log lines, oldest first (at most 500).
+    pub lines: Vec<ScriptLogLine>,
+    /// Lines ever written (more than `lines` once old ones were dropped).
+    pub total: u64,
+    /// Blocks played unscripted because the script thread was late (engine-wide count).
+    pub script_underruns: u64,
+    /// Live input to this channel is heard this many frames late (one block).
+    pub latency_frames: u32,
+}
+
+/// One script log line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScriptLogLine {
+    /// Script time: frames since the instance's last reset (play start, stop, seek).
+    pub time: u64,
+    /// info, warning or error.
+    pub level: String,
+    /// 1-based script line, when known.
+    pub line: Option<u32>,
+    pub message: String,
 }
 
 fn no_audio_input() -> CmdError {

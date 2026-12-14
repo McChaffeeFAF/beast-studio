@@ -239,3 +239,29 @@ fn version_3_projects_with_instruments_round_trip_and_are_checked() {
     assert_ne!(broken, text);
     assert!(project_from_json(&broken).is_err());
 }
+
+/// M3b/T0: a version 1 instrument file (`fixtures/m3-instrument/`: the example of
+/// `docs/formats/haus-instrument.md` as it stood at the end of M3, hand-written, not writer
+/// output) loads into the same model as its
+/// version 2 resave, with no controls, script or skin, so it plans and renders as in M3. The
+/// resave differs from the original only in its version line.
+#[test]
+fn an_m3_instrument_file_loads_unchanged_into_version_2() {
+    let dir = fixtures().join("m3-instrument");
+    let v1 = lf(&std::fs::read_to_string(dir.join("instrument.toml")).unwrap());
+    assert!(v1.contains("version = 1"), "the fixture is version 1");
+    let inst = ph_formats::instrument::load_instrument(&dir).unwrap();
+    assert!(inst.controls.is_empty() && inst.script.is_none() && inst.ui.is_empty());
+    let out = tempfile::tempdir().unwrap();
+    ph_formats::instrument::save_instrument(&inst, out.path()).unwrap();
+    let v2 = std::fs::read_to_string(out.path().join("instrument.toml")).unwrap();
+    assert!(v2.contains("version = 2"), "{v2}");
+    let again = ph_formats::instrument::load_instrument(out.path()).unwrap();
+    assert_eq!(again, inst, "the version 2 resave is the same instrument");
+    assert_eq!(
+        ph_formats::instrument::instrument_from_toml(&v2.replacen("version = 2", "version = 1", 1))
+            .unwrap(),
+        inst,
+        "the resave is the M3 file with a new version number"
+    );
+}

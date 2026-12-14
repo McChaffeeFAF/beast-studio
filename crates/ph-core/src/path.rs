@@ -10,7 +10,8 @@ use std::str::FromStr;
 /// String form (what agents see): `settings`, `channel/3`, `channel_order`, `pattern/2`,
 /// `pattern_order`, `note/<pattern>/<channel>/<note>`, `cc/<pattern>/<channel>/<point>` (M3), `insert/4`, `track/0`, `clip/7`,
 /// `sample/2` and `point/<clip>/<point>` (format 2), `instrument/<i>`,
-/// `instrument/<i>/group/<g>` and `instrument/<i>/zone/<z>` (format 3).
+/// `instrument/<i>/group/<g>` and `instrument/<i>/zone/<z>` (format 3),
+/// `instrument/<i>/control/<c>` and `instrument/<i>/script` (M3b, format still 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ObjectPath {
     /// Value: [`ProjectSettings`]. Always present.
@@ -43,6 +44,10 @@ pub enum ObjectPath {
     Group(InstrumentId, GroupId),
     /// Value: [`Zone`] of a Beast Sampler instrument.
     Zone(InstrumentId, ZoneId),
+    /// Value: [`Control`] of a Beast Sampler instrument (M3b).
+    Control(InstrumentId, ControlId),
+    /// Value: [`InstrumentScript`], the instrument's script (M3b).
+    Script(InstrumentId),
 }
 
 impl ObjectPath {
@@ -82,6 +87,8 @@ impl fmt::Display for ObjectPath {
             ObjectPath::Instrument(i) => write!(f, "instrument/{i}"),
             ObjectPath::Group(i, g) => write!(f, "instrument/{i}/group/{g}"),
             ObjectPath::Zone(i, z) => write!(f, "instrument/{i}/zone/{z}"),
+            ObjectPath::Control(i, c) => write!(f, "instrument/{i}/control/{c}"),
+            ObjectPath::Script(i) => write!(f, "instrument/{i}/script"),
         }
     }
 }
@@ -119,6 +126,10 @@ impl FromStr for ObjectPath {
             ("instrument", 4) if parts[2] == "zone" => {
                 ObjectPath::Zone(InstrumentId(num(1)?), ZoneId(num(3)?))
             }
+            ("instrument", 4) if parts[2] == "control" => {
+                ObjectPath::Control(InstrumentId(num(1)?), ControlId(num(3)?))
+            }
+            ("instrument", 3) if parts[2] == "script" => ObjectPath::Script(InstrumentId(num(1)?)),
             _ => return Err(bad()),
         };
         Ok(path)
@@ -146,8 +157,8 @@ impl JsonSchema for ObjectPath {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
-            "description": "Object path: settings | channel/<id> | channel_order | pattern/<id> | pattern_order | note/<pattern>/<channel>/<note> | cc/<pattern>/<channel>/<point> | insert/<n> | track/<n> | clip/<id> | sample/<id> | point/<clip>/<point> | instrument/<id> | instrument/<id>/group/<id> | instrument/<id>/zone/<id>",
-            "pattern": "^(settings|channel_order|pattern_order|(channel|pattern|insert|track|clip|sample|instrument)/\\d+|point/\\d+/\\d+|instrument/\\d+/(group|zone)/\\d+|(note|cc)/\\d+/\\d+/\\d+)$"
+            "description": "Object path: settings | channel/<id> | channel_order | pattern/<id> | pattern_order | note/<pattern>/<channel>/<note> | cc/<pattern>/<channel>/<point> | insert/<n> | track/<n> | clip/<id> | sample/<id> | point/<clip>/<point> | instrument/<id> | instrument/<id>/group/<id> | instrument/<id>/zone/<id> | instrument/<id>/control/<id> | instrument/<id>/script",
+            "pattern": "^(settings|channel_order|pattern_order|(channel|pattern|insert|track|clip|sample|instrument)/\\d+|point/\\d+/\\d+|instrument/\\d+/(group|zone|control)/\\d+|instrument/\\d+/script|(note|cc)/\\d+/\\d+/\\d+)$"
         })
     }
 }

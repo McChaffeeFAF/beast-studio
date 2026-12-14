@@ -80,6 +80,9 @@ pub struct NextIds {
     /// Added in format 3 (absent = 0, omitted while 0).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub zone: u32,
+    /// Added in M3b, format still 3 (absent = 0, omitted while 0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub control: u32,
 }
 
 fn is_zero(v: &u32) -> bool {

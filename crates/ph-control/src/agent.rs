@@ -264,7 +264,7 @@ impl Agent {
             ),
             tool(
                 "get_state",
-                "Readable views of the project. view: overview (default), notes (names and bar.beat.tick; args pattern, channel, from_bar, to_bar), pattern (channels, ranges, chords per bar; args pattern), sections (arrangement map), mixer, channels, audio (audio clips: file, range, mode, bpm; the sample registry), automation (automation clips: target, points, range), plugins (plugin instances; channels added from the plugin catalogue show their playing guide: range, keyswitches, CCs), catalogue (the plugin instrument catalogue: saved instruments with plugin status), zones (Beast Sampler instruments: a playing guide like the catalogue's (range, keyswitches, CCs, velocity layers) and the zone map: groups, key and velocity ranges with note names, roots, round robins, release zones, gaps; args instrument, offset, limit (default 256 zones), zones: false for summaries only), report (one Beast Sampler instrument's import report and summary; args instrument), proposals (your pending and decided proposals), transport, session (who you are and what you may do), ui (the hint the UI is showing: name, value, gestures of the control under the pointer), events (args since), warnings, raw (args query: a query.* command id, params).",
+                "Readable views of the project. view: overview (default), notes (names and bar.beat.tick; args pattern, channel, from_bar, to_bar), pattern (channels, ranges, chords per bar; args pattern), sections (arrangement map), mixer, channels, audio (audio clips: file, range, mode, bpm; the sample registry), automation (automation clips: target, points, range), plugins (plugin instances; channels added from the plugin catalogue show their playing guide: range, keyswitches, CCs), catalogue (the plugin instrument catalogue: saved instruments with plugin status), zones (Beast Sampler instruments: a playing guide like the catalogue's (range, keyswitches, CCs, velocity layers) and the zone map: groups, key and velocity ranges with note names, roots, round robins, release zones, gaps; args instrument, offset, limit (default 256 zones), zones: false for summaries only), report (one Beast Sampler instrument's import report and summary; args instrument), controls (Beast Sampler instrument controls: id, name, kind, range, value, unit, bindings, learned CC, the automation param ctl.<id>; the script's language and file, live-input latency in frames and script underruns; args instrument), proposals (your pending and decided proposals), transport, session (who you are and what you may do), ui (the hint the UI is showing: name, value, gestures of the control under the pointer), events (args since), warnings, raw (args query: a query.* command id, params).",
                 json!({ "type": "object", "properties": {
                     "view": { "type": "string" }, "args": { "type": "object" } } }),
                 true,
@@ -703,6 +703,15 @@ impl Agent {
                 .map(|d| d.result)
                 .map_err(|e| err_text(&e)),
             "zones" => crate::views_m3::zones_view(&p, &a),
+            "controls" => {
+                let st = self.studio.engine.stats();
+                crate::views_m3::controls_view(
+                    &p,
+                    &a,
+                    st.script_underruns,
+                    self.studio.engine.script_latency_frames(),
+                )
+            }
             "report" => self.instrument_report(caller, &p, &a),
             "proposals" => self.proposals_view(),
             "notes" => views::notes_view(&p, &a),
@@ -764,7 +773,7 @@ impl Agent {
                 }
             }
             other => Err(format!(
-                "unknown view {other:?}: overview, notes, pattern, sections, mixer, channels, audio, automation, plugins, catalogue, zones, report, proposals, transport, session, ui, events, warnings, raw"
+                "unknown view {other:?}: overview, notes, pattern, sections, mixer, channels, audio, automation, plugins, catalogue, zones, controls, report, proposals, transport, session, ui, events, warnings, raw"
             )),
         };
         match r {

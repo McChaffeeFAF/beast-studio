@@ -322,3 +322,152 @@ fn registered_importers_keep_their_contract() {
     set.register_shared(Arc::new(PhTxt)).unwrap();
     assert!(set.formats().contains(&"phtxt"));
 }
+
+// ------------------------------------------------------------------------- KSP text (M3b/T0)
+
+/// A made-up wrapper format (`.kspbox`) whose importer, like a real one meeting a script,
+/// keeps KSP text in `extra["ksp.script"]` with a `kept` note, or marks a protected script
+/// in `extra["ksp.protected"]` without reading it. Line 1 names a `.phtxt` file beside it
+/// for the zones; then `protected <reason>`, or `ksp` followed by the script text.
+struct KspBox;
+
+impl ph_sampler_formats::Importer for KspBox {
+    fn format(&self) -> &'static str {
+        "kspbox"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &["kspbox"]
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn import(&self, input: ImportInput<'_>) -> Result<ph_sampler_formats::Imported, ImportError> {
+        let ImportInput::Path(path) = input else {
+            unreachable!("imported from a path")
+        };
+        let text = std::fs::read_to_string(path).unwrap();
+        let (first, rest) = text.split_once('\n').unwrap();
+        let mut imported = ph_sampler_formats::Importer::import(
+            &PhTxt,
+            ImportInput::Path(&path.with_file_name(first.trim())),
+        )?;
+        let inst = &mut imported.instrument;
+        if let Some(reason) = rest.strip_prefix("protected ") {
+            inst.extra
+                .insert(ph_core::KSP_PROTECTED_KEY.into(), reason.trim().into());
+        } else if let Some(script) = rest.strip_prefix("ksp\n") {
+            inst.extra
+                .insert(ph_core::KSP_SCRIPT_KEY.into(), script.into());
+            let note = ph_core::ImportNote {
+                kind: ph_core::ImportNoteKind::Kept,
+                what: ph_core::KSP_SCRIPT_KEY.into(),
+                detail: "script text kept".into(),
+                count: 1,
+            };
+            inst.import_notes.push(note.clone());
+            imported.report.notes.push(note);
+        }
+        Ok(imported)
+    }
+}
+
+const KSP: &str = "on init\n  declare ui_knob $Tone (0, 100, 1)\nend on\n";
+
+/// Kept KSP text becomes the instrument's `ksp` script (it does not run before M3b/T5) and is
+/// saved as `scripts/main.ksp`; a protected script is a `skipped` note, never unlocked, and
+/// the instrument plays without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn ksp_text_is_kept_as_a_script_and_protected_scripts_are_a_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("song");
+    let lib = write_library(&song);
+    std::fs::write(
+        lib.join("scripted.kspbox"),
+        format!("toy.phtxt\nksp\n{KSP}"),
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("locked.kspbox"),
+        "toy.phtxt\nprotected encrypted script block\n",
+    )
+    .unwrap();
+    let mut set = importers();
+    set.register(KspBox).unwrap();
+    let (c, studio) = open(&song, set).await;
+
+    let kept = run(
+        &c,
+        "sampler.import",
+        json!({ "path": "lib/scripted.kspbox" }),
+    )
+    .await;
+    let notes = kept["report"]["notes"].to_string();
+    assert!(
+        notes.contains("\"kept\"") && notes.contains("kept as the instrument's script"),
+        "{notes}"
+    );
+    let id = kept["instrument"].as_u64().unwrap();
+    let view = ok(
+        &c,
+        "get_state",
+        json!({ "view": "controls", "args": { "instrument": id } }),
+    )
+    .await;
+    let script = &view["instruments"][0]["script"];
+    assert_eq!(script["language"], "ksp", "{view}");
+    assert_eq!(script["file"], "scripts/main.ksp", "{view}");
+    assert_eq!(script["runs"], false, "{view}");
+    run(
+        &c,
+        "sampler.save_native",
+        json!({ "instrument": id, "path": "native/Scripted" }),
+    )
+    .await;
+    assert_eq!(
+        std::fs::read_to_string(song.join("native/Scripted/scripts/main.ksp")).unwrap(),
+        KSP,
+        "the text is saved unchanged"
+    );
+    let toml = std::fs::read_to_string(song.join("native/Scripted/instrument.toml")).unwrap();
+    assert!(
+        toml.contains("language = \"ksp\"") && !toml.contains("on init"),
+        "{toml}"
+    );
+
+    let locked = run(&c, "sampler.import", json!({ "path": "lib/locked.kspbox" })).await;
+    let notes = &locked["report"]["notes"];
+    let note = notes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["what"] == ph_core::KSP_SCRIPT_KEY)
+        .unwrap_or_else(|| panic!("a note for the protected script: {notes}"));
+    assert_eq!(note["kind"], "skipped", "{note}");
+    assert!(
+        note["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with(ph_core::PROTECTED_SCRIPT_NOTE),
+        "{note}"
+    );
+    let id = locked["instrument"].as_u64().unwrap();
+    let view = ok(
+        &c,
+        "get_state",
+        json!({ "view": "controls", "args": { "instrument": id } }),
+    )
+    .await;
+    assert!(view["instruments"][0]["script"].is_null(), "{view}");
+    let zones = ok(
+        &c,
+        "get_state",
+        json!({ "view": "zones", "args": { "instrument": id } }),
+    )
+    .await;
+    assert!(
+        !zones.to_string().contains("encrypted script block"),
+        "the protected marker is not kept as data: {zones}"
+    );
+    drop(c);
+    drop(studio);
+}

@@ -17,9 +17,21 @@
 //! | instrument | `instrument/<i>` | [`HausInstrument`] without groups and zones |
 //! | group | `instrument/<i>/group/<g>` | [`Group`] |
 //! | zone | `instrument/<i>/zone/<z>` | [`Zone`] |
+//! | control (M3b) | `instrument/<i>/control/<c>` | [`Control`] |
+//! | script (M3b) | `instrument/<i>/script` | [`InstrumentScript`] |
 //!
 //! so moving one zone is one small patch, and two authors editing different zones never
-//! conflict. Group and zone ids are unique across the project and never reused.
+//! conflict. Group, zone and control ids are unique across the project and never reused.
+//!
+//! # Controls (M3b contract 2)
+//!
+//! A [`Control`] is a knob, slider, menu, button, switch or label the instrument exposes. Its
+//! numeric id is the stable handle agents use; its [`Control::name`] is the handle scripts
+//! and skins use (unique in the instrument). Its [`Control::value`] is the model value (the
+//! knob position); automation drives it as the channel parameter `ctl.<id>`
+//! ([`control_param_id`]), and a controller lane or live controller drives it through
+//! [`Control::cc`]. [`ControlBinding`]s map the value onto instrument, group or zone
+//! parameters and script variables.
 //!
 //! # Units
 //!
@@ -33,8 +45,11 @@
 //!
 //! - a zone's group belongs to the same instrument; a zone's registry sample exists;
 //! - a group's articulations and a modulation route's group exist in its instrument;
-//! - an instrument is deleted only when it has no groups or zones and no channel plays it; a
-//!   group only when no zone or route uses it; a registry sample only when no zone plays it;
+//! - a control's binding targets (group, zone) exist in its instrument, and control names are
+//!   unique in it;
+//! - an instrument is deleted only when it has no groups, zones, controls or script and no
+//!   channel plays it; a group only when no zone, route or control binding uses it; a zone
+//!   only when no control binding uses it; a registry sample only when no zone plays it;
 //! - ranges are ordered (`lo <= hi`), loops lie inside the played range, levels are finite.
 
 use crate::*;
@@ -44,8 +59,9 @@ use std::collections::BTreeMap;
 
 /// Version of the instrument model. Saved in native instrument files (`instrument.toml`
 /// `version`, see `docs/formats/haus-instrument.md`); projects carry the model under the
-/// project's own `format_version`.
-pub const INSTRUMENT_MODEL_VERSION: u32 = 1;
+/// project's own `format_version`. Version 2 (M3b): controls, scripts, the `ui/` file list,
+/// controller-triggered zones, the `first` and `legato` triggers and the `amplitude` route.
+pub const INSTRUMENT_MODEL_VERSION: u32 = 2;
 
 /// Most output buses an instrument may use: the main output (0) plus 15 extra stereo outs.
 pub const MAX_OUTPUT_BUSES: u32 = 16;
@@ -76,8 +92,22 @@ pub struct HausInstrument {
     pub import_notes: Vec<ImportNote>,
     /// Opaque data importers keep for later milestones (M3b: scripts, skins), keyed
     /// `<format>.<what>` (e.g. `ksp.script`, `dspreset.ui`). Never interpreted in M3.
+    /// `ksp.script` becomes the instrument's [`InstrumentScript`] through
+    /// [`ksp_script_from_extra`] (M3b contract 5).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, String>,
+    /// The instrument's skin files (M3b): paths relative to [`HausInstrument::folder`], each
+    /// under `ui/` (`ui/panel.png`). Kept opaque until the skin format (M3b/T4) reads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ui: Vec<String>,
+    /// Controls by id (M3b). Separate objects (`instrument/<i>/control/<c>`): never inside
+    /// the instrument's own patch value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub controls: BTreeMap<ControlId, Control>,
+    /// The instrument's script (M3b). A separate object (`instrument/<i>/script`): never
+    /// inside the instrument's own patch value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<InstrumentScript>,
     /// Groups by id. Separate objects (`instrument/<i>/group/<g>`): never inside the
     /// instrument's own patch value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -264,6 +294,12 @@ pub enum ModTarget {
     Resonance,
     /// Sample start offset, frames of the file.
     SampleStart,
+    /// Linear gain (M3b; SFZ `amplitude_onccN`, the volume route controls need). Each route
+    /// multiplies the voice's gain by `max(0, 1 + depth × (curve(source) − 1))`: with depth 1
+    /// the gain follows the source (0 at 0, unchanged at full), with depth 0.5 it runs
+    /// 0.5..=1. Not summed with other routes: every amplitude route multiplies.
+    /// **Engine: M3b/T2** (until then the sampler ignores it and warns).
+    Amplitude,
 }
 
 /// How a source value is shaped before scaling by depth.
@@ -423,6 +459,21 @@ pub struct Zone {
     /// Velocity and controller crossfades (layer blending).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub crossfades: Vec<Crossfade>,
+    /// A controller-triggered zone (M3b; SFZ `on_loccN`/`on_hiccN`, DecentSampler
+    /// `onLoCCN`/`onHiCCN`): the zone starts when the controller moves into `lo..=hi`, not on
+    /// a note; it plays at its root key with the last note velocity (or full velocity when no
+    /// note was played). **Engine: M3b/T3** (until then such a zone never sounds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cc_trigger: Option<CcTrigger>,
+}
+
+/// What starts a controller-triggered zone ([`Zone::cc_trigger`]): `controller` moving into
+/// `lo..=hi` (normalised 0..=1) from outside it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CcTrigger {
+    pub controller: u8,
+    pub lo: f32,
+    pub hi: f32,
 }
 
 fn is_zero_i32(v: &i32) -> bool {
@@ -444,6 +495,12 @@ pub enum ZoneTrigger {
     Attack,
     /// On note-off (release samples), with the note's velocity.
     Release,
+    /// On note-on, only when no other key is held (M3b; SFZ `trig=first`).
+    /// **Engine: M3b/T3** (until then it plays like `attack`).
+    First,
+    /// On note-on, only while another key is held (M3b; SFZ `trig=legato`).
+    /// **Engine: M3b/T3** (until then it plays like `attack`).
+    Legato,
 }
 
 /// A sample loop, in frames of the file.
@@ -708,6 +765,325 @@ fn one_f32() -> f32 {
     1.0
 }
 
+// ------------------------------------------------------------------------- controls (M3b)
+
+/// Most controls one instrument may have.
+pub const MAX_CONTROLS: usize = 512;
+/// Most bindings one control may have.
+pub const MAX_BINDINGS: usize = 32;
+
+/// An instrument control (M3b contract 2). See the module docs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Control {
+    pub id: ControlId,
+    /// The name scripts, skins and agents use: ASCII letters, digits and `_`, not starting
+    /// with a digit, 1..=64 bytes, unique in the instrument (case-sensitive). Stable: renaming
+    /// a control breaks the scripts and skins that name it.
+    pub name: String,
+    /// The text shown on the panel. Empty = the name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    pub kind: ControlKind,
+    /// The value range. Menus run `0..=labels - 1` (whole numbers), buttons and switches
+    /// `0..=1`; a label shows text only (`0..=0`).
+    pub min: f32,
+    pub max: f32,
+    /// Where it starts (`min..=max`) and returns to on "reset to default".
+    pub default: f32,
+    /// The model value: where the control is now (`min..=max`). Automation of
+    /// `channel/<c>/param/ctl.<id>` overrides it while it plays.
+    pub value: f32,
+    #[serde(default)]
+    pub display: ControlDisplay,
+    /// What it moves, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<ControlBinding>,
+    /// A MIDI controller (0..=127) that moves it, live or from a controller lane: controller
+    /// value 0..=1 maps to `min..=max`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cc: Option<u8>,
+}
+
+/// The kind of control, which sets how it is drawn and what its value means.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlKind {
+    Knob,
+    Slider,
+    /// A list of choices ([`ControlDisplay::labels`]); the value is the chosen index.
+    Menu,
+    /// Momentary: 1 while pressed, 0 otherwise.
+    Button,
+    /// On (1) or off (0).
+    Switch,
+    /// Text only: no value, no bindings.
+    Label,
+}
+
+/// How a control's value is shown.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct ControlDisplay {
+    pub unit: ControlUnit,
+    /// Number of positions for a stepped knob or slider (at least 2). `None` = continuous.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<u32>,
+    /// Menu item names, in value order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+}
+
+/// The unit a control's value is shown in.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlUnit {
+    #[default]
+    None,
+    Db,
+    Percent,
+    Seconds,
+    Milliseconds,
+    Hz,
+    Semitones,
+    Cents,
+    Pan,
+}
+
+/// One thing a control moves: the target gets `from` at the control's `min` and `to` at its
+/// `max`, linearly in between (`from > to` inverts).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ControlBinding {
+    pub target: BindingTarget,
+    pub from: f32,
+    pub to: f32,
+}
+
+/// What a binding moves. Saved as `{ "kind": "group", "group": 3, "param": "gain" }`,
+/// `{ "kind": "script", "variable": "humanize" }`, ...
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BindingTarget {
+    /// A whole-instrument parameter.
+    Instrument { param: BindParam },
+    /// A parameter of one group of the instrument.
+    Group { group: GroupId, param: BindParam },
+    /// A parameter of one zone of the instrument.
+    Zone { zone: ZoneId, param: BindParam },
+    /// A script variable (the script's control-changed callback sees the mapped value).
+    /// Same name rules as [`Control::name`].
+    Script { variable: String },
+}
+
+/// A parameter a binding (or a script) sets. `gain` is the linear volume route (a factor
+/// on top of the target's own volume, 1 = unchanged); the others set the target's value in
+/// its model unit: `volume` dB, `pan` -1..=1, `tune` semitones, `cutoff` Hz, `resonance` dB,
+/// `attack` and `release` seconds (the amp envelope).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BindParam {
+    Gain,
+    Volume,
+    Pan,
+    Tune,
+    Cutoff,
+    Resonance,
+    Attack,
+    Release,
+}
+
+/// The channel parameter id automation uses for a control: `ctl.<id>`
+/// (`channel/<c>/param/ctl.<id>`).
+pub fn control_param_id(id: ControlId) -> String {
+    format!("ctl.{}", id.0)
+}
+
+/// The control a channel parameter id names (`ctl.<id>`), if any.
+pub fn parse_control_param(param: &str) -> Option<ControlId> {
+    param
+        .strip_prefix("ctl.")
+        .and_then(|n| n.parse().ok())
+        .map(ControlId)
+}
+
+impl Control {
+    /// A control with a range; value and default at `min`, no bindings (`id` is assigned by
+    /// `Edit::add_control`).
+    pub fn new(name: &str, kind: ControlKind, min: f32, max: f32) -> Self {
+        Control {
+            id: ControlId(0),
+            name: name.into(),
+            label: String::new(),
+            kind,
+            min,
+            max,
+            default: min,
+            value: min,
+            display: ControlDisplay::default(),
+            bindings: Vec::new(),
+            cc: None,
+        }
+    }
+
+    /// The value scaled to 0..=1 over the control's range (0 when the range is empty).
+    pub fn normalised(&self, value: f32) -> f32 {
+        if self.max > self.min {
+            ((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The value at controller position `x` (0..=1), snapped for stepped kinds.
+    pub fn from_normalised(&self, x: f32) -> f32 {
+        self.snap(self.min + x.clamp(0.0, 1.0) * (self.max - self.min))
+    }
+
+    /// `v` clamped to the range and snapped to a step for menus, buttons, switches and
+    /// stepped knobs.
+    pub fn snap(&self, v: f32) -> f32 {
+        let v = if v.is_finite() { v } else { self.default };
+        let v = v.clamp(self.min, self.max.max(self.min));
+        match self.kind {
+            ControlKind::Menu | ControlKind::Button | ControlKind::Switch => v.round(),
+            _ => match self.display.steps {
+                Some(n) if n >= 2 && self.max > self.min => {
+                    let step = (self.max - self.min) / (n - 1) as f32;
+                    self.min + ((v - self.min) / step).round() * step
+                }
+                _ => v,
+            },
+        }
+    }
+}
+
+impl ControlBinding {
+    /// The target value for control value `v` of `control`.
+    pub fn map(&self, control: &Control, v: f32) -> f32 {
+        let x = control.normalised(v);
+        self.from + (self.to - self.from) * x
+    }
+}
+
+/// True for a name scripts, skins and agents may use: ASCII letters, digits and `_`, not
+/// starting with a digit, 1..=64 bytes.
+pub fn is_identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && !s.as_bytes()[0].is_ascii_digit()
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+// ------------------------------------------------------------------------- scripts (M3b)
+
+/// Longest script text accepted, bytes.
+pub const MAX_SCRIPT_BYTES: usize = 1 << 20;
+
+/// The language of an instrument's script.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptLanguage {
+    /// Native scripts (DESIGN §8): sandboxed Luau.
+    Luau,
+    /// Kontakt Script Processor text, run by the clean-room KSP layer.
+    Ksp,
+}
+
+impl ScriptLanguage {
+    pub fn name(self) -> &'static str {
+        match self {
+            ScriptLanguage::Luau => "luau",
+            ScriptLanguage::Ksp => "ksp",
+        }
+    }
+
+    /// The script file name a new script of this language gets (`scripts/main.luau`).
+    pub fn default_file(self) -> &'static str {
+        match self {
+            ScriptLanguage::Luau => "scripts/main.luau",
+            ScriptLanguage::Ksp => "scripts/main.ksp",
+        }
+    }
+}
+
+/// An instrument's script (M3b contract 3/4): its language, where it is saved in the
+/// instrument folder, and its text. One script per instrument.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct InstrumentScript {
+    pub language: ScriptLanguage,
+    /// The file it is saved as, relative to the instrument folder, under `scripts/`
+    /// (`scripts/main.luau`).
+    pub file: String,
+    /// The script text (UTF-8, at most [`MAX_SCRIPT_BYTES`]).
+    pub source: String,
+    /// Values the script keeps across sessions (KSP `make_persistent`; the Luau equivalent),
+    /// by variable name: numbers, strings, booleans, or arrays of them. They belong to the
+    /// instrument, so they save with it (`[script.persistent]` in `instrument.toml`) and
+    /// with the project; the host writes them back as an ordinary author-attributed patch of
+    /// `instrument/<i>/script` (M3b/T3, T5), never from the audio thread.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub persistent: BTreeMap<String, serde_json::Value>,
+}
+
+impl InstrumentScript {
+    pub fn new(language: ScriptLanguage, source: &str) -> Self {
+        InstrumentScript {
+            language,
+            file: language.default_file().into(),
+            source: source.into(),
+            persistent: BTreeMap::new(),
+        }
+    }
+}
+
+/// The `extra` key importers keep KSP text under.
+pub const KSP_SCRIPT_KEY: &str = "ksp.script";
+/// The `extra` key an importer sets (to a short reason such as `encrypted`) instead of the
+/// text when the script is protected. The text is never kept, decrypted or unlocked.
+pub const KSP_PROTECTED_KEY: &str = "ksp.protected";
+/// What the import note says about a protected script.
+pub const PROTECTED_SCRIPT_NOTE: &str = "this script is protected; it does not run";
+
+/// M3b contract 5: turns the KSP text an importer kept in `extra` into the instrument's
+/// script, once, on import. Returns true when it changed the instrument.
+///
+/// - `ksp.script` (plain text) becomes an [`InstrumentScript`] in `ksp` saved as
+///   `scripts/main.ksp`, and leaves `extra`; the importer's `kept` note for it is replaced
+///   by a `kept` note saying the script is now the instrument's script.
+/// - `ksp.protected` (a protected or encrypted script) becomes a `skipped` note,
+///   [`PROTECTED_SCRIPT_NOTE`], and leaves `extra`. Nothing is run or unlocked.
+/// - An instrument that already has a script keeps it; the kept text stays in `extra`.
+pub fn ksp_script_from_extra(inst: &mut HausInstrument) -> bool {
+    let mut changed = false;
+    if let Some(reason) = inst.extra.remove(KSP_PROTECTED_KEY) {
+        inst.import_notes.retain(|n| n.what != KSP_SCRIPT_KEY);
+        inst.import_notes.push(ImportNote {
+            kind: ImportNoteKind::Skipped,
+            what: KSP_SCRIPT_KEY.into(),
+            detail: if reason.trim().is_empty() {
+                PROTECTED_SCRIPT_NOTE.into()
+            } else {
+                format!("{PROTECTED_SCRIPT_NOTE} ({})", reason.trim())
+            },
+            count: 1,
+        });
+        changed = true;
+    }
+    if inst.script.is_none()
+        && let Some(text) = inst.extra.remove(KSP_SCRIPT_KEY)
+    {
+        inst.import_notes.retain(|n| n.what != KSP_SCRIPT_KEY);
+        inst.import_notes.push(ImportNote {
+            kind: ImportNoteKind::Kept,
+            what: KSP_SCRIPT_KEY.into(),
+            detail: "KSP script kept as the instrument's script (scripts/main.ksp); it runs once the KSP layer lands (M3b/T5)".into(),
+            count: 1,
+        });
+        inst.script = Some(InstrumentScript::new(ScriptLanguage::Ksp, &text));
+        changed = true;
+    }
+    changed
+}
+
 // ------------------------------------------------------------------------- constructors
 
 impl HausInstrument {
@@ -723,16 +1099,22 @@ impl HausInstrument {
             source: None,
             import_notes: Vec::new(),
             extra: BTreeMap::new(),
+            ui: Vec::new(),
+            controls: BTreeMap::new(),
+            script: None,
             groups: BTreeMap::new(),
             zones: BTreeMap::new(),
         }
     }
 
-    /// The instrument's own patch value: everything but its groups and zones.
+    /// The instrument's own patch value: everything but its groups, zones, controls and
+    /// script (their own objects).
     pub fn header(&self) -> HausInstrument {
         let mut h = self.clone();
         h.groups.clear();
         h.zones.clear();
+        h.controls.clear();
+        h.script = None;
         h
     }
 
@@ -742,6 +1124,33 @@ impl HausInstrument {
 
     pub fn zone(&self, id: ZoneId) -> ModelResult<&Zone> {
         self.zones.get(&id).ok_or(ModelError::NoZone(id))
+    }
+
+    pub fn control(&self, id: ControlId) -> ModelResult<&Control> {
+        self.controls.get(&id).ok_or(ModelError::NoControl(id))
+    }
+
+    /// The control with this name, if any.
+    pub fn control_named(&self, name: &str) -> Option<&Control> {
+        self.controls.values().find(|c| c.name == name)
+    }
+
+    /// The controls with a binding to `group`.
+    pub fn controls_binding_group(&self, group: GroupId) -> impl Iterator<Item = &Control> {
+        self.controls.values().filter(move |c| {
+            c.bindings
+                .iter()
+                .any(|b| matches!(b.target, BindingTarget::Group { group: g, .. } if g == group))
+        })
+    }
+
+    /// The controls with a binding to `zone`.
+    pub fn controls_binding_zone(&self, zone: ZoneId) -> impl Iterator<Item = &Control> {
+        self.controls.values().filter(move |c| {
+            c.bindings
+                .iter()
+                .any(|b| matches!(b.target, BindingTarget::Zone { zone: z, .. } if z == zone))
+        })
     }
 
     pub fn articulation(&self, id: ArticulationId) -> Option<&Articulation> {
@@ -833,6 +1242,7 @@ impl Zone {
             round_robin: None,
             cc_conditions: Vec::new(),
             crossfades: Vec::new(),
+            cc_trigger: None,
         }
     }
 
@@ -948,6 +1358,125 @@ pub fn validate_zone(z: &Zone) -> ModelResult<()> {
             return bad("crossfade points must rise: in_lo <= in_hi <= out_lo <= out_hi".into());
         }
     }
+    if let Some(t) = &z.cc_trigger {
+        check_key("cc_trigger controller", t.controller)?;
+        check("cc_trigger lo", t.lo, 0.0, 1.0)?;
+        check("cc_trigger hi", t.hi, 0.0, 1.0)?;
+        if t.lo > t.hi {
+            return bad("cc_trigger range is reversed".into());
+        }
+    }
+    Ok(())
+}
+
+/// Checks a control on its own (its binding targets and name uniqueness are checked by the
+/// model).
+pub fn validate_control(c: &Control) -> ModelResult<()> {
+    if !is_identifier(&c.name) {
+        return bad(format!(
+            "control name {:?}: use letters, digits and _, not starting with a digit, at most 64",
+            c.name
+        ));
+    }
+    if c.label.len() > 256 {
+        return bad("control label longer than 256 bytes".into());
+    }
+    for (n, v) in [
+        ("min", c.min),
+        ("max", c.max),
+        ("default", c.default),
+        ("value", c.value),
+    ] {
+        if !v.is_finite() {
+            return bad(format!("control {n} is not a number"));
+        }
+    }
+    if c.min > c.max {
+        return bad(format!("control range {}..{} is reversed", c.min, c.max));
+    }
+    check("control default", c.default, c.min, c.max)?;
+    check("control value", c.value, c.min, c.max)?;
+    match c.kind {
+        ControlKind::Menu => {
+            let n = c.display.labels.len();
+            if n == 0 {
+                return bad("a menu needs at least one label".into());
+            }
+            if c.min != 0.0 || c.max != (n - 1) as f32 {
+                return bad(format!("a menu with {n} labels runs 0..{}", n - 1));
+            }
+        }
+        ControlKind::Button | ControlKind::Switch if c.min != 0.0 || c.max != 1.0 => {
+            return bad("buttons and switches run 0..1".into());
+        }
+        ControlKind::Label if !c.bindings.is_empty() || c.cc.is_some() => {
+            return bad("a label has no bindings or controller".into());
+        }
+        _ => {}
+    }
+    if matches!(c.display.steps, Some(n) if n < 2) {
+        return bad("display steps must be at least 2".into());
+    }
+    if c.display.labels.iter().any(|l| l.len() > 256) {
+        return bad("a menu label is longer than 256 bytes".into());
+    }
+    if c.bindings.len() > MAX_BINDINGS {
+        return bad(format!(
+            "{} bindings, at most {MAX_BINDINGS}",
+            c.bindings.len()
+        ));
+    }
+    for b in &c.bindings {
+        if !b.from.is_finite() || !b.to.is_finite() {
+            return bad("binding range is not a number".into());
+        }
+        if let BindingTarget::Script { variable } = &b.target
+            && !is_identifier(variable)
+        {
+            return bad(format!("script variable {variable:?} is not a valid name"));
+        }
+    }
+    if let Some(cc) = c.cc {
+        check_key("control cc", cc)?;
+    }
+    Ok(())
+}
+
+/// Checks a script on its own: a file under `scripts/` (relative, forward slashes, no
+/// `..`) and text within [`MAX_SCRIPT_BYTES`].
+pub fn validate_script(s: &InstrumentScript) -> ModelResult<()> {
+    let f = &s.file;
+    let bad_path = !f.starts_with("scripts/")
+        || f.contains('\\')
+        || f.contains(':')
+        || f.split('/').any(|c| c == ".." || c.is_empty());
+    if bad_path {
+        return bad(format!(
+            "script file {f:?} must be a path under scripts/ in the instrument folder"
+        ));
+    }
+    fn plain(v: &serde_json::Value, depth: u32) -> bool {
+        match v {
+            serde_json::Value::Null | serde_json::Value::Object(_) => false,
+            serde_json::Value::Array(a) => depth == 0 && a.iter().all(|x| plain(x, 1)),
+            _ => true,
+        }
+    }
+    if let Some((k, _)) = s
+        .persistent
+        .iter()
+        .find(|(k, v)| !is_identifier(k) || !plain(v, 0))
+    {
+        return bad(format!(
+            "persistent value {k:?}: a valid name holding a number, string, boolean or a list of them"
+        ));
+    }
+    if s.source.len() > MAX_SCRIPT_BYTES {
+        return bad(format!(
+            "script is {} bytes, at most {MAX_SCRIPT_BYTES}",
+            s.source.len()
+        ));
+    }
     Ok(())
 }
 
@@ -1057,11 +1586,20 @@ pub fn validate_instrument_header(i: &HausInstrument) -> ModelResult<()> {
             return bad(format!("envelope {index}: 0 = amp, 1 = filter"));
         }
     }
+    for f in &i.ui {
+        let bad_path = !f.starts_with("ui/")
+            || f.contains('\\')
+            || f.contains(':')
+            || f.split('/').any(|c| c == ".." || c.is_empty());
+        if bad_path {
+            return bad(format!("ui file {f:?} must be a path under ui/"));
+        }
+    }
     Ok(())
 }
 
-/// The modulation routes and groups that refer to group/articulation ids, for the model's
-/// reference checks.
+/// The modulation routes, groups and controls that refer to group/zone/articulation ids,
+/// for the model's reference checks.
 pub(crate) fn instrument_refs_ok(i: &HausInstrument) -> Result<(), String> {
     for r in &i.modulation {
         if let Some(g) = r.group
@@ -1076,6 +1614,36 @@ pub(crate) fn instrument_refs_ok(i: &HausInstrument) -> Result<(), String> {
                 return Err(format!("group {} plays missing articulation {a}", g.id));
             }
         }
+    }
+    for c in i.controls.values() {
+        control_refs_ok(i, c)?;
+    }
+    Ok(())
+}
+
+/// A control's references inside its instrument: binding groups and zones exist, the name is
+/// not used by another control.
+pub fn control_refs_ok(i: &HausInstrument, c: &Control) -> Result<(), String> {
+    for b in &c.bindings {
+        match &b.target {
+            BindingTarget::Group { group, .. } if !i.groups.contains_key(group) => {
+                return Err(format!("control {} binds missing group {group}", c.name));
+            }
+            BindingTarget::Zone { zone, .. } if !i.zones.contains_key(zone) => {
+                return Err(format!("control {} binds missing zone {zone}", c.name));
+            }
+            _ => {}
+        }
+    }
+    if let Some(o) = i
+        .controls
+        .values()
+        .find(|o| o.id != c.id && o.name == c.name)
+    {
+        return Err(format!(
+            "control name {:?} is already used by control {}",
+            c.name, o.id
+        ));
     }
     Ok(())
 }

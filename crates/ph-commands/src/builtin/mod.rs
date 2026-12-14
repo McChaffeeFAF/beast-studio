@@ -47,6 +47,9 @@ mod sample;
 mod sampler;
 #[cfg(test)]
 mod sampler_behaviour;
+mod sampler_controls;
+#[cfg(test)]
+mod sampler_controls_behaviour;
 mod sampler_files;
 mod slicer;
 mod step;
@@ -83,6 +86,7 @@ pub fn register_builtin(r: &mut Registry) {
     query::register(r);
     sample::register(r);
     sampler::register(r);
+    sampler_controls::register(r);
     audio::register(r);
     automation::register(r);
     slicer::register(r);

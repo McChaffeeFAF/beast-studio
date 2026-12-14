@@ -5,9 +5,13 @@
 //!   instrument.toml   the zone map and settings (this module)
 //!   samples/          audio files the zones play (paths in instrument.toml are relative
 //!                     to the folder: `samples/C4.wav`)
-//!   ui/               reserved for M3b (skins); never written or read in M3
-//!   scripts/          reserved for M3b (Luau, KSP); never written or read in M3
+//!   ui/               skin files (M3b): listed in `ui = [...]`, kept as they are; the
+//!                     skin format (M3b/T4) reads them
+//!   scripts/          the instrument's script (M3b): the file `[script] file` names
 //! ```
+//!
+//! Version 2 (M3b) adds `[script]`, `ui` and `[[control]]`; a version 1 file loads
+//! unchanged (the migration only bumps the number) and plays exactly as before.
 //!
 //! Every key, type, unit, default and version is documented in
 //! `docs/formats/haus-instrument.md`. The file is versioned on its own
@@ -20,8 +24,8 @@
 
 use crate::{FormatError, FormatResult};
 use ph_core::{
-    Articulation, Group, HausInstrument, ImportNote, InstrumentId, InstrumentSettings,
-    InstrumentSource, ModRoute, SampleRef, Zone,
+    Articulation, Control, Group, HausInstrument, ImportNote, InstrumentId, InstrumentScript,
+    InstrumentSettings, InstrumentSource, ModRoute, SampleRef, ScriptLanguage, Zone,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -30,14 +34,25 @@ use std::path::{Path, PathBuf};
 
 pub const INSTRUMENT_FILE: &str = "instrument.toml";
 pub const INSTRUMENT_SAMPLES_DIR: &str = "samples";
-/// Reserved for M3b skins.
+/// Skin files (M3b).
 pub const INSTRUMENT_UI_DIR: &str = "ui";
-/// Reserved for M3b scripts.
+/// Script files (M3b).
 pub const INSTRUMENT_SCRIPTS_DIR: &str = "scripts";
 /// The value of the file's `format` key.
 pub const INSTRUMENT_FORMAT_NAME: &str = "patternhaus-instrument";
 /// Current version of `instrument.toml`.
-pub const INSTRUMENT_FILE_VERSION: u32 = 1;
+pub const INSTRUMENT_FILE_VERSION: u32 = 2;
+
+/// The `[script]` table: which file in `scripts/` holds the script, and its language. The
+/// text itself lives in that file, never in `instrument.toml`.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptManifest {
+    language: ScriptLanguage,
+    file: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    persistent: BTreeMap<String, serde_json::Value>,
+}
 
 /// The saved form. Field order is the file's key order.
 #[derive(Serialize, Deserialize)]
@@ -52,6 +67,10 @@ struct InstrumentFile {
     source: Option<InstrumentSource>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     extra: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ui: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    script: Option<ScriptManifest>,
     #[serde(default, rename = "import_note", skip_serializing_if = "Vec::is_empty")]
     import_notes: Vec<ImportNote>,
     #[serde(
@@ -66,6 +85,8 @@ struct InstrumentFile {
     group: Vec<Group>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     zone: Vec<Zone>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    control: Vec<Control>,
 }
 
 fn invalid(m: impl Into<String>) -> FormatError {
@@ -75,8 +96,23 @@ fn invalid(m: impl Into<String>) -> FormatError {
 /// One migration step of `instrument.toml`: upgrades version `n` to `n + 1` in place.
 type Migration = fn(&mut toml::Table) -> FormatResult<()>;
 
-/// `MIGRATIONS[n - 1]` upgrades version `n` to `n + 1` (none yet: version 1 is the first).
-const MIGRATIONS: &[Migration] = &[];
+/// `MIGRATIONS[n - 1]` upgrades version `n` to `n + 1`.
+const MIGRATIONS: &[Migration] = &[v1_to_v2];
+
+/// Version 2 (M3b) only adds keys (`ui`, `[script]`, `[[control]]`), all optional, and adds
+/// variants (`first`/`legato` triggers, the `amplitude` route target, `cc_trigger`) no
+/// version 1 file uses: a version 1 file is a valid version 2 file. A version 1 file that
+/// already has a version 2 key is refused, so the version number keeps meaning something.
+fn v1_to_v2(table: &mut toml::Table) -> FormatResult<()> {
+    for key in ["ui", "script", "control"] {
+        if table.contains_key(key) {
+            return Err(invalid(format!(
+                "instrument.toml version 1 cannot have `{key}` (version 2 key)"
+            )));
+        }
+    }
+    Ok(())
+}
 
 fn migrate(table: &mut toml::Table) -> FormatResult<()> {
     match table.get("format").and_then(|v| v.as_str()) {
@@ -112,7 +148,8 @@ fn migrate(table: &mut toml::Table) -> FormatResult<()> {
 }
 
 /// Parses `instrument.toml` text into an instrument (id 0, no folder), migrating and checking
-/// it. Never panics on any input.
+/// it. Never panics on any input. A script's text is in its own file, which this does not
+/// read: the script comes back with empty `source` ([`load_instrument`] fills it).
 pub fn instrument_from_toml(text: &str) -> FormatResult<HausInstrument> {
     let mut table: toml::Table = text
         .parse()
@@ -125,6 +162,13 @@ pub fn instrument_from_toml(text: &str) -> FormatResult<HausInstrument> {
     inst.settings = file.settings;
     inst.source = file.source;
     inst.extra = file.extra;
+    inst.ui = file.ui;
+    inst.script = file.script.map(|m| InstrumentScript {
+        language: m.language,
+        file: m.file,
+        source: String::new(),
+        persistent: m.persistent,
+    });
     inst.import_notes = file.import_notes;
     inst.articulations = file.articulations;
     inst.modulation = file.modulation;
@@ -139,6 +183,12 @@ pub fn instrument_from_toml(text: &str) -> FormatResult<HausInstrument> {
             return Err(invalid(format!("zone {id} appears twice")));
         }
     }
+    for c in file.control {
+        let id = c.id;
+        if inst.controls.insert(id, c).is_some() {
+            return Err(invalid(format!("control {id} appears twice")));
+        }
+    }
     check(&inst)?;
     Ok(inst)
 }
@@ -146,7 +196,7 @@ pub fn instrument_from_toml(text: &str) -> FormatResult<HausInstrument> {
 /// The exact text `instrument.toml` holds for `inst`. Fails if a zone plays a project
 /// registry sample (only files inside the instrument folder can be saved) or the
 /// instrument breaks a model invariant. Saving the same instrument twice gives the same
-/// bytes.
+/// bytes. The script's text is not in it ([`save_instrument`] writes it to its file).
 pub fn instrument_to_toml(inst: &HausInstrument) -> FormatResult<String> {
     check(inst)?;
     let file = InstrumentFile {
@@ -156,11 +206,18 @@ pub fn instrument_to_toml(inst: &HausInstrument) -> FormatResult<String> {
         settings: inst.settings.clone(),
         source: inst.source.clone(),
         extra: inst.extra.clone(),
+        ui: inst.ui.clone(),
+        script: inst.script.as_ref().map(|s| ScriptManifest {
+            language: s.language,
+            file: s.file.clone(),
+            persistent: s.persistent.clone(),
+        }),
         import_notes: inst.import_notes.clone(),
         articulations: inst.articulations.clone(),
         modulation: inst.modulation.clone(),
         group: inst.groups.values().cloned().collect(),
         zone: inst.zones.values().cloned().collect(),
+        control: inst.controls.values().cloned().collect(),
     };
     toml::to_string(&file).map_err(|e| invalid(format!("instrument.toml: {e}")))
 }
@@ -210,6 +267,13 @@ fn check(inst: &HausInstrument) -> FormatResult<()> {
             r.group.map_or(0, |g| g.0)
         )));
     }
+    for c in inst.controls.values() {
+        ph_core::validate_control(c)?;
+        ph_core::control_refs_ok(inst, c).map_err(invalid)?;
+    }
+    if let Some(s) = &inst.script {
+        ph_core::validate_script(s)?;
+    }
     Ok(())
 }
 
@@ -238,12 +302,22 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> FormatError + '_ {
 }
 
 /// Writes `instrument.toml` into the folder `dir` (created with `samples/` if missing),
-/// through a temporary file, so a crash never leaves half a file. Copying the sample files
-/// into `samples/` is the caller's job (the command layer, which knows the project).
+/// through a temporary file, so a crash never leaves half a file, and the script's text to
+/// its file under `scripts/`. Copying the sample and `ui/` files is the caller's job (the
+/// command layer, which knows the project).
 pub fn save_instrument(inst: &HausInstrument, dir: &Path) -> FormatResult<PathBuf> {
     let text = instrument_to_toml(inst)?;
     let samples = dir.join(INSTRUMENT_SAMPLES_DIR);
     fs::create_dir_all(&samples).map_err(io(&samples))?;
+    if let Some(s) = &inst.script {
+        let path = dir.join(&s.file);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(io(parent))?;
+        }
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, &s.source).map_err(io(&tmp))?;
+        fs::rename(&tmp, &path).map_err(io(&path))?;
+    }
     let target = dir.join(INSTRUMENT_FILE);
     let tmp = dir.join(format!("{INSTRUMENT_FILE}.tmp"));
     fs::write(&tmp, text).map_err(io(&tmp))?;
@@ -263,6 +337,12 @@ pub fn load_instrument(path: &Path) -> FormatResult<HausInstrument> {
     let text = fs::read_to_string(&file).map_err(io(&file))?;
     let mut inst = instrument_from_toml(&text)?;
     inst.id = InstrumentId(0);
+    if let Some(s) = &mut inst.script {
+        let dir = file.parent().unwrap_or(Path::new("."));
+        let path = dir.join(&s.file);
+        s.source = fs::read_to_string(&path).map_err(io(&path))?;
+        ph_core::validate_script(s)?;
+    }
     Ok(inst)
 }
 
@@ -424,7 +504,7 @@ mod tests {
         if std::env::var("PH_PRINT_TOML").is_ok() {
             println!("{text}");
         }
-        assert!(text.starts_with("format = \"patternhaus-instrument\"\nversion = 1\n"));
+        assert!(text.starts_with("format = \"patternhaus-instrument\"\nversion = 2\n"));
         let back = instrument_from_toml(&text).unwrap();
         assert_eq!(back, inst);
         assert_eq!(instrument_to_toml(&back).unwrap(), text);
@@ -438,7 +518,11 @@ mod tests {
         assert!(dir.path().join(INSTRUMENT_SAMPLES_DIR).is_dir());
         assert!(
             !dir.path().join(INSTRUMENT_UI_DIR).exists(),
-            "reserved, not made"
+            "copying ui files is the caller's job"
+        );
+        assert!(
+            !dir.path().join(INSTRUMENT_SCRIPTS_DIR).exists(),
+            "no script"
         );
         assert!(!dir.path().join("instrument.toml.tmp").exists());
         assert_eq!(load_instrument(dir.path()).unwrap(), full());
@@ -474,8 +558,8 @@ root_key = 60
     fn bad_files_are_refused_with_reasons() {
         let ok = instrument_to_toml(&full()).unwrap();
         let cases = [
-            (ok.replace("version = 1", "version = 2"), "newer"),
-            (ok.replace("version = 1", "version = 0"), "not valid"),
+            (ok.replace("version = 2", "version = 3"), "newer"),
+            (ok.replace("version = 2", "version = 0"), "not valid"),
             (
                 ok.replace("patternhaus-instrument", "other"),
                 "not a Beast Studio",
@@ -497,6 +581,131 @@ root_key = 60
         let mut inst = full();
         inst.zones.get_mut(&ZoneId(10)).unwrap().sample = SampleRef::Registry(SampleId(1));
         assert!(instrument_to_toml(&inst).is_err());
+    }
+
+    /// [`full`] plus the version 2 parts: controls, a script and skin files.
+    fn full_v2() -> HausInstrument {
+        let mut inst = full();
+        let mut c = Control::new("Expression", ControlKind::Knob, 0.0, 1.0);
+        c.id = ControlId(5);
+        c.value = 0.75;
+        c.default = 1.0;
+        c.label = "Expr.".into();
+        c.cc = Some(11);
+        c.display.unit = ControlUnit::Percent;
+        c.bindings.push(ControlBinding {
+            target: BindingTarget::Group {
+                group: GroupId(3),
+                param: BindParam::Gain,
+            },
+            from: 0.0,
+            to: 1.0,
+        });
+        c.bindings.push(ControlBinding {
+            target: BindingTarget::Script {
+                variable: "expr".into(),
+            },
+            from: 0.0,
+            to: 127.0,
+        });
+        inst.controls.insert(c.id, c);
+        let mut m = Control::new("Mic", ControlKind::Menu, 0.0, 1.0);
+        m.id = ControlId(6);
+        m.display.labels = vec!["Close".into(), "Room".into()];
+        inst.controls.insert(m.id, m);
+        inst.script = Some(InstrumentScript {
+            language: ScriptLanguage::Luau,
+            file: "scripts/legato.luau".into(),
+            source: "-- legato\nfunction on_note(e) end\n".into(),
+            persistent: [
+                ("legato_time".to_string(), serde_json::json!(0.25)),
+                ("mode".to_string(), serde_json::json!("soft")),
+                ("table".to_string(), serde_json::json!([1, 2, 3])),
+            ]
+            .into(),
+        });
+        inst.ui = vec!["ui/panel.png".into(), "ui/knobs/big.png".into()];
+        let z = inst.zones.get_mut(&ZoneId(21)).unwrap();
+        z.trigger = ZoneTrigger::Legato;
+        let z = inst.zones.get_mut(&ZoneId(22)).unwrap();
+        z.cc_trigger = Some(CcTrigger {
+            controller: 64,
+            lo: 0.0,
+            hi: 0.1,
+        });
+        inst.modulation.push(ModRoute {
+            source: ModSource::Cc { controller: 7 },
+            target: ModTarget::Amplitude,
+            depth: 1.0,
+            curve: ModCurve::Linear,
+            group: None,
+        });
+        inst
+    }
+
+    #[test]
+    fn version_two_round_trips_controls_scripts_and_skins() {
+        let inst = full_v2();
+        let text = instrument_to_toml(&inst).unwrap();
+        if std::env::var("PH_PRINT_TOML").is_ok() {
+            println!("{text}");
+        }
+        assert!(
+            !text.contains("function on_note"),
+            "the text lives in scripts/"
+        );
+        assert!(text.contains("[script]\nlanguage = \"luau\"\nfile = \"scripts/legato.luau\""));
+        assert!(text.contains("[[control]]"));
+        let mut back = instrument_from_toml(&text).unwrap();
+        assert_eq!(back.script.as_ref().unwrap().source, "");
+        back.script = inst.script.clone();
+        assert_eq!(back, inst);
+        assert_eq!(instrument_to_toml(&back).unwrap(), text);
+
+        let dir = tempfile::tempdir().unwrap();
+        save_instrument(&inst, dir.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("scripts/legato.luau")).unwrap(),
+            "-- legato\nfunction on_note(e) end\n"
+        );
+        assert_eq!(load_instrument(dir.path()).unwrap(), inst);
+        // a missing script file is an error, not a silent empty script
+        fs::remove_file(dir.path().join("scripts/legato.luau")).unwrap();
+        assert!(load_instrument(dir.path()).is_err());
+    }
+
+    #[test]
+    fn version_one_files_load_unchanged() {
+        // the version 1 text of `full()` (no version 2 parts, so the writer emits only v1 keys)
+        let v1 = instrument_to_toml(&full())
+            .unwrap()
+            .replacen("version = 2", "version = 1", 1);
+        assert_eq!(instrument_from_toml(&v1).unwrap(), full());
+        // a version 1 file with a version 2 key is refused
+        let bad = format!("{v1}\n[script]\nlanguage = \"luau\"\nfile = \"scripts/a.luau\"\n");
+        let err = instrument_from_toml(&bad).unwrap_err().to_string();
+        assert!(err.contains("version 1 cannot have `script`"), "{err}");
+    }
+
+    #[test]
+    fn bad_version_two_parts_are_refused() {
+        let ok = instrument_to_toml(&full_v2()).unwrap();
+        let cases = [
+            (ok.replace("scripts/legato.luau", "legato.luau"), "scripts/"),
+            (ok.replace("ui/panel.png", "../panel.png"), "under ui/"),
+            (
+                ok.replace("name = \"Mic\"", "name = \"Expression\""),
+                "already used",
+            ),
+            (
+                ok.replace("language = \"luau\"", "language = \"lua\""),
+                "unknown variant",
+            ),
+        ];
+        for (text, why) in cases {
+            let err = instrument_from_toml(&text).unwrap_err().to_string();
+            assert!(err.contains(why), "{why}: {err}");
+        }
     }
 
     /// The example in `docs/formats/haus-instrument.md` loads.

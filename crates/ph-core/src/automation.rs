@@ -106,6 +106,20 @@ impl ParamPath {
                 .find(|s| s.to == *to)
                 .map(|s| s.level as f64),
             ParamPath::ChannelParam(c, id) => match &p.channels.get(c)?.instrument {
+                // an instrument control (M3b): `ctl.<id>`, the control's model value unless
+                // the channel overrides it
+                InstrumentSpec::MultiSampler {
+                    params,
+                    instrument: Some(i),
+                    ..
+                } if !params.contains_key(id) && parse_control_param(id).is_some() => {
+                    let cid = parse_control_param(id)?;
+                    p.instruments
+                        .get(i)?
+                        .controls
+                        .get(&cid)
+                        .map(|c| c.value as f64)
+                }
                 InstrumentSpec::Sampler { params, .. }
                 | InstrumentSpec::Synth { params, .. }
                 | InstrumentSpec::MultiSampler { params, .. }

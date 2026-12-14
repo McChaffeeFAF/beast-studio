@@ -1,6 +1,7 @@
 # Beast Sampler instrument format
 
-Status: **contract, M3/T0 (2026-11-05).** File version 1. Model: `ph_core::HausInstrument`
+Status: **contract, M3/T0 (2026-11-05); version 2 M3b/T0 (2026-12-14).** File version 2
+(controls, the script, skins; §4.8–§4.10). Model: `ph_core::HausInstrument`
 (`crates/ph-core/src/sampler.rs`); file code: `ph_formats::instrument`
 (`crates/ph-formats/src/instrument.rs`). Our own format: nothing here comes from another
 sampler's documentation or code.
@@ -19,8 +20,12 @@ global **settings**. The same model lives in two places:
 <Name>/
   instrument.toml   the zone map and settings (this document)
   samples/          the audio files the zones play
-  ui/               reserved for M3b (instrument skins); not read or written in M3
-  scripts/          reserved for M3b (Luau, KSP); not read or written in M3
+  ui/               skin files (images, layouts) named by `ui` (version 2); never
+                    interpreted by the file code
+  scripts/          the script named by `[script]` (version 2): `main.luau` or `main.ksp`
+
+`sampler.save_native`, `sampler.collect` and `sampler.load` with `collect` copy the skin files
+under the same paths as the samples' folder; `save_instrument` writes the script file.
 ```
 
 - Sample paths in `instrument.toml` are **relative to the folder**, with forward slashes, no
@@ -98,7 +103,7 @@ left out.
 | key | type | default | meaning | since |
 |---|---|---|---|---|
 | `format` | string | required | always `"patternhaus-instrument"` | 1 |
-| `version` | integer | required | file version; 1 now. Older versions are migrated on load; newer ones are refused ("update Beast Studio"). | 1 |
+| `version` | integer | required | file version; 2 now. Older versions are migrated on load; newer ones are refused ("update Beast Studio"). | 1 |
 | `name` | string | required | instrument name | 1 |
 | `[settings]` | table | all defaults | §4.1 | 1 |
 | `[source]` | table | absent | §4.2 | 1 |
@@ -108,6 +113,9 @@ left out.
 | `[[modulation]]` | array of tables | empty | §4.5, applied in order | 1 |
 | `[[group]]` | array of tables | empty | §4.6 | 1 |
 | `[[zone]]` | array of tables | empty | §4.7 | 1 |
+| `ui` | array of strings | empty | skin files under `ui/` (relative, forward slashes, no `..`) | 2 |
+| `[script]` | table | absent | §4.9 | 2 |
+| `[[control]]` | array of tables | empty | §4.8 | 2 |
 
 Unknown top-level keys are refused. Unknown keys inside tables are ignored by version 1
 readers; writers never produce them.
@@ -162,7 +170,7 @@ in all of them. An instrument without articulations plays every group.
 | key | type | default | meaning |
 |---|---|---|---|
 | `source` | table | required | `{ kind = ... }`, one of: `velocity` (0..1), `key` ((key − 60) / 64, bipolar), `cc` + `controller` (0..1), `pitch_bend` (−1..1), `aftertouch` (0..1), `poly_pressure` (0..1), `lfo` + `index` (the group's LFO 0..=3, −1..1), `envelope` + `index` (0 = amp, 1 = filter; 0..1), `random` (one seeded draw per note, 0..1) |
-| `target` | string | required | `pitch` (depth in cents), `volume` (dB), `pan` (pan units), `cutoff` (cents), `resonance` (dB), `sample_start` (frames of the file) |
+| `target` | string | required | `pitch` (depth in cents), `volume` (dB), `pan` (pan units), `cutoff` (cents), `resonance` (dB), `sample_start` (frames of the file), `amplitude` (version 2, model only until M3b/T2: linear gain, 1 + depth × curve(source); a route to it is left out of the sound with a warning) |
 | `depth` | float | required | in the target's unit at full source |
 | `curve` | string | `linear` | `linear`, `convex` (x²), `concave` (√x), `switch` (0 below one half, 1 from one half) |
 | `group` | integer | absent | only voices of this group id; absent = every group |
@@ -225,12 +233,13 @@ in all of them. An instrument without articulations plays every group.
 | `end` | integer | one past the last frame played | absent = the file's end |
 | `loop` | table | §4.7.1 | absent = no loop |
 | `reverse` | bool | plays `start..end` backwards | false |
-| `trigger` | string | `attack` (note-on) or `release` (note-off, with the note's velocity) | `attack` |
+| `trigger` | string | `attack` (note-on), `release` (note-off, with the note's velocity), and from version 2 `first` (only a note-on with no other key held) and `legato` (only a note-on while another key is held); `first` and `legato` play as `attack` until M3b/T2, with a warning | `attack` |
 | `one_shot` | bool | ignores note-off and plays to the end (drums) | false |
 | `release_decay_db` | float | release trigger only: dB quieter per second the note was held, 0..=200 | 0.0 |
 | `round_robin` | integer | position in its group's cycle, 0-based; the cycle length is the highest position + 1 | absent = plays every time |
 | `cc_conditions` | array of tables | `{ controller, lo, hi }` (0..1): plays only while every controller is in range | empty |
 | `crossfades` | array of tables | §4.7.2 | empty |
+| `cc_trigger` | table | version 2: `{ controller, lo, hi }` (controller 0..=127, `lo`..`hi` 0..1): the zone plays when that controller moves into the range, not from notes; model only until M3b/T2 (such zones are silent, with a warning) | absent |
 
 #### 4.7.1 `loop`
 
@@ -250,6 +259,54 @@ in all of them. An instrument without articulations plays every group.
 | `in_lo`, `in_hi` | float | gain rises from 0 at `in_lo` to 1 at `in_hi` (0..1) |
 | `out_lo`, `out_hi` | float | gain falls from 1 at `out_lo` to 0 at `out_hi`; `in_lo <= in_hi <= out_lo <= out_hi`, equal ends mean no fade on that side |
 | `curve` | string | `power` (equal power, default) or `gain` (linear) |
+
+### 4.8 `[[control]]` (version 2)
+
+An instrument's controls: the knobs, sliders, menus, buttons, switches and labels a skin or
+a script shows. In a project each is the object `instrument/<i>/control/<c>`; its value is
+also the channel parameter **`ctl.<id>`** of every channel playing the instrument, so
+automation (`ParamPath::ChannelParam(channel, "ctl.<id>")`) and controller lanes (through
+`cc`) move it.
+
+| key | type | meaning | default |
+|---|---|---|---|
+| `id` | integer | `ControlId`, unique in the file. In a project control ids come from the project-wide counter `next_ids.control` and are never reused; loading gives fresh ids, so scripts, skins and agents refer to controls by **name** | required |
+| `name` | string | ASCII letters, digits and `_`, not starting with a digit, 1..=64 bytes, unique in the instrument (case-sensitive); the script variable a KSP widget declared. Stable: renaming breaks what names it | required |
+| `label` | string | what the skin shows | the name |
+| `kind` | string | `knob`, `slider`, `menu`, `button`, `switch`, `label` | required |
+| `min`, `max` | float | the value range, `min ≤ max`; a `menu` runs `0..=labels − 1`, `button` and `switch` `0..=1`, a `label` `0..=0` | required |
+| `default` | float | in range; what "reset" returns to | required |
+| `value` | float | the saved value, in range | required |
+| `display` | table | `{ unit, steps, labels }`: `unit` one of `none`, `db`, `percent`, `seconds`, `milliseconds`, `hz`, `semitones`, `cents`, `pan`; `steps` (at least 2; absent = continuous); `labels` (menu items, in value order) | none, absent, empty |
+| `bindings` | array of tables | at most 32; `{ target, from, to }`: the control's normalised value maps linearly from `from` to `to` in the target's unit. `target` is `{ kind = "instrument", param }`, `{ kind = "group", group, param }`, `{ kind = "zone", zone, param }` (params `gain` linear, `volume` dB, `pan`, `tune` semitones, `cutoff` Hz, `resonance` dB, `attack`, `release` s) or `{ kind = "script", variable }` | empty |
+| `cc` | integer | a learned MIDI controller 0..=127: incoming CC moves the control | absent |
+
+At most 512 controls. Group and zone ids in bindings are the file's own ids and are remapped
+on load like zones. **Engine in M3b/T0:** a `group` binding with `param = "gain"` scales the
+group's volume (multiplied over every bound control); the other targets are kept and take
+effect from M3b/T2 (parameters) and T3 (script variables).
+
+### 4.9 `[script]` (version 2)
+
+| key | type | meaning | default |
+|---|---|---|---|
+| `language` | string | `luau` or `ksp` | required |
+| `file` | string | the text's path under `scripts/` | required |
+| `[script.persistent]` | table | values the script made persistent, by variable name: numbers, strings, booleans or flat arrays of them | empty |
+
+The text lives in the file, never in `instrument.toml`; saving writes it there through a
+temporary file. In a project the script is the object `instrument/<i>/script` (text included,
+one undoable patch: `sampler.script_set`). How it runs: `docs/formats/script-host.md`. **No
+script runs before M3b/T3 (Luau) and T5 (KSP)**; until then the instrument plays unscripted
+with a warning.
+
+### 4.10 KSP text from importers
+
+Importers keep a library's KSP text in `extra["ksp.script"]` (a `kept` note) and mark a
+protected or encrypted script with `extra["ksp.protected"]` (a short reason) without reading
+it. `sampler.import` turns the first into the instrument's `ksp` script (`scripts/main.ksp`)
+and the second into a `skipped` note, "this script is protected; it does not run". Nothing is
+ever decrypted or unlocked (`ph_core::ksp_script_from_extra`).
 
 ## 5. Example
 
@@ -303,7 +360,14 @@ crossfade = 2048
 
 ## 6. Versions and migrations
 
-- **File version 1** (M3/T0): everything above.
+- **File version 1** (M3/T0): everything above except what is marked version 2.
+- **File version 2** (M3b/T0): `ui`, `[script]`, `[[control]]`, zone `cc_trigger`, the
+  `first`/`legato` triggers and the `amplitude` modulation target. Migration 1 → 2 changes
+  nothing but refuses version 2 keys in a version 1 file; a version 1 file loads into the
+  same model it did in M3 (fixture `crates/ph-formats/tests/fixtures/m3-instrument/`: the
+  example above as it stood at the end of M3), so it renders as it did: the M3 render path for
+  an instrument without controls or a script is unchanged (the M3 oracle tests and
+  `tests/golden/sfz` references pass untouched). Writers always write version 2.
 - `ph_formats::instrument` keeps a `MIGRATIONS` list like the project format: a step upgrades
   version `n` to `n + 1` in place on the parsed TOML table; adding a field with a default needs
   no step. Every step comes with a fixture of the old version in the tests.

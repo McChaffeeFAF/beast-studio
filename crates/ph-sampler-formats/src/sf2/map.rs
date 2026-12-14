@@ -406,7 +406,7 @@ fn add_offset(o: &mut ModOut, t: ModTarget, v: f64) {
         ModTarget::Pan => o.pan += v,
         ModTarget::Cutoff => o.cutoff += v,
         ModTarget::Resonance => o.res += v,
-        ModTarget::SampleStart => {}
+        ModTarget::SampleStart | ModTarget::Amplitude => {}
     }
 }
 

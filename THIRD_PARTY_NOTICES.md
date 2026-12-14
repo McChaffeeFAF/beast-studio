@@ -15,7 +15,7 @@ licences below; it is not part of the open-source components listed here.
 
 ## Overview
 
-- MIT License (346 crates)
+- MIT License (347 crates)
 - Apache License 2.0 (16 crates)
 - Mozilla Public License 2.0 (10 crates)
 - BSD 3-Clause "New" or "Revised" License (8 crates)
@@ -5467,6 +5467,7 @@ Used by:
 - [ph-plugin-host 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
 - [ph-sampler 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
 - [ph-sampler-formats 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-script 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
 - [ph-ui 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
 - [accesskit 0.24.1](https://github.com/AccessKit/accesskit)
 - [block2 0.5.1](https://github.com/madsmtm/objc2)

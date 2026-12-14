@@ -410,3 +410,54 @@ fn an_agent_routes_a_groups_output_to_an_insert_and_hears_the_difference() {
         "a port without a route follows the channel's insert"
     );
 }
+
+/// M3b/T0: controls and the script through the agent: `get_state { view: controls }` lists
+/// a control with its automation param and the script; a saved Luau script does not run in
+/// this build, so it adds no latency and `sampler.script_log` reports no running instance.
+#[test]
+fn the_controls_view_and_script_log_report_controls_and_the_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = studio(dir.path());
+    let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
+    let sfz = write_strings(dir.path());
+    call(
+        &a,
+        "run",
+        json!({ "id": "sampler.import", "params": { "path": sfz.to_string_lossy() } }),
+    );
+    call(
+        &a,
+        "run",
+        json!({ "id": "sampler.control_add", "params": {
+            "instrument": 0, "name": "Level", "kind": "knob", "default": 0.8 } }),
+    );
+    call(
+        &a,
+        "run",
+        json!({ "id": "sampler.script_set", "params": {
+            "instrument": 0, "source": "function on_note(e) end" } }),
+    );
+    let v = call(
+        &a,
+        "get_state",
+        json!({ "view": "controls", "args": { "instrument": 0 } }),
+    )
+    .value()
+    .unwrap();
+    let inst = &v["instruments"][0];
+    assert_eq!(inst["controls"][0]["name"], "Level", "{v}");
+    assert_eq!(inst["controls"][0]["param"], "ctl.0", "{v}");
+    assert_eq!(inst["controls"][0]["value"], json!(0.8f32), "{v}");
+    assert_eq!(inst["script"]["language"], "luau", "{v}");
+    assert_eq!(inst["script"]["runs"], false, "{v}");
+    assert_eq!(inst["latency_frames"], 0, "{v}");
+    assert_eq!(v["script_underruns"], 0, "{v}");
+    let log = call(
+        &a,
+        "run",
+        json!({ "id": "sampler.script_log", "params": { "instrument": 0 } }),
+    )
+    .value()
+    .unwrap();
+    assert_eq!(log["results"][0]["result"]["instances"], json!([]), "{log}");
+}

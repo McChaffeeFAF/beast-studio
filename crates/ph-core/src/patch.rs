@@ -134,6 +134,16 @@ pub fn get(project: &Project, path: ObjectPath) -> Option<Value> {
             .get(&i)
             .and_then(|i| i.zones.get(&z))
             .map(to_value),
+        ObjectPath::Control(i, c) => project
+            .instruments
+            .get(&i)
+            .and_then(|i| i.controls.get(&c))
+            .map(to_value),
+        ObjectPath::Script(i) => project
+            .instruments
+            .get(&i)
+            .and_then(|i| i.script.as_ref())
+            .map(to_value),
     }
 }
 
@@ -476,6 +486,8 @@ pub fn set(project: &mut Project, path: ObjectPath, value: Option<&Value>) -> Mo
         ObjectPath::Instrument(id) => set_instrument(project, id, value).or_else(invalid)?,
         ObjectPath::Group(iid, gid) => set_group(project, iid, gid, value).or_else(invalid)?,
         ObjectPath::Zone(iid, zid) => set_zone(project, iid, zid, value).or_else(invalid)?,
+        ObjectPath::Control(iid, cid) => set_control(project, iid, cid, value).or_else(invalid)?,
+        ObjectPath::Script(iid) => set_script(project, iid, value).or_else(invalid)?,
     }
     Ok(())
 }
@@ -493,15 +505,21 @@ fn set_instrument(
             if h.id != id {
                 return Err(format!("value has id {}", h.id));
             }
-            if !h.groups.is_empty() || !h.zones.is_empty() {
+            if !h.groups.is_empty()
+                || !h.zones.is_empty()
+                || !h.controls.is_empty()
+                || h.script.is_some()
+            {
                 return Err(
-                    "groups and zones are separate objects (instrument/<i>/group|zone/<id>)".into(),
+                    "groups, zones, controls and the script are separate objects (instrument/<i>/group|zone|control/<id>, instrument/<i>/script)".into(),
                 );
             }
             validate_instrument_header(&h).map_err(|e| e.to_string())?;
             if let Some(old) = project.instruments.get(&id) {
                 h.groups = old.groups.clone();
                 h.zones = old.zones.clone();
+                h.controls = old.controls.clone();
+                h.script = old.script.clone();
             }
             instrument_refs_ok(&h)?;
             Arc::make_mut(&mut project.instruments).insert(id, h);
@@ -513,6 +531,9 @@ fn set_instrument(
             };
             if !old.groups.is_empty() || !old.zones.is_empty() {
                 return Err("the instrument still has groups or zones".into());
+            }
+            if !old.controls.is_empty() || old.script.is_some() {
+                return Err("the instrument still has controls or a script".into());
             }
             if let Some(c) = project.channels_playing(id).next() {
                 return Err(format!("channel {} still plays it", c.id));
@@ -569,6 +590,9 @@ fn set_group(
             if inst.modulation.iter().any(|r| r.group == Some(gid)) {
                 return Err("a modulation route is still scoped to the group".into());
             }
+            if let Some(c) = inst.controls_binding_group(gid).next() {
+                return Err(format!("control {} still binds the group", c.name));
+            }
             let insts = Arc::make_mut(&mut project.instruments);
             insts.get_mut(&iid).expect("checked").groups.remove(&gid);
         }
@@ -615,11 +639,83 @@ fn set_zone(
         }
         None => {
             if inst.zones.contains_key(&zid) {
+                if let Some(c) = inst.controls_binding_zone(zid).next() {
+                    return Err(format!("control {} still binds the zone", c.name));
+                }
                 let insts = Arc::make_mut(&mut project.instruments);
                 insts.get_mut(&iid).expect("checked").zones.remove(&zid);
             }
         }
     }
+    Ok(())
+}
+
+fn set_control(
+    project: &mut Project,
+    iid: InstrumentId,
+    cid: ControlId,
+    value: Option<&Value>,
+) -> Result<(), String> {
+    let path = ObjectPath::Control(iid, cid);
+    let inst = project
+        .instruments
+        .get(&iid)
+        .ok_or_else(|| format!("no instrument {iid}"))?;
+    match value {
+        Some(v) => {
+            let c: Control = from_value(path, v).map_err(|e| e.to_string())?;
+            if c.id != cid {
+                return Err(format!("value has id {}", c.id));
+            }
+            if let Some((other, _)) = project
+                .instruments
+                .iter()
+                .find(|(i, x)| **i != iid && x.controls.contains_key(&cid))
+            {
+                return Err(format!("control {cid} belongs to instrument {other}"));
+            }
+            validate_control(&c).map_err(|e| e.to_string())?;
+            control_refs_ok(inst, &c)?;
+            if !inst.controls.contains_key(&cid) && inst.controls.len() >= MAX_CONTROLS {
+                return Err(format!("at most {MAX_CONTROLS} controls per instrument"));
+            }
+            let insts = Arc::make_mut(&mut project.instruments);
+            insts
+                .get_mut(&iid)
+                .expect("checked")
+                .controls
+                .insert(cid, c);
+            project.next_ids.control = project.next_ids.control.max(cid.0 + 1);
+        }
+        None => {
+            if inst.controls.contains_key(&cid) {
+                let insts = Arc::make_mut(&mut project.instruments);
+                insts.get_mut(&iid).expect("checked").controls.remove(&cid);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn set_script(
+    project: &mut Project,
+    iid: InstrumentId,
+    value: Option<&Value>,
+) -> Result<(), String> {
+    let path = ObjectPath::Script(iid);
+    if !project.instruments.contains_key(&iid) {
+        return Err(format!("no instrument {iid}"));
+    }
+    let script = match value {
+        Some(v) => {
+            let sc: InstrumentScript = from_value(path, v).map_err(|e| e.to_string())?;
+            validate_script(&sc).map_err(|e| e.to_string())?;
+            Some(sc)
+        }
+        None => None,
+    };
+    let insts = Arc::make_mut(&mut project.instruments);
+    insts.get_mut(&iid).expect("checked").script = script;
     Ok(())
 }
 
@@ -1270,12 +1366,14 @@ impl Edit {
         for g in inst.groups.values() {
             group_ids.insert(g.id, self.add_group(id, g.clone())?);
         }
+        let mut zone_ids = BTreeMap::new();
         for z in inst.zones.values() {
             let mut z = z.clone();
             z.group = *group_ids
                 .get(&z.group)
                 .ok_or(ModelError::NoGroup(z.group))?;
-            self.add_zone(id, z)?;
+            let old = z.id;
+            zone_ids.insert(old, self.add_zone(id, z)?);
         }
         if inst.modulation.iter().any(|r| r.group.is_some()) {
             let routes = inst
@@ -1290,6 +1388,24 @@ impl Edit {
                 })
                 .collect::<ModelResult<Vec<_>>>()?;
             self.update_instrument(id, |i| i.modulation = routes)?;
+        }
+        for c in inst.controls.values() {
+            let mut c = c.clone();
+            for b in &mut c.bindings {
+                match &mut b.target {
+                    BindingTarget::Group { group, .. } => {
+                        *group = *group_ids.get(group).ok_or(ModelError::NoGroup(*group))?;
+                    }
+                    BindingTarget::Zone { zone, .. } => {
+                        *zone = *zone_ids.get(zone).ok_or(ModelError::NoZone(*zone))?;
+                    }
+                    _ => {}
+                }
+            }
+            self.add_control(id, c)?;
+        }
+        if let Some(sc) = &inst.script {
+            self.set_script(id, Some(sc.clone()))?;
         }
         Ok(id)
     }
@@ -1318,6 +1434,10 @@ impl Edit {
                 c.id
             )));
         }
+        for c in inst.controls.keys() {
+            self.put(ObjectPath::Control(id, *c), None)?;
+        }
+        self.put(ObjectPath::Script(id), None)?;
         for z in inst.zones.keys() {
             self.put(ObjectPath::Zone(id, *z), None)?;
         }
@@ -1361,6 +1481,11 @@ impl Edit {
         inst.group(id)?;
         let zones: Vec<ZoneId> = inst.zones_of(id).map(|z| z.id).collect();
         let scoped = inst.modulation.iter().any(|r| r.group == Some(id));
+        self.unbind(instrument, |t| match t {
+            BindingTarget::Group { group, .. } => *group == id,
+            BindingTarget::Zone { zone, .. } => zones.contains(zone),
+            _ => false,
+        })?;
         for z in zones {
             self.put(ObjectPath::Zone(instrument, z), None)?;
         }
@@ -1429,9 +1554,92 @@ impl Edit {
         })
     }
 
+    /// Removes a zone, and the control bindings to it.
     pub fn remove_zone(&mut self, instrument: InstrumentId, id: ZoneId) -> ModelResult<()> {
         self.work.instrument(instrument)?.zone(id)?;
+        self.unbind(
+            instrument,
+            |t| matches!(t, BindingTarget::Zone { zone, .. } if *zone == id),
+        )?;
         self.put(ObjectPath::Zone(instrument, id), None)
+    }
+
+    /// Drops the control bindings whose target matches `pred` (each changed control is one
+    /// patch).
+    fn unbind(
+        &mut self,
+        instrument: InstrumentId,
+        pred: impl Fn(&BindingTarget) -> bool,
+    ) -> ModelResult<()> {
+        let hit: Vec<ControlId> = self
+            .work
+            .instrument(instrument)?
+            .controls
+            .values()
+            .filter(|c| c.bindings.iter().any(|b| pred(&b.target)))
+            .map(|c| c.id)
+            .collect();
+        for c in hit {
+            self.update_control(instrument, c, |c| c.bindings.retain(|b| !pred(&b.target)))?;
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- controls (M3b)
+
+    /// Adds a control; `control.id` is replaced by a fresh id, which is returned.
+    pub fn add_control(
+        &mut self,
+        instrument: InstrumentId,
+        mut control: Control,
+    ) -> ModelResult<ControlId> {
+        self.work.instrument(instrument)?;
+        let id = ControlId(self.work.next_ids.control);
+        control.id = id;
+        self.put_typed(ObjectPath::Control(instrument, id), Some(&control))?;
+        Ok(id)
+    }
+
+    pub fn update_control(
+        &mut self,
+        instrument: InstrumentId,
+        id: ControlId,
+        f: impl FnOnce(&mut Control),
+    ) -> ModelResult<()> {
+        let mut c = self.work.instrument(instrument)?.control(id)?.clone();
+        f(&mut c);
+        c.id = id;
+        self.put_typed(ObjectPath::Control(instrument, id), Some(&c))
+    }
+
+    /// Moves a control to `value` (clamped to its range and snapped to its steps). Returns
+    /// the value set.
+    pub fn set_control_value(
+        &mut self,
+        instrument: InstrumentId,
+        id: ControlId,
+        value: f32,
+    ) -> ModelResult<f32> {
+        let v = self.work.instrument(instrument)?.control(id)?.snap(value);
+        self.update_control(instrument, id, |c| c.value = v)?;
+        Ok(v)
+    }
+
+    pub fn remove_control(&mut self, instrument: InstrumentId, id: ControlId) -> ModelResult<()> {
+        self.work.instrument(instrument)?.control(id)?;
+        self.put(ObjectPath::Control(instrument, id), None)
+    }
+
+    // ---------------------------------------------------------------- script (M3b)
+
+    /// Sets (or, with `None`, removes) the instrument's script: one patch.
+    pub fn set_script(
+        &mut self,
+        instrument: InstrumentId,
+        script: Option<InstrumentScript>,
+    ) -> ModelResult<()> {
+        self.work.instrument(instrument)?;
+        self.put_typed(ObjectPath::Script(instrument), script.as_ref())
     }
 }
 

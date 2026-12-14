@@ -25,7 +25,7 @@ struct Op {
 fn op() -> impl Strategy<Value = Op> {
     (
         any::<bool>(),
-        0u8..42,
+        0u8..47,
         any::<u16>(),
         any::<u16>(),
         any::<u16>(),
@@ -119,6 +119,15 @@ impl Rig {
             .get(&InstrumentId(i))
             .map(|x| x.groups.keys().map(|g| g.0).collect())
             .unwrap_or_default()
+    }
+
+    /// Every control, as (instrument, control).
+    fn all_controls(&self) -> Vec<(u32, u32)> {
+        let mut v = Vec::new();
+        for i in self.s.project().instruments.values() {
+            v.extend(i.controls.keys().map(|c| (i.id.0, c.0)));
+        }
+        v
     }
 
     /// Every zone, as (instrument, zone).
@@ -455,6 +464,58 @@ impl Rig {
                     json!({ "pattern": p, "channel": c, "controller": 1 + op.c % 3 }),
                 )
             }
+            // ---- M3b/T0 controls and scripts
+            42 => match Self::pick(&self.instruments(), op.a) {
+                Some(i) => (
+                    "sampler.control_add",
+                    json!({ "instrument": i, "name": format!("c{}", op.b % 7),
+                            "kind": if op.c.is_multiple_of(2) { "knob" } else { "switch" } }),
+                ),
+                None => return,
+            },
+            43 => match Self::pick(&self.all_controls(), op.a) {
+                Some((i, c)) => (
+                    "sampler.control_set",
+                    json!({ "instrument": i, "control": c, "value": (op.b % 11) as f32 / 10.0 }),
+                ),
+                None => return,
+            },
+            44 => {
+                let Some((i, c)) = Self::pick(&self.all_controls(), op.a) else {
+                    return;
+                };
+                let add: Vec<Value> = match Self::pick(&self.groups(i), op.b) {
+                    Some(g) if !op.c.is_multiple_of(3) => vec![json!({
+                        "target": { "kind": "group", "group": g, "param": "gain" },
+                        "from": 0, "to": 1 })],
+                    _ => vec![json!({
+                        "target": { "kind": "script", "variable": format!("v{}", op.c % 4) },
+                        "from": 0, "to": 127 })],
+                };
+                (
+                    "sampler.control_bind",
+                    json!({ "instrument": i, "control": c, "clear": op.b.is_multiple_of(2),
+                            "add": add }),
+                )
+            }
+            45 => match Self::pick(&self.all_controls(), op.a) {
+                Some((i, c)) => (
+                    "sampler.control_remove",
+                    json!({ "instrument": i, "control": c }),
+                ),
+                None => return,
+            },
+            46 => match Self::pick(&self.instruments(), op.a) {
+                Some(i) if op.b.is_multiple_of(5) => (
+                    "sampler.script_set",
+                    json!({ "instrument": i, "remove": true }),
+                ),
+                Some(i) => (
+                    "sampler.script_set",
+                    json!({ "instrument": i, "source": format!("-- v{}", op.c % 9) }),
+                ),
+                None => return,
+            },
             _ => {
                 let Some(i) = Self::pick(&self.instruments(), op.a) else {
                     return;
@@ -620,6 +681,20 @@ proptest! {
                         .after
                         .as_ref()
                         .is_some_and(|v| v["sample"] == json!(x.0)),
+                    // M3b: controls and the script keep their instrument, a group binding
+                    // its group
+                    (
+                        ObjectPath::Instrument(x),
+                        ObjectPath::Control(i, _) | ObjectPath::Script(i),
+                    ) => x == i,
+                    (ObjectPath::Group(i, g), ObjectPath::Control(ci, _)) => {
+                        i == ci
+                            && p.after.as_ref().is_some_and(|v| {
+                                v["bindings"].as_array().is_some_and(|b| {
+                                    b.iter().any(|b| b["target"]["group"] == json!(g.0))
+                                })
+                            })
+                    }
                     _ => false,
                 })
             })
@@ -630,11 +705,14 @@ proptest! {
             let alive = match *path {
                 ObjectPath::Instrument(i) => {
                     after.channels_playing(i).next().is_some()
-                        || after.instruments.get(&i).is_some_and(|x| !x.groups.is_empty())
+                        || after.instruments.get(&i).is_some_and(|x| {
+                            !x.groups.is_empty() || !x.controls.is_empty() || x.script.is_some()
+                        })
                 }
                 ObjectPath::Group(i, g) => after.instruments.get(&i).is_some_and(|x| {
                     x.zones_of(g).next().is_some()
                         || x.modulation.iter().any(|r| r.group == Some(g))
+                        || x.controls_binding_group(g).next().is_some()
                 }),
                 _ => false,
             };
