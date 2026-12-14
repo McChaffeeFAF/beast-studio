@@ -99,6 +99,33 @@ impl HausSampler {
         }
     }
 
+    /// A reset (stop, seek, play start): what the script changed in the sampler goes with
+    /// its state (M3b/T3): group and zone offsets back to none, controls the script moved back
+    /// to the values the engine set. The script hears nothing of it (it starts afresh).
+    /// Real-time.
+    pub(crate) fn script_clear(&mut self) {
+        if self.script.is_none() {
+            return;
+        }
+        self.ctl.script_group.fill(ScriptMods::default());
+        self.ctl.script_zone.fill(ScriptMods::default());
+        let mut moved = false;
+        for (v, p) in self.controls.iter_mut().zip(self.param_controls.iter()) {
+            if v != p {
+                *v = *p;
+                moved = true;
+            }
+        }
+        if moved {
+            self.sync_params();
+        }
+        if let Some(sc) = self.script.as_deref_mut() {
+            for (t, v) in sc.controls.iter_mut().zip(self.controls.iter()) {
+                *t = *v as f32;
+            }
+        }
+    }
+
     /// Applies one of the script's actions other than a note-on or note-off. Real-time.
     pub(crate) fn apply_script(&mut self, a: ScriptAction) {
         match a {

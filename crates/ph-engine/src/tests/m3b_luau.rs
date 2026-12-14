@@ -424,11 +424,23 @@ function on_init() log("init") end
 function on_note(e)
   n += 1
   change_volume(e.id, -1.5 * n)   -- any carried state changes the sound
+  if n == 3 then
+    -- what the script leaves in the sampler must not outlive the stop either
+    set_group_param(0, "volume", -6)
+    set_control(0, 0.5)
+  end
   wait(ms(30))
   play_note(e.key + 7, 0.2 + 0.05 * n, nil, e.id)
 end
 "#;
-    let p = scripted_song(Some(src));
+    // with a control bound to the group's gain, which the script moves
+    let mut e = Edit::new(&super::m3b_scripts::controlled(1.0));
+    e.set_script(
+        InstrumentId(0),
+        Some(InstrumentScript::new(ScriptLanguage::Luau, src)),
+    )
+    .unwrap();
+    let p = e.finish().0;
     // the second play starts at 96 000; the stop at 29 952 is mid-note and mid-wait
     let (gap, len) = (96_000usize, 29_952usize);
     let script = vec![

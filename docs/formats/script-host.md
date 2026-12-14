@@ -164,8 +164,10 @@ whatever their size, so the cap, not the budget, bounds them (`c_loops_cost_one_
 
 **State across a reset (T3).** A Luau instance is made new at every reset (stop, seek, play
 start): its variables go and `init` runs again, so a play after a stop renders exactly like a
-fresh offline render (`a_play_after_a_stop_starts_the_script_afresh`). The Rust test engine
-keeps its state (`ScriptEngine::fresh_on_reset`, default false).
+fresh offline render (`a_play_after_a_stop_starts_the_script_afresh`). The sampler drops
+what the script changed with it: group and zone offsets go, and controls the script moved
+return to the values the engine set. The Rust test engine keeps its state
+(`ScriptEngine::fresh_on_reset`, default false).
 
 ## 5. Randomness
 
@@ -198,7 +200,7 @@ thread through preallocated rings; it never allocates, locks or waits on a real 
 |---|---|
 | script text and language | `instrument/<i>/script` (`InstrumentScript`): one patch, author-attributed, one undo step (`sampler.script_set`) |
 | saved form | `instrument.toml` `[script] language, file`; the text in `scripts/<file>` |
-| persistent values | `InstrumentScript.persistent` (by variable name; numbers, strings, booleans or lists of them), saved as `[script.persistent]`. The host writes them back as an ordinary patch of `instrument/<i>/script` (T3/T5), never from the audio thread. They are excluded from the node's identity, so writing them does not rebuild the node or restart the script. Trade-off: a write-back re-patches the whole script object (text included) into history; T3 may give them their own path if that proves heavy. |
+| persistent values | `InstrumentScript.persistent` (by variable name; numbers, strings, booleans or lists of them), saved as `[script.persistent]`. The host is to write them back as an ordinary patch of `instrument/<i>/script`, never from the audio thread; **not done in T3** (Luau has no persistence call, and a Luau instance is new at every reset), so this is KSP's `make_persistent` in T5. They are excluded from the node's identity, so writing them does not rebuild the node or restart the script. Trade-off: a write-back re-patches the whole script object (text included) into history; T3 may give them their own path if that proves heavy. |
 | log | per instance, the latest 500 lines, read by `sampler.script_log` |
 | underrun counter | `EngineStats.script_underruns` (engine-wide) |
 | latency | `live_latency_frames`: one block when scripted, else 0 |

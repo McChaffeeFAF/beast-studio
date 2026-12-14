@@ -242,6 +242,9 @@ pub struct HausSampler {
     scratch: Box<[f32]>,
     /// Control values (M3b), by index into [`Plan::controls`].
     controls: Box<[f64]>,
+    /// The control values the engine last set (its parameters): what a reset returns to
+    /// after the script moved a control (M3b/T3).
+    param_controls: Box<[f64]>,
     /// The instrument's script (M3b), when the host attached one.
     script: Option<Box<ScriptSide>>,
 }
@@ -309,6 +312,7 @@ impl HausSampler {
             win: Box::new([]),
             chains: Chains::default(),
             scratch: Box::new([]),
+            param_controls: controls.clone(),
             controls,
             script: None,
         };
@@ -592,6 +596,7 @@ impl HausSampler {
         self.articulation = self.plan.default_articulation;
         self.clock = 0;
         self.chains.reset();
+        self.script_clear();
     }
 
     /// Starts the zones of `trigger` for one note. Real-time.
@@ -1159,7 +1164,11 @@ impl Processor for HausSampler {
     fn set_param(&mut self, id: ParamId, value: f64) {
         let i = id.0 as usize;
         if i >= self.params.len() {
-            self.set_control(i - self.params.len(), value);
+            let j = i - self.params.len();
+            self.set_control(j, value);
+            if let (Some(p), Some(v)) = (self.param_controls.get_mut(j), self.controls.get(j)) {
+                *p = *v;
+            }
         } else if let Some(p) = self.desc.params.get(i) {
             self.params[i] = p.clamp(value);
             self.sync_params();

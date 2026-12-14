@@ -31,14 +31,20 @@ Define any of these as globals. A callback that is missing is skipped.
 
 | Callback | Called | Arguments |
 |---|---|---|
-| `on_init()` | once, when the instance starts, before any event | – |
+| `on_init()` | when the instance starts, before any event: at every play start, stop and seek (see below) | – |
 | `on_note(e)` | a note-on | `e.id`, `e.key` 0..127, `e.velocity` 0..1, `e.pan` −1..1, `e.tune` semitones |
 | `on_release(e)` | a note-off | `e.id`, `e.key`, `e.velocity` 0..1 |
 | `on_controller(c, v)` | a MIDI controller or pitch bend | `c` 0..127 (CC), 128 pitch bend; `v` 0..1 (bend −1..1) |
 | `on_control(id, v)` | an instrument control moved (its parameter, automation or learned CC) | the control id, the value in the control's range |
 | `on_timer(token)` | a timer set with `set_timer` came due | the token |
 
-The script's top level runs once before `on_init` (define functions and tables there).
+The script's top level runs before `on_init` (define functions and tables there).
+
+**The script starts afresh at every reset** (play start, stop, seek, an edit to the
+instrument): its variables are gone, the top level and `on_init` run again, and what it
+changed in the sampler (group and zone offsets, controls it moved) is undone. So a script
+cannot carry anything from one play to the next, and a play sounds exactly like an offline
+render of the same song.
 
 **Controller lanes** (a pattern's CC or pitch-bend lane) reach `on_controller` ahead of the
 audio like notes do, so a script that plays from them renders the same live and offline.
