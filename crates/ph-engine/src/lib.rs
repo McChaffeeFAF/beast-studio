@@ -195,8 +195,20 @@ pub struct ScriptInstance {
     pub channel: ph_core::ChannelId,
     pub running: bool,
     /// Kept lines, oldest first, and how many were ever written.
-    pub lines: Vec<ph_sampler::script::LogLine>,
+    pub lines: Vec<ScriptLine>,
     pub total: u64,
+}
+
+/// One script log line (M3b).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptLine {
+    /// Script time: frames since the instance's last reset.
+    pub time: u64,
+    /// `info`, `warning` or `error`.
+    pub level: &'static str,
+    /// 1-based script line, when known.
+    pub line: Option<u32>,
+    pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -632,7 +644,19 @@ impl Engine {
                 ScriptInstance {
                     channel: *c,
                     running: l.running(),
-                    lines,
+                    lines: lines
+                        .into_iter()
+                        .map(|x| ScriptLine {
+                            time: x.time,
+                            level: match x.level {
+                                ph_sampler::script::LogLevel::Info => "info",
+                                ph_sampler::script::LogLevel::Warning => "warning",
+                                ph_sampler::script::LogLevel::Error => "error",
+                            },
+                            line: x.line,
+                            message: x.message,
+                        })
+                        .collect(),
                     total,
                 }
             })
@@ -644,7 +668,6 @@ impl Engine {
         let g = self.lock();
         ph_sampler::script::live_latency_frames(true, g.ctl.settings.max_frames as u32)
     }
-
 
     /// Peak since the previous call and the latest RMS, per insert (index = insert number).
     pub fn meters(&self) -> Meters {

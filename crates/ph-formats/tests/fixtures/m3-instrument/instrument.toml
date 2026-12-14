@@ -1,0 +1,45 @@
+format = "patternhaus-instrument"
+version = 1
+name = "Felt Piano"
+
+[settings]
+voice_limit = 128
+default_articulation = 0
+
+[[articulation]]
+id = 0
+name = "sustain"
+
+[articulation.trigger]
+kind = "key"
+key = 24
+
+[[group]]
+id = 0
+name = "Sustain"
+articulations = [0]
+
+[group.amp_env]
+attack = 0.002
+release = 0.6
+
+[[zone]]
+id = 0
+group = 0
+sample = "samples/C4_p.wav"
+keys = [55, 66]
+velocity = [0, 80]
+root_key = 60
+
+[[zone]]
+id = 1
+group = 0
+sample = "samples/C4_f.wav"
+keys = [55, 66]
+velocity = [81, 127]
+root_key = 60
+
+[zone.loop]
+start = 48000
+end = 96000
+crossfade = 2048

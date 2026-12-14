@@ -519,7 +519,7 @@ pub(crate) fn import(ctx: &mut CommandCtx<'_>, p: Import) -> CmdResult<CommandOu
     if p.preset.is_some() && path_is_dir {
         return invalid("preset applies to SF2/SF3 files only, not to a folder of samples");
     }
-    let imported = if path_is_dir {
+    let mut imported = if path_is_dir {
         let dir = read_path(ctx, &p.path)?;
         ph_sampler_formats::automap::map_folder(&dir).map_err(|e| CmdError::Host(e.to_string()))?
     } else {
@@ -565,6 +565,11 @@ pub(crate) fn import(ctx: &mut CommandCtx<'_>, p: Import) -> CmdResult<CommandOu
                     .resolve_path(&src.to_string_lossy(), FileAccess::Read)?;
             }
         }
+    }
+    // KSP text an importer kept becomes the instrument's script; a protected script is a
+    // note, never unlocked (M3b; `ph_core::ksp_script_from_extra`)
+    if ph_core::ksp_script_from_extra(&mut imported.instrument) {
+        imported.report.notes = imported.instrument.import_notes.clone();
     }
     let mut inst = imported.instrument.clone();
     let link = if p.collect {
