@@ -208,6 +208,7 @@ fn target_name(t: ModTarget) -> &'static str {
         ModTarget::Cutoff => "filter cutoff",
         ModTarget::Resonance => "filter resonance",
         ModTarget::SampleStart => "sample start",
+        ModTarget::Amplitude => "amplitude",
     }
 }
 

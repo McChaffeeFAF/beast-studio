@@ -67,3 +67,8 @@ id_type!(
     /// instrument (lowest unused), stable while the articulation exists.
     ArticulationId
 );
+id_type!(
+    /// Stable id of an instrument control ([`crate::Control`], M3b). Unique across the whole
+    /// project (not just its instrument) and never reused.
+    ControlId
+);

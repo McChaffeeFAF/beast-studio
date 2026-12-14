@@ -26,10 +26,13 @@
 //!   device waits ([`link::ScriptPolicy::Wait`], like streaming) and offline renders wait
 //!   without limit ([`link::ScriptPolicy::Sync`]), so oracle tests compare equal data and
 //!   assert zero underruns.
-//! - **Budget.** Each callback has an instruction budget counted by the engine
-//!   ([`Ctx::charge`]), never wall time. A callback that exceeds it stops at the same
-//!   instruction live and offline; its partial output is dropped, the triggering event plays
-//!   as if unscripted, and the overrun is logged ([`Budget`]).
+//! - **Budget.** Each callback has a budget of **interrupt points** counted by the engine
+//!   ([`Ctx::charge`]; for Luau the interrupt hook's firings), never wall time. A callback
+//!   that exceeds it stops at the same point live and offline; its partial output is
+//!   dropped, the triggering event plays as if unscripted, and the overrun is logged
+//!   ([`Budget`]). The memory cap is the other half of the guard.
+//! - **Threading.** Engines are made and live on the script thread ([`ScriptFactory`] is
+//!   sent there, never an engine): a Luau state is not `Send`.
 //! - **Seed.** Randomness ([`Ctx::random`]) comes from a per-instance stream seeded from the
 //!   node's render seed ([`script_seed`]) and reset with the transport, like round robins.
 //! - **Sandbox.** Scripts get no file, OS, network or `require` access and a memory cap per

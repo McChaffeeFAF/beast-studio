@@ -108,6 +108,22 @@ impl ScriptHost {
         h
     }
 
+    /// A host whose script could not be made (`why`, logged as an error): it passes every
+    /// note through unscripted.
+    pub fn failed(cfg: HostConfig, why: &str) -> Self {
+        let mut h = ScriptHost::new(Box::new(NoEngine), cfg);
+        h.engine = None;
+        h.init_out.clear();
+        h.log.clear();
+        h.log.push(LogLine {
+            time: 0,
+            level: LogLevel::Error,
+            line: None,
+            message: format!("the script cannot run: {why}; the instrument plays unscripted"),
+        });
+        h
+    }
+
     /// The engine's language (`luau`, `ksp`, `test`), or `None` once the script was stopped.
     pub fn language(&self) -> Option<&str> {
         self.engine.as_deref().map(|e| e.language())
@@ -284,7 +300,7 @@ impl ScriptHost {
                     now: time,
                     sample_rate: self.cfg.sample_rate,
                     used: 0,
-                    limit: self.cfg.budget.instructions,
+                    limit: self.cfg.budget.interrupts,
                     rng: &mut self.rng,
                     next_note: &mut self.next_note,
                     current: current.as_mut(),
@@ -299,7 +315,7 @@ impl ScriptHost {
                 let used = ctx.used;
                 let name = event.map_or(Callback::Init, |e| e.callback()).name();
                 let err = match r {
-                    Ok(()) if used <= self.cfg.budget.instructions => None,
+                    Ok(()) if used <= self.cfg.budget.interrupts => None,
                     Ok(()) => Some(ScriptError::overrun()),
                     Err(e) => Some(e),
                 };
@@ -307,8 +323,8 @@ impl ScriptHost {
                     let message = if e.overrun {
                         self.overruns += 1;
                         format!(
-                            "the {name} callback ran past its budget of {} instructions and was stopped; what it did is dropped",
-                            self.cfg.budget.instructions
+                            "the {name} callback ran past its budget of {} interrupt points and was stopped; what it did is dropped",
+                            self.cfg.budget.interrupts
                         )
                     } else {
                         format!("{name} callback: {}", e.message)
@@ -411,6 +427,21 @@ impl ScriptHost {
         }
         self.pending = p;
         self.pending.clear();
+    }
+}
+
+/// The placeholder [`ScriptHost::failed`] builds around.
+struct NoEngine;
+
+impl ScriptEngine for NoEngine {
+    fn language(&self) -> &str {
+        "none"
+    }
+    fn init(&mut self, _: &mut Ctx<'_>) -> Result<(), ScriptError> {
+        Ok(())
+    }
+    fn on_event(&mut self, _: &ScriptEvent, _: &mut Ctx<'_>) -> Result<(), ScriptError> {
+        Ok(())
     }
 }
 

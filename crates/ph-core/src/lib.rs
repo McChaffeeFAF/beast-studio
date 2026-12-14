@@ -53,6 +53,8 @@ pub enum ModelError {
     NoGroup(GroupId),
     #[error("no zone with id {0}")]
     NoZone(ZoneId),
+    #[error("no control with id {0}")]
+    NoControl(ControlId),
     #[error("invalid value: {0}")]
     Invalid(String),
     #[error("invalid patch: {0}")]
@@ -75,3 +77,6 @@ mod m3_tests;
 
 #[cfg(test)]
 mod cc_tests;
+
+#[cfg(test)]
+mod m3b_tests;

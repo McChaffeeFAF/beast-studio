@@ -25,7 +25,8 @@
 //! are dropped, and the underrun counter goes up. The audio thread never waits.
 
 use crate::LOOKAHEAD_FRAMES;
-use crate::host::{Input, ScriptHost};
+use crate::engine::ScriptFactory;
+use crate::host::{HostConfig, Input, ScriptHost};
 use crate::types::*;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::VecDeque;
@@ -115,18 +116,28 @@ impl ScriptLog {
     }
 }
 
-/// One script instance on the script thread.
+/// What the script thread needs to make an instance's engine there (engines are not
+/// `Send`; the factory and the text are).
+pub struct ScriptSpec {
+    pub factory: ScriptFactory,
+    pub language: String,
+    pub source: String,
+    pub config: HostConfig,
+}
+
+/// One script instance's shared end on the script thread. The [`ScriptHost`] itself lives
+/// only on that thread (made there from the [`ScriptSpec`]).
 pub struct Worker {
-    state: Mutex<WorkerState>,
+    io: Mutex<WorkerIo>,
+    spec: Mutex<Option<ScriptSpec>>,
     /// Inputs consumed (with their outputs pushed).
     consumed: AtomicU64,
-    /// [`ScriptHost::covered`] after the last consumed input.
+    /// [`ScriptHost::covered`] after the last consumed input (0 until the engine is made).
     covered: AtomicU64,
     log: Arc<ScriptLog>,
 }
 
-struct WorkerState {
-    host: ScriptHost,
+struct WorkerIo {
     rx: Consumer<Input>,
     tx: Producer<ScriptOut>,
     /// Outputs waiting for room in `tx`.
@@ -138,9 +149,21 @@ struct WorkerState {
 }
 
 impl Worker {
+    /// Makes the host from the spec. Script thread only.
+    fn make_host(&self) -> Option<ScriptHost> {
+        let spec = self.spec.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        let mut host = match (spec.factory)(&spec.language, &spec.source) {
+            Ok(engine) => ScriptHost::new(engine, spec.config),
+            Err(why) => ScriptHost::failed(spec.config, &why),
+        };
+        self.log.push(host.take_log());
+        self.covered.store(host.covered(), Release);
+        Some(host)
+    }
+
     /// Consumes what is waiting. Script thread only.
-    fn step(&self) {
-        let Ok(mut g) = self.state.try_lock() else {
+    fn step(&self, host: &mut ScriptHost) {
+        let Ok(mut g) = self.io.try_lock() else {
             return;
         };
         let st = &mut *g;
@@ -162,17 +185,17 @@ impl Worker {
             if matches!(input, Input::Reset(_)) {
                 st.epoch = st.epoch.wrapping_add(1);
             }
-            st.host.input(input, &mut st.out);
+            host.input(input, &mut st.out);
             for a in st.out.drain(..) {
                 st.carry.push_back(ScriptOut {
                     epoch: st.epoch,
                     action: a,
                 });
             }
-            self.covered.store(st.host.covered(), Release);
+            self.covered.store(host.covered(), Release);
             st.owed = true;
         }
-        let log = st.host.take_log();
+        let log = host.take_log();
         if !log.is_empty() {
             self.log.push(log);
         }
@@ -259,7 +282,9 @@ impl Drop for ScriptThread {
     }
 }
 
+/// The script thread's loop. Hosts (and their engines) are made, run and dropped here.
 fn run(shared: Arc<Shared>) {
+    let mut hosts: Vec<(Weak<Worker>, ScriptHost)> = Vec::new();
     while !shared.stop.load(Relaxed) {
         if !shared.paused.load(Relaxed) {
             let workers: Vec<Arc<Worker>> = shared
@@ -269,8 +294,17 @@ fn run(shared: Arc<Shared>) {
                 .iter()
                 .filter_map(Weak::upgrade)
                 .collect();
+            // instances whose port is gone drop their engine here, on this thread
+            hosts.retain(|(w, _)| w.strong_count() > 0);
             for w in &workers {
-                w.step();
+                if let Some(h) = w.make_host() {
+                    hosts.push((Arc::downgrade(w), h));
+                }
+            }
+            for (w, h) in &mut hosts {
+                if let Some(w) = w.upgrade() {
+                    w.step(h);
+                }
             }
         }
         std::thread::park_timeout(Duration::from_millis(5));
@@ -335,22 +369,21 @@ pub struct ScriptPort {
 }
 
 /// Creates the link for one script instance: the sampler's port and the engine's feed. The
-/// host's init log goes to `log` at once. Control thread.
+/// engine is made from `spec` on the script thread, which logs its init (or why it cannot
+/// run) to `log`. Control thread.
 pub fn link(
-    mut host: ScriptHost,
+    spec: ScriptSpec,
     thread: &ScriptThread,
     policy: ScriptPolicy,
     underruns: Arc<AtomicU64>,
     log: Arc<ScriptLog>,
 ) -> (ScriptPort, ScriptFeed) {
-    log.push(host.take_log());
     let (in_tx, in_rx) = RingBuffer::new(LINK_CAPACITY);
     let (out_tx, out_rx) = RingBuffer::new(LINK_CAPACITY);
     let (feed_tx, feed_rx) = RingBuffer::new(LINK_CAPACITY);
-    let covered = host.covered();
     let worker = Arc::new(Worker {
-        state: Mutex::new(WorkerState {
-            host,
+        spec: Mutex::new(Some(spec)),
+        io: Mutex::new(WorkerIo {
             rx: in_rx,
             tx: out_tx,
             carry: VecDeque::new(),
@@ -359,7 +392,7 @@ pub fn link(
             owed: false,
         }),
         consumed: AtomicU64::new(0),
-        covered: AtomicU64::new(covered),
+        covered: AtomicU64::new(0),
         log,
     });
     thread.register(&worker);
@@ -579,19 +612,19 @@ impl ScriptPort {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::HostConfig;
-    use crate::testing::HarmonyEngine;
     use crate::{Budget, script_seed};
 
-    fn host() -> ScriptHost {
-        ScriptHost::new(
-            Box::new(HarmonyEngine::new(7, 100)),
-            HostConfig {
+    fn host() -> ScriptSpec {
+        ScriptSpec {
+            factory: crate::testing::factory(),
+            language: "test".into(),
+            source: "interval=7 delay=100".into(),
+            config: HostConfig {
                 sample_rate: 48_000.0,
                 seed: script_seed(1),
                 budget: Budget::default(),
             },
-        )
+        }
     }
 
     fn on(id: NoteId, key: u8) -> ScriptEvent {
@@ -627,6 +660,31 @@ mod tests {
         assert_eq!(out[1].time, 110);
         assert_eq!(under.load(Relaxed), 0);
         assert!(log.snapshot().0[0].message.contains("harmony"));
+    }
+
+    #[test]
+    fn an_engine_that_cannot_be_made_plays_unscripted_and_says_why() {
+        let thread = ScriptThread::new();
+        let log = ScriptLog::new();
+        let mut spec = host();
+        spec.factory = Arc::new(|_: &str, _: &str| Err("no luau yet".to_string()));
+        let (mut port, mut feed) = link(
+            spec,
+            &thread,
+            ScriptPolicy::Sync,
+            Arc::new(AtomicU64::new(0)),
+            log.clone(),
+        );
+        feed.reset(0);
+        feed.event(10, on(1, 60));
+        feed.horizon(LOOKAHEAD_FRAMES + 256);
+        port.begin();
+        port.end_inputs(256);
+        let mut out = Vec::with_capacity(64);
+        assert_eq!(port.take(0, 256, &mut out), Taken::Scripted);
+        assert_eq!(out.len(), 1, "the note alone: {out:?}");
+        let (lines, _) = log.snapshot();
+        assert!(lines[0].message.contains("no luau yet"), "{lines:?}");
     }
 
     #[test]

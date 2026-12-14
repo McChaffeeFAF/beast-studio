@@ -166,6 +166,7 @@ const ZONE_FIELDS: &[&str] = &[
     "round_robin",
     "cc_conditions",
     "crossfades",
+    "cc_trigger",
 ];
 
 /// Group fields `group_add` and `group_set` accept (everything but `id`).
@@ -406,8 +407,9 @@ struct ZoneAdd {
     /// to the instrument folder) and root_key; optional: keys [lo, hi] and velocity [lo, hi]
     /// (inclusive, 0..=127, default all), tune (semitones), fine (cents), volume_db, pan,
     /// start, end, loop {mode forward|ping_pong|backward, start, end, crossfade, on_release
-    /// continue|exit} (frames of the file), reverse, trigger (attack|release), one_shot,
-    /// release_decay_db, round_robin (position, 0-based), cc_conditions, crossfades.
+    /// continue|exit} (frames of the file), reverse, trigger (attack|release|first|legato), one_shot,
+    /// release_decay_db, round_robin (position, 0-based), cc_conditions, crossfades,
+    /// cc_trigger {controller, lo, hi} (a controller-triggered zone, silent until M3b/T3).
     zones: Vec<Map<String, Value>>,
 }
 

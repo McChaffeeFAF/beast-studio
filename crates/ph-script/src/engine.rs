@@ -6,13 +6,22 @@ use crate::types::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Limits for one script instance. **Provisional until the Luau spike (M3b/T1a)** measures
+/// Limits for one script instance. **Provisional until the Luau work (M3b/T3)** measures
 /// real scripts: the numbers may change, the rules do not.
+///
+/// The two limits work together. The interrupt budget bounds how long a callback runs, but
+/// one interrupt point can do a lot of work (a 64 MB `string.rep` is a single point); the
+/// memory cap bounds that.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Budget {
-    /// Instructions one callback may run (counted by the engine through [`Ctx::charge`]:
-    /// Luau's interrupt hook, the KSP interpreter's dispatch loop). Never wall time.
-    pub instructions: u64,
+    /// **Interrupt points** one callback may pass, counted by the engine through
+    /// [`Ctx::charge`]. For Luau these are the interrupt hook's firings: calls, returns, loop
+    /// back-edges and string pattern-matching steps, not single instructions; the count is
+    /// deterministic only with the Luau compiler optimisation level pinned (M3b/T1 used
+    /// level 1) and may change with a Luau upgrade (a golden re-render then shows it). For
+    /// the KSP layer, one point per statement or loop iteration of its interpreter. Never
+    /// wall time. Running out must not be catchable by the script (`pcall` in Luau).
+    pub interrupts: u64,
     /// Memory the instance may hold, bytes ([`ScriptEngine::memory_used`]). Going over stops
     /// the script for good (the instrument plays unscripted) and is logged.
     pub memory_bytes: usize,
@@ -21,13 +30,13 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Budget {
-            instructions: 1_000_000,
+            interrupts: 1_000_000,
             memory_bytes: 16 << 20,
         }
     }
 }
 
-/// The current callback ran out of instructions. The engine must stop the callback when
+/// The current callback ran out of interrupt points. The engine must stop the callback when
 /// [`Ctx::charge`] returns this (and return `Err(ScriptError::overrun())`); the host drops
 /// whatever the callback did either way.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -70,7 +79,10 @@ impl From<Overrun> for ScriptError {
 /// A script engine: one compiled script for one instrument instance. Runs on the script
 /// thread (never the audio thread), so it may allocate; it must be deterministic: the same
 /// calls in the same order give the same actions, whatever the wall clock says.
-pub trait ScriptEngine: Send {
+///
+/// Not `Send`: a Luau state cannot move between threads. Engines are **made on the script
+/// thread** by a [`ScriptFactory`] (which is `Send`) and live there until dropped.
+pub trait ScriptEngine {
     /// `luau`, `ksp`, or `test` for test engines.
     fn language(&self) -> &str;
 
@@ -91,8 +103,9 @@ pub trait ScriptEngine: Send {
 }
 
 /// Makes the engine for a script: `(language, source)` to an engine, or the reason it cannot
-/// run (shown in warnings and the script log). The default is [`crate::create_engine`];
-/// tests install their own (the Rust test engine is not a saved language).
+/// run (shown in the script log; the instrument then plays unscripted). Called **on the
+/// script thread**. The default is [`crate::create_engine`]; tests install their own (the
+/// Rust test engine is not a saved language).
 pub type ScriptFactory =
     Arc<dyn Fn(&str, &str) -> Result<Box<dyn ScriptEngine>, String> + Send + Sync>;
 
@@ -165,10 +178,10 @@ impl Ctx<'_> {
         self.current.as_ref().map(|c| c.id)
     }
 
-    /// Counts `instructions` against the callback's budget. `Err` once it is spent: the
+    /// Counts `points` interrupt points against the callback's budget. `Err` once it is spent: the
     /// engine must stop the callback.
-    pub fn charge(&mut self, instructions: u64) -> Result<(), Overrun> {
-        self.used = self.used.saturating_add(instructions);
+    pub fn charge(&mut self, points: u64) -> Result<(), Overrun> {
+        self.used = self.used.saturating_add(points);
         if self.used > self.limit {
             Err(Overrun)
         } else {
@@ -176,8 +189,8 @@ impl Ctx<'_> {
         }
     }
 
-    /// Instructions charged so far in this callback.
-    pub fn instructions_used(&self) -> u64 {
+    /// Interrupt points charged so far in this callback.
+    pub fn interrupts_used(&self) -> u64 {
         self.used
     }
 

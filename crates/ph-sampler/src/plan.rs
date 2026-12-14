@@ -232,6 +232,8 @@ impl Plan {
                     .modulation
                     .iter()
                     .filter(|r| r.group.is_none_or(|x| x == g.id))
+                    // amplitude routes run from M3b/T2; see `interim_warnings`
+                    .filter(|r| r.target != ModTarget::Amplitude)
                     .map(|r| PlanRoute {
                         source: r.source.clone(),
                         target: r.target,
@@ -254,7 +256,14 @@ impl Plan {
                 .map(|key| {
                     let from = lookup.len() as u32;
                     for z in inst.zones.values() {
-                        if z.trigger == trigger
+                        // `first` and `legato` play like `attack` until M3b/T3;
+                        // controller-triggered zones never start on a note
+                        let t = match z.trigger {
+                            ZoneTrigger::First | ZoneTrigger::Legato => ZoneTrigger::Attack,
+                            t => t,
+                        };
+                        if t == trigger
+                            && z.cc_trigger.is_none()
                             && z.keys.contains(key)
                             && let Some(i) = pidx.get(&z.id)
                         {
@@ -321,7 +330,7 @@ impl Plan {
     /// Zone indices whose key range covers `key`, for `trigger`. Real-time.
     pub fn zones_for(&self, key: u8, trigger: ZoneTrigger) -> &[u32] {
         let table = match trigger {
-            ZoneTrigger::Attack => &self.attack,
+            ZoneTrigger::Attack | ZoneTrigger::First | ZoneTrigger::Legato => &self.attack,
             ZoneTrigger::Release => &self.release,
         };
         match table.get(key as usize) {
@@ -344,4 +353,62 @@ impl Plan {
         let a = &self.groups[g].articulations;
         self.articulations.is_empty() || a.is_empty() || a.contains(&art)
     }
+}
+
+/// Warnings for model fields the engine does not play yet (M3b/T0 interim behaviour): the
+/// `amplitude` route (M3b/T2), the `first`/`legato` triggers (play as `attack` until M3b/T3),
+/// controller-triggered zones (silent until M3b/T3), and control bindings other than a group
+/// `gain` (M3b/T2).
+pub fn interim_warnings(inst: &HausInstrument) -> Vec<String> {
+    let mut w = Vec::new();
+    let amp = inst
+        .modulation
+        .iter()
+        .filter(|r| r.target == ModTarget::Amplitude)
+        .count();
+    if amp > 0 {
+        w.push(format!(
+            "Beast Sampler: {amp} amplitude route(s) are not played yet (M3b/T2)"
+        ));
+    }
+    let legato = inst
+        .zones
+        .values()
+        .filter(|z| matches!(z.trigger, ZoneTrigger::First | ZoneTrigger::Legato))
+        .count();
+    if legato > 0 {
+        w.push(format!(
+            "Beast Sampler: {legato} zone(s) with a first/legato trigger play as attack zones for now (M3b/T3)"
+        ));
+    }
+    let cc = inst
+        .zones
+        .values()
+        .filter(|z| z.cc_trigger.is_some())
+        .count();
+    if cc > 0 {
+        w.push(format!(
+            "Beast Sampler: {cc} controller-triggered zone(s) stay silent for now (M3b/T3)"
+        ));
+    }
+    let other = inst
+        .controls
+        .values()
+        .flat_map(|c| &c.bindings)
+        .filter(|b| {
+            !matches!(
+                b.target,
+                ph_core::BindingTarget::Group {
+                    param: ph_core::BindParam::Gain,
+                    ..
+                } | ph_core::BindingTarget::Script { .. }
+            )
+        })
+        .count();
+    if other > 0 {
+        w.push(format!(
+            "Beast Sampler: {other} control binding(s) other than group gain do not move the sound yet (M3b/T2)"
+        ));
+    }
+    w
 }

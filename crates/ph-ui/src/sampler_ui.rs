@@ -1730,7 +1730,7 @@ fn target_unit(t: ModTarget) -> &'static str {
     match t {
         ModTarget::Pitch | ModTarget::Cutoff => " ct",
         ModTarget::Volume | ModTarget::Resonance => " dB",
-        ModTarget::Pan => "",
+        ModTarget::Pan | ModTarget::Amplitude => "",
         ModTarget::SampleStart => " fr",
     }
 }

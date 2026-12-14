@@ -128,7 +128,8 @@ pub fn create(
     let inst = project
         .instrument(id)
         .map_err(|e| format!("Beast Sampler: {e}"))?;
-    let (samples, warnings) = load_samples(project, inst, assets);
+    let (samples, mut warnings) = load_samples(project, inst, assets);
+    warnings.extend(plan::interim_warnings(inst));
     Ok((HausSampler::new(inst, samples), warnings))
 }
 
@@ -151,7 +152,8 @@ pub fn create_streamed(
     let inst = project
         .instrument(id)
         .map_err(|e| format!("Beast Sampler: {e}"))?;
-    let (mut samples, warnings, streams) = load_samples_streamed(project, inst, assets);
+    let (mut samples, mut warnings, streams) = load_samples_streamed(project, inst, assets);
+    warnings.extend(plan::interim_warnings(inst));
     if !streams.is_empty() {
         samples.streams = attach(streams, voice_slots(inst));
     }

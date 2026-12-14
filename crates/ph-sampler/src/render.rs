@@ -156,6 +156,8 @@ fn add(m: &mut Mods, t: ModTarget, x: f32) {
         ModTarget::Cutoff => m.cutoff += x,
         ModTarget::Resonance => m.resonance += x,
         ModTarget::SampleStart => m.start += x,
+        // filtered out of plans until M3b/T2
+        ModTarget::Amplitude => {}
     }
 }
 
