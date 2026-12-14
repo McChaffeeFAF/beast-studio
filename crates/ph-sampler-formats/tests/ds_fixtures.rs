@@ -563,7 +563,7 @@ fn fixtures() -> Vec<Fixture> {
   </tab></ui>
   <groups><group name="G"><sample path="a.wav" rootNote="60"/></group></groups>
   <effects><effect type="lowpass" frequency="22000"/></effects>
-  <midi><cc number="74"><binding type="effect" level="instrument" position="0" parameter="FX_FILTER_FREQUENCY" translationOutputMin="200" translationOutputMax="3200"/></cc>
+  <midi><cc number="74"><binding type="effect" level="instrument" position="0" parameter="FX_FILTER_FREQUENCY" translation="table" translationTable="0,60;0.5,1000;1,22000"/></cc>
         <cc number="7"><binding type="general" level="instrument" parameter="SAMPLE_START"/></cc></midi>
 </DecentSampler>"#,
             samples: vec![s("a.wav")],
@@ -608,7 +608,7 @@ fn fixtures() -> Vec<Fixture> {
                     tone.bindings[0].points,
                     vec![[0.0, 60.0], [0.5, 1000.0], [1.0, 20_000.0]]
                 );
-                // CC 74 moves the same filter: it is the Tone knob's controller, not a route
+                // CC 74 moves the same filter the same way: the Tone knob's controller, not a route
                 assert_eq!(tone.cc, Some(74));
                 let r = routes(i, zone_of(i, "a.wav"));
                 assert!(
@@ -745,7 +745,11 @@ fn fixtures() -> Vec<Fixture> {
     <group name="A" volume="0.5"><sample path="a.wav" rootNote="60" loNote="48" hiNote="60"/></group>
     <group name="B"><effects><effect type="lowpass" frequency="4000" resonance="1"/></effects><sample path="b.wav" rootNote="72" loNote="61" hiNote="84"/></group>
   </groups>
-  <midi><cc number="1"><binding type="amp" level="group" groupIndex="0" parameter="GROUP_TUNING" translationOutputMin="-2" translationOutputMax="2"/></cc></midi>
+  <midi>
+    <cc number="1"><binding type="amp" level="group" groupIndex="0" parameter="GROUP_TUNING" translationOutputMin="-12" translationOutputMax="12"/></cc>
+    <cc number="2"><binding type="amp" level="group" groupIndex="0" parameter="GROUP_TUNING" translationOutputMin="-2" translationOutputMax="2"/></cc>
+    <cc number="11"><binding type="control" level="ui" position="2" parameter="VALUE"/></cc>
+  </midi>
 </DecentSampler>"#,
             samples: vec![s("a.wav"), s("b.wav")],
             phrase: vec![(55, 0, 4, 0.8), (72, 4, 4, 0.8)],
@@ -781,6 +785,16 @@ fn fixtures() -> Vec<Fixture> {
                         .iter()
                         .all(|r| r.source != ModSource::Cc { controller: 1 })
                 );
+                // CC 2 sweeps it over another range: it stays a modulation route
+                let r = routes(i, zone_of(i, "a.wav"));
+                assert!(
+                    r.iter()
+                        .any(|r| r.source == ModSource::Cc { controller: 2 })
+                );
+                assert!(
+                    !r.iter()
+                        .any(|r| r.source == ModSource::Cc { controller: 1 })
+                );
                 // a duplicate label gets a unique name and keeps its label; a linear style is a slider
                 let s2 = c("Tone_2");
                 assert_eq!((s2.kind, s2.label.as_str()), (ControlKind::Slider, "Tone"));
@@ -810,6 +824,8 @@ fn fixtures() -> Vec<Fixture> {
                 // a three-option menu: a table of group gains over the saved 1.0; value is 1-based
                 let m = c("menu");
                 assert_eq!((m.value, m.display.labels.len()), (1.0, 3));
+                // CC 11 names the menu (the third UI control) by index
+                assert_eq!(m.cc, Some(11));
                 assert_eq!(
                     m.bindings[0].target,
                     BindingTarget::Group {

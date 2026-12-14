@@ -393,3 +393,39 @@ fn the_amplitude_route_follows_its_controller() {
         "the lane sets the level: {r}"
     );
 }
+
+/// Many effect bindings moving at once: one knob with 12 bindings to the filter effect's
+/// cutoff and resonance, automated. At block 1000 that is about 400 parameter moves a block
+/// in one slot, more than its first queue holds; the queue is sized at activation and a
+/// second value for a parameter at one frame replaces the first, so nothing depends on the
+/// block size.
+#[test]
+fn many_effect_bindings_keep_live_equal_to_offline() {
+    let fx = |param: &str| BindingTarget::Effect {
+        group: GroupId(0),
+        slot: 0,
+        param: param.into(),
+    };
+    let p = rich();
+    let mut e = Edit::new(&p);
+    let mut c = Control::new("K", ControlKind::Knob, 0.0, 1.0);
+    for k in 0..12 {
+        let b = if k % 2 == 0 {
+            ControlBinding::new(fx("cutoff"), 300.0 + k as f32, 9000.0 - k as f32)
+        } else {
+            ControlBinding::new(fx("resonance"), 0.0, 0.5 + k as f32 / 100.0)
+        };
+        c.bindings.push(b);
+    }
+    e.add_control(InstrumentId(0), c).unwrap();
+    let knob = e.finish().0;
+    let frames = SR as usize;
+    let lo = run_offline(&knob, &play(), frames, 256, 1);
+    let a = oracle(
+        &automated(&knob),
+        &play(),
+        frames,
+        "12 effect bindings, automated",
+    );
+    assert!(differs(&a, &lo), "the automation moves the effect");
+}

@@ -384,10 +384,16 @@ M3b/T2 **[PH]** (`crates/ph-sampler-formats/src/dspreset/ui.rs`):
 ### 5.3 `<midi>` and keyswitches [S, DS-MIDI, DS-KS]
 
 - `<cc number="N">` with bindings: CC N drives the bound parameters (input 0–127 scaled
-  to 0–1 before translation [I]). **[PH]** M3b/T2: when every binding of the `<cc>` is a
-  mapped target that one UI control also binds, CC N becomes that control's learned `cc`
-  (the controller moves the knob) instead of a modulation route; otherwise its bindings
-  become CC routes as in M3.
+  to 0–1 before translation [I]). **[PH]** M3b/T2: CC N becomes a UI control's learned
+  `cc` (the controller moves the control over its whole range) instead of a modulation
+  route when either every binding of the `<cc>` is a mapped target that one control also
+  binds with the same translation (type, output range, table, reversal), or every binding
+  is `type="control" level="ui" parameter="VALUE"` naming one control by `position` (or
+  `controlIndex`) with no translation range other than the control's own. The index counts
+  `labeled-knob`, `control`, `menu` and `button` elements in document order across tabs
+  [I: the guide does not say whether display elements count]. Otherwise the bindings become
+  CC routes as in M3 (a `<cc>` sweeping a control's parameter over another range stays a
+  route).
 - `<note note="K" | "K1-K2" eventType="note_on|note_off|any|first_note_on|last_note_off"
   enabled swallowNotes>` with bindings; `eventType` default `any`; `swallowNotes` (default
   false) stops the note from also playing samples [S].
@@ -481,7 +487,7 @@ Fixtures are XML written by test code, with soundgen samples.
 | F-DS-09 keyswitch | two groups toggled by `<midi><note>` `ENABLED` bindings, `swallowNotes`, keyboard colours | keyswitch recognition |
 | F-DS-10 effects | instrument chain of each effect type, group-level lowpass, a bus with reverb | effects mapping, data kept |
 | F-DS-11 ui | knobs bound to `AMP_VOLUME` (linear), `FX_FILTER_FREQUENCY` (table translation), a menu, a button, an unmappable control | control mapping |
-| F-DS-15 ui 2 (M3b/T2) | an integer knob on `GROUP_TUNING` with a matching `<cc>`, a duplicate label as a vertical slider on `ENV_ATTACK` and a group filter's reversed `FX_FILTER_RESONANCE`, a three-option menu of fixed group volumes, a two-state pan button | controls, tables, learned CC |
+| F-DS-15 ui 2 (M3b/T2) | an integer knob on `GROUP_TUNING` with a matching `<cc>` (and one over another range, which stays a route), a `<cc>` naming the menu by control index, a duplicate label as a vertical slider on `ENV_ATTACK` and a group filter's reversed `FX_FILTER_RESONANCE`, a three-option menu of fixed group volumes, a two-state pan button | controls, tables, learned CC |
 | F-DS-12 modulators | voice LFO to group tuning, global LFO to filter, envelope, midiCC, random | modulation matrix |
 | F-DS-13 misc | tags with polyphony, `outputNTarget` to AUX, oscillator (skipped), noteSequences (kept), unknown element, Windows-case path | report and data retention |
 | F-DS-14 bundle | a `.dsbundle` folder with `DSLibraryInfo.xml` and two presets | containers |

@@ -358,6 +358,8 @@ impl HausSampler {
                 .collect();
         }
         self.resolve_fx_binds();
+        // sized for the block length of the last activation (none yet: the minimum)
+        self.size_fx_queues(self.scratch.len());
     }
 
     /// Matches control bindings to effect parameters with the built chains: the host leaves
@@ -389,6 +391,28 @@ impl HausSampler {
                         param: pid,
                     });
                 }
+            }
+        }
+    }
+
+    /// Sizes each bound slot's event queue: every binding on it moving at each automation
+    /// step of a `max_frames` block, plus room for controller moves. Off the audio thread.
+    fn size_fx_queues(&mut self, max_frames: usize) {
+        let steps = max_frames / 32 + 2;
+        for k in 0..self.fx_binds.len() {
+            let f = self.fx_binds[k];
+            let n = self
+                .fx_binds
+                .iter()
+                .filter(|g| g.group == f.group && g.chain == f.chain)
+                .count();
+            if let Some(slot) = self
+                .chains
+                .chains
+                .get_mut(f.group)
+                .and_then(|c| c.get_mut(f.chain))
+            {
+                slot.reserve(n * steps * 2);
             }
         }
     }
@@ -1064,6 +1088,7 @@ impl Processor for HausSampler {
         };
         self.scratch = vec![0.0; info.max_frames.max(1)].into_boxed_slice();
         self.chains.activate(self.plan.groups.len(), info);
+        self.size_fx_queues(info.max_frames);
         self.clear();
         self.apply_fx_now();
     }

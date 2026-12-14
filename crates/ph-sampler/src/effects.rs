@@ -28,7 +28,8 @@ pub struct GroupFx {
     events: Vec<Event>,
 }
 
-/// Room for one block's parameter events per slot (more are dropped, oldest kept).
+/// Room for one block's parameter events per slot before activation sizes it
+/// ([`GroupFx::reserve`]).
 const SLOT_EVENTS: usize = 256;
 
 impl GroupFx {
@@ -40,11 +41,32 @@ impl GroupFx {
         }
     }
 
-    /// Queues a parameter event for the current block. Real-time (no allocation: a full
-    /// queue drops the event).
+    /// Makes room for `n` events a block (off the audio thread).
+    pub fn reserve(&mut self, n: usize) {
+        let n = n.max(SLOT_EVENTS);
+        if self.events.capacity() < n {
+            self.events.reserve_exact(n - self.events.len());
+        }
+    }
+
+    /// Queues a parameter event for the current block. Real-time: a second value for the
+    /// same parameter at the same frame replaces the first; [`GroupFx::reserve`] sizes the
+    /// queue for every bound parameter moving on each automation step of the largest block,
+    /// so it does not fill. If it ever does (live MIDI moving many controls within one
+    /// block), the last queued value is overwritten rather than allocating.
     pub fn queue(&mut self, e: Event) {
+        if let ph_node::EventKind::Param { id, .. } = e.kind
+            && let Some(last) = self.events.iter_mut().rev().take_while(|q| q.frame == e.frame).find(
+                |q| matches!(q.kind, ph_node::EventKind::Param { id: other, .. } if other == id),
+            )
+        {
+            *last = e;
+            return;
+        }
         if self.events.len() < self.events.capacity() {
             self.events.push(e);
+        } else if let Some(last) = self.events.last_mut() {
+            *last = e;
         }
     }
 }

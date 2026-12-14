@@ -320,23 +320,94 @@ fn all_bindings(e: &Element) -> Vec<&Element> {
     out
 }
 
+/// The translation of a binding, for comparing a `<cc>`'s with a control's: two bindings
+/// that move one parameter over the same output range sweep it the same way.
+fn translation_key(b: &Element) -> [String; 5] {
+    let a = |k: &str| b.attr(k).unwrap_or("").to_string();
+    [
+        b.attr("translation").unwrap_or("linear").to_string(),
+        a("translationOutputMin"),
+        a("translationOutputMax"),
+        a("translationTable"),
+        b.attr("translationReversed").unwrap_or("false").to_string(),
+    ]
+}
+
+/// The UI control (index in [`ui_controls`]) a `<cc>` binding of `type="control"
+/// level="ui" parameter="VALUE"` moves over its whole range: `position` (or `controlIndex`)
+/// counts the UI's controls in document order [I], and a translation range, when given,
+/// must be the control's own `minValue`..`maxValue`.
+fn control_value_target(b: &Element, controls: &[&Element]) -> Option<usize> {
+    if b.attr("type") != Some("control")
+        || b.attr("level").is_some_and(|l| l != "ui")
+        || !b
+            .attr("parameter")
+            .unwrap_or("VALUE")
+            .eq_ignore_ascii_case("VALUE")
+    {
+        return None;
+    }
+    let k = b
+        .attr("position")
+        .or_else(|| b.attr("controlIndex"))
+        .and_then(num)
+        .filter(|k| *k >= 0.0)? as usize;
+    let c = controls.get(k)?;
+    let same = |attr: &str, own: &str| match (b.attr(attr).and_then(num), c.attr(own).and_then(num))
+    {
+        (None, _) => true,
+        (Some(x), Some(y)) => (x - y).abs() < 1e-6,
+        (Some(_), None) => false,
+    };
+    (b.attr("translation").unwrap_or("linear") == "linear"
+        && b.attr("translationReversed").is_none_or(|r| r != "true")
+        && same("translationOutputMin", "minValue")
+        && same("translationOutputMax", "maxValue"))
+    .then_some(k)
+}
+
 /// For each `<midi><cc>` (by its index among the `<cc>` elements), the UI control (by its
-/// index in [`ui_controls`]) whose bindings cover every binding of the `<cc>`.
+/// index in [`ui_controls`]) it moves: one whose bindings cover every binding of the `<cc>`
+/// with the same translation, or the control its `type="control"` `VALUE` bindings name.
+/// Any other `<cc>` stays a modulation route (or data), as before.
 pub(super) fn cc_controls(root: &Element) -> BTreeMap<usize, usize> {
     let mut out = BTreeMap::new();
     let (Some(ui), Some(midi)) = (root.child("ui"), root.child("midi")) else {
         return out;
     };
-    let controls: Vec<Vec<_>> = ui_controls(ui)
+    let elems = ui_controls(ui);
+    let controls: Vec<Vec<_>> = elems
         .iter()
-        .map(|c| all_bindings(c).iter().map(|b| binding_key(b)).collect())
+        .map(|c| {
+            all_bindings(c)
+                .iter()
+                .map(|b| (binding_key(b), translation_key(b)))
+                .collect()
+        })
         .collect();
     for (k, cc) in midi.children_named("cc").enumerate() {
         let binds: Vec<&Element> = cc.children_named("binding").collect();
-        if binds.is_empty() || !binds.iter().all(|b| mappable(b)) {
+        if binds.is_empty() {
             continue;
         }
-        let keys: Vec<_> = binds.iter().map(|b| binding_key(b)).collect();
+        // CC -> a control's VALUE
+        let named: Vec<Option<usize>> = binds
+            .iter()
+            .map(|b| control_value_target(b, &elems))
+            .collect();
+        if let Some(Some(ci)) = named.first()
+            && named.iter().all(|n| *n == Some(*ci))
+        {
+            out.insert(k, *ci);
+            continue;
+        }
+        if !binds.iter().all(|b| mappable(b)) {
+            continue;
+        }
+        let keys: Vec<_> = binds
+            .iter()
+            .map(|b| (binding_key(b), translation_key(b)))
+            .collect();
         if let Some(ci) = controls
             .iter()
             .position(|c| keys.iter().all(|key| c.contains(key)))
