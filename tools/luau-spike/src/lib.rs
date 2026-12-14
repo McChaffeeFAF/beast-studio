@@ -37,6 +37,8 @@ pub const OPT_LEVEL: u8 = 1;
 ///   part of the deterministic output.
 /// - `getfenv`/`setfenv`: harmless under the sandbox (they cannot reach the host), but
 ///   they switch off Luau's safe-environment optimisations, so the host drops them.
+/// - `gcinfo`: returns the heap size, which is not deterministic output.
+/// - `print`: writes to the host process's stdout; M3b replaces it with the script log.
 pub const REMOVED_GLOBALS: &[&str] = &[
     "require",
     "loadstring",
@@ -44,6 +46,8 @@ pub const REMOVED_GLOBALS: &[&str] = &[
     "collectgarbage",
     "getfenv",
     "setfenv",
+    "gcinfo",
+    "print",
 ];
 
 /// Why a callback stopped early.
