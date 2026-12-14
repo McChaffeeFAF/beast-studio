@@ -243,8 +243,6 @@ impl Plan {
                     .modulation
                     .iter()
                     .filter(|r| r.group.is_none_or(|x| x == g.id))
-                    // amplitude routes run from M3b/T2; see `interim_warnings`
-                    .filter(|r| r.target != ModTarget::Amplitude)
                     .map(|r| PlanRoute {
                         source: r.source.clone(),
                         target: r.target,
@@ -394,16 +392,6 @@ impl Plan {
 /// `gain` (M3b/T2).
 pub fn interim_warnings(inst: &HausInstrument) -> Vec<String> {
     let mut w = Vec::new();
-    let amp = inst
-        .modulation
-        .iter()
-        .filter(|r| r.target == ModTarget::Amplitude)
-        .count();
-    if amp > 0 {
-        w.push(format!(
-            "Beast Sampler: {amp} amplitude route(s) are not played yet (M3b/T2)"
-        ));
-    }
     let legato = inst
         .zones
         .values()

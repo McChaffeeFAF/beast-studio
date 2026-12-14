@@ -252,8 +252,14 @@ pub fn check(id: &str, a: &AudioBuffer, i: &Imported) -> Result<(), String> {
             r(near("closed hat alone", tag(&x, 2), 0.05 * k, 0.03))?;
             r(near("third note alone", tag(&x, 10), 0.15 * k, 0.03))
         }
-        // controller curves with every controller at 0: unity gain, centred
-        "F-SFZ-14" => r(near("both groups at unity", tag(&x, 4), tag(&x, 0), 0.02)),
+        // controller curves with every controller at 0: the dB and pan routes add nothing;
+        // `amplitude_oncc1=50` (M3b/T2, the linear-gain route) halves key 60's group
+        "F-SFZ-14" => r(near(
+            "the amplitude route halves key 60 at controller 0",
+            tag(&x, 0),
+            0.5 * tag(&x, 4),
+            0.02,
+        )),
         // the group effect chains: echoes and reverb after the dry tone has ended
         "F-SFZ-16" => {
             r(holds(

@@ -29,35 +29,35 @@ fn scripted() -> HausInstrument {
     gain.value = 0.8;
     gain.default = 0.8;
     gain.cc = Some(7);
-    gain.bindings.push(ControlBinding {
-        target: BindingTarget::Group {
+    gain.bindings.push(ControlBinding::new(
+        BindingTarget::Group {
             group: GroupId(7),
             param: BindParam::Gain,
         },
-        from: 0.0,
-        to: 1.0,
-    });
-    gain.bindings.push(ControlBinding {
-        target: BindingTarget::Script {
+        0.0,
+        1.0,
+    ));
+    gain.bindings.push(ControlBinding::new(
+        BindingTarget::Script {
             variable: "level".into(),
         },
-        from: 0.0,
-        to: 127.0,
-    });
+        0.0,
+        127.0,
+    ));
     inst.controls.insert(gain.id, gain);
     let mut pan = Control::new("Pan_Hi", ControlKind::Slider, -1.0, 1.0);
     pan.id = ControlId(41);
     pan.default = 0.0;
     pan.value = 0.0;
     pan.display.unit = ControlUnit::Pan;
-    pan.bindings.push(ControlBinding {
-        target: BindingTarget::Zone {
+    pan.bindings.push(ControlBinding::new(
+        BindingTarget::Zone {
             zone: ZoneId(101),
             param: BindParam::Pan,
         },
-        from: -1.0,
-        to: 1.0,
-    });
+        -1.0,
+        1.0,
+    ));
     inst.controls.insert(pan.id, pan);
     let mut menu = Control::new("Mode", ControlKind::Menu, 0.0, 2.0);
     menu.id = ControlId(42);
@@ -157,14 +157,14 @@ fn control_invariants_hold_on_every_patch() {
     assert!(err.to_string().contains("already used"), "{err}");
     // a binding to a group of another instrument / a missing group
     let mut c = Control::new("Cut", ControlKind::Knob, 0.0, 1.0);
-    c.bindings.push(ControlBinding {
-        target: BindingTarget::Group {
+    c.bindings.push(ControlBinding::new(
+        BindingTarget::Group {
             group: GroupId(99),
             param: BindParam::Cutoff,
         },
-        from: 200.0,
-        to: 8000.0,
-    });
+        200.0,
+        8000.0,
+    ));
     assert!(Edit::new(&p).add_control(id, c).is_err());
     // names follow the identifier rule
     for bad in ["", "1x", "with space", "é"] {
@@ -259,13 +259,13 @@ fn control_values_snap_and_drive_the_automation_model_value() {
     stepped.display.steps = Some(3);
     assert_eq!(stepped.snap(3.0), 5.0);
     assert_eq!(stepped.from_normalised(0.9), 10.0);
-    let b = ControlBinding {
-        target: BindingTarget::Instrument {
+    let b = ControlBinding::new(
+        BindingTarget::Instrument {
             param: BindParam::Volume,
         },
-        from: -24.0,
-        to: 0.0,
-    };
+        -24.0,
+        0.0,
+    );
     assert_eq!(b.map(&stepped, 5.0), -12.0);
 }
 

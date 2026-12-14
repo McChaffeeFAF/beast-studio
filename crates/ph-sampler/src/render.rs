@@ -159,9 +159,14 @@ fn add(m: &mut Mods, t: ModTarget, x: f32) {
         ModTarget::Cutoff => m.cutoff += x,
         ModTarget::Resonance => m.resonance += x,
         ModTarget::SampleStart => m.start += x,
-        // filtered out of plans until M3b/T2
+        // multiplied in `modulate` (never summed)
         ModTarget::Amplitude => {}
     }
+}
+
+/// One `amplitude` route's gain factor: `max(0, 1 + depth × (curve(source) − 1))`.
+pub fn amplitude_factor(depth: f32, shaped: f32) -> f32 {
+    (1.0 + depth * (shaped - 1.0)).max(0.0)
 }
 
 /// Sums routes: the fixed ones (`fixed = true`: velocity, key, random) or the moving ones.
@@ -174,11 +179,12 @@ pub fn modulate(
 ) -> Mods {
     let mut m = Mods::default();
     for r in routes.iter().filter(|r| r.is_static() == fixed) {
-        add(
-            &mut m,
-            r.target,
-            r.depth * curve(source(&r.source, v, ctl, lfo), r.curve),
-        );
+        let shaped = curve(source(&r.source, v, ctl, lfo), r.curve);
+        if r.target == ModTarget::Amplitude {
+            m.amp *= amplitude_factor(r.depth, shaped);
+        } else {
+            add(&mut m, r.target, r.depth * shaped);
+        }
     }
     m
 }
@@ -297,6 +303,7 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
         m.pan += d.pan;
         m.cutoff += d.cutoff;
         m.resonance += d.resonance;
+        m.amp *= d.amp;
     }
     // gain: levels, the volume parameter, crossfades, modulation; then pan
     let mut vol = v.level * ctl.volume * v.vel_xfade;
@@ -308,6 +315,9 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     }
     if m.volume != 0.0 {
         vol *= 10f32.powf(m.volume / 20.0);
+    }
+    if m.amp != 1.0 {
+        vol *= m.amp;
     }
     let p = (v.note_pan + ctl.pan + m.pan).clamp(-1.0, 1.0);
     let target = [vol * (1.0 - p).min(1.0), vol * (1.0 + p).min(1.0)];

@@ -926,12 +926,23 @@ impl Mapper<'_> {
             ModTarget::Pan,
             (0.01, 200.0),
         );
-        for n in o.numbered("amplitude_oncc") {
-            let _ = o.raw(&format!("amplitude_oncc{n}"));
-            let _ = o.raw(&format!("amplitude_curvecc{n}"));
-            o.notes.skip(
+        // M3b decision 2: the linear-gain route. `amplitude_onccN=P` is a route with depth
+        // P/100: the gain runs from 1 − P/100 at controller 0 to 1 at full controller (the
+        // model's `amplitude` target), so 100 makes the level follow the controller.
+        let amp_ccs = o.numbered("amplitude_oncc");
+        cc_routes(
+            &mut o,
+            curves,
+            &mut routes,
+            "amplitude_oncc",
+            "amplitude_curvecc",
+            ModTarget::Amplitude,
+            (0.01, 100.0),
+        );
+        for n in amp_ccs {
+            o.notes.approx(
                 format!("opcode:amplitude_oncc{n}"),
-                "the sampler has no linear-gain controller modulation yet (use gain_onccN)",
+                "read as the share of the level the controller scales (1 − P/100 at controller 0, full level at 127)",
             );
         }
         if vol < -144.0 || vol > 24.0 {

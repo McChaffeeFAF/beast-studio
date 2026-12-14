@@ -101,7 +101,7 @@ impl RoundRobin {
 }
 
 /// Modulation sums for one voice, in the targets' units (see [`ph_core::ModTarget`]).
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Mods {
     /// Cents.
     pub pitch: f32,
@@ -115,6 +115,22 @@ pub struct Mods {
     pub resonance: f32,
     /// Frames of the file.
     pub start: f32,
+    /// Linear gain factor (the product of every `amplitude` route; 1 = unchanged).
+    pub amp: f32,
+}
+
+impl Default for Mods {
+    fn default() -> Self {
+        Self {
+            pitch: 0.0,
+            volume: 0.0,
+            pan: 0.0,
+            cutoff: 0.0,
+            resonance: 0.0,
+            start: 0.0,
+            amp: 1.0,
+        }
+    }
 }
 
 /// One sounding zone.

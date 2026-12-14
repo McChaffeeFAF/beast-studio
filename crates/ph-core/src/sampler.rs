@@ -849,13 +849,48 @@ pub enum ControlUnit {
     Pan,
 }
 
-/// One thing a control moves: the target gets `from` at the control's `min` and `to` at its
-/// `max`, linearly in between (`from > to` inverts).
+/// Most points a binding's table may have.
+pub const MAX_BINDING_POINTS: usize = 64;
+
+/// One thing a control moves. With `x` the control's value normalised over its range
+/// (0 at `min`, 1 at `max`), the target gets:
+/// - `linear` (the default): `from + (to − from) × x` (`from > to` inverts);
+/// - `exponential`: `from × (to / from)^x`, even steps in ratio (cutoffs, times); `from` and
+///   `to` are both above 0;
+/// - with `points` (a table, 2..=64 `[x, value]` pairs, `x` rising over 0..=1): piecewise
+///   linear between the points, held at the first and last value outside them (`curve`,
+///   `from` and `to` are then unused; importers set them to the first and last value).
+///
+/// How bindings to one target combine (M3b/T2): `gain` bindings multiply; every other
+/// parameter takes the value of the last binding to it, in control id order and then
+/// binding order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ControlBinding {
     pub target: BindingTarget,
     pub from: f32,
     pub to: f32,
+    /// How `x` maps between `from` and `to` (M3b/T2).
+    #[serde(default, skip_serializing_if = "BindCurve::is_linear")]
+    pub curve: BindCurve,
+    /// A table instead of `from..to` (M3b/T2): `[x, value]` pairs, `x` rising over 0..=1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f32; 2]>,
+}
+
+/// How a binding maps the control's normalised value (see [`ControlBinding`]).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BindCurve {
+    #[default]
+    Linear,
+    /// Even steps in ratio: `from × (to / from)^x`.
+    Exponential,
+}
+
+impl BindCurve {
+    pub fn is_linear(&self) -> bool {
+        *self == BindCurve::Linear
+    }
 }
 
 /// What a binding moves. Saved as `{ "kind": "group", "group": 3, "param": "gain" }`,
@@ -867,8 +902,23 @@ pub enum BindingTarget {
     Instrument { param: BindParam },
     /// A parameter of one group of the instrument.
     Group { group: GroupId, param: BindParam },
-    /// A parameter of one zone of the instrument.
+    /// A parameter of one zone of the instrument (`gain`, `volume`, `pan`, `tune`, `fine`).
     Zone { zone: ZoneId, param: BindParam },
+    /// The rate (Hz) or depth (a factor on every modulation route whose source is this
+    /// LFO; 1 = as saved) of one of a group's LFOs (M3b/T2).
+    Lfo {
+        group: GroupId,
+        lfo: u8,
+        param: LfoParam,
+    },
+    /// A parameter of one slot of a group's insert chain (M3b/T2): `slot` is the index in
+    /// [`Group::effects`], `param` the effect's parameter id (as `mixer.set_effect_param`
+    /// takes it), in that parameter's own unit.
+    Effect {
+        group: GroupId,
+        slot: u32,
+        param: String,
+    },
     /// A script variable (the script's control-changed callback sees the mapped value).
     /// Same name rules as [`Control::name`].
     Script { variable: String },
@@ -877,7 +927,14 @@ pub enum BindingTarget {
 /// A parameter a binding (or a script) sets. `gain` is the linear volume route (a factor
 /// on top of the target's own volume, 1 = unchanged); the others set the target's value in
 /// its model unit: `volume` dB, `pan` -1..=1, `tune` semitones, `cutoff` Hz, `resonance` dB,
-/// `attack` and `release` seconds (the amp envelope).
+/// `attack` and `release` seconds (the amp envelope). M3b/T2 adds `fine` (cents), the rest
+/// of the amp envelope (`delay`, `hold`, `decay` seconds, `sustain` 0..=1), the filter
+/// envelope (`filter_delay` .. `filter_release`, `filter_sustain` 0..=1) and its depth
+/// (`filter_env_depth`, cents).
+///
+/// Instruments take `gain`, `volume`, `pan`, `tune` and `fine` as their own settings; any
+/// other parameter on an instrument target applies to every group. Zones take `gain`,
+/// `volume`, `pan`, `tune` and `fine` only.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BindParam {
@@ -889,6 +946,64 @@ pub enum BindParam {
     Resonance,
     Attack,
     Release,
+    Fine,
+    Delay,
+    Hold,
+    Decay,
+    Sustain,
+    FilterDelay,
+    FilterAttack,
+    FilterHold,
+    FilterDecay,
+    FilterSustain,
+    FilterRelease,
+    FilterEnvDepth,
+}
+
+impl BindParam {
+    /// True for the parameters a zone (and an instrument's own settings) has.
+    pub fn is_voice_level(self) -> bool {
+        matches!(
+            self,
+            BindParam::Gain
+                | BindParam::Volume
+                | BindParam::Pan
+                | BindParam::Tune
+                | BindParam::Fine
+        )
+    }
+}
+
+/// What an LFO binding moves.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LfoParam {
+    /// Hz (0.01..=100).
+    Rate,
+    /// A factor on the depth of every route from the LFO (1 = as saved).
+    Depth,
+}
+
+impl BindingTarget {
+    /// The group a target names (group, LFO and effect targets).
+    pub fn group(&self) -> Option<GroupId> {
+        match self {
+            BindingTarget::Group { group, .. }
+            | BindingTarget::Lfo { group, .. }
+            | BindingTarget::Effect { group, .. } => Some(*group),
+            _ => None,
+        }
+    }
+
+    /// [`BindingTarget::group`], mutable (for remapping ids).
+    pub fn group_mut(&mut self) -> Option<&mut GroupId> {
+        match self {
+            BindingTarget::Group { group, .. }
+            | BindingTarget::Lfo { group, .. }
+            | BindingTarget::Effect { group, .. } => Some(group),
+            _ => None,
+        }
+    }
 }
 
 /// The channel parameter id automation uses for a control: `ctl.<id>`
@@ -957,10 +1072,58 @@ impl Control {
 }
 
 impl ControlBinding {
+    /// A linear binding from `from` to `to`.
+    pub fn new(target: BindingTarget, from: f32, to: f32) -> Self {
+        ControlBinding {
+            target,
+            from,
+            to,
+            curve: BindCurve::Linear,
+            points: Vec::new(),
+        }
+    }
+
     /// The target value for control value `v` of `control`.
     pub fn map(&self, control: &Control, v: f32) -> f32 {
-        let x = control.normalised(v);
-        self.from + (self.to - self.from) * x
+        self.map_normalised(control.normalised(v))
+    }
+
+    /// The target value at normalised control position `x` (0..=1). Real-time.
+    pub fn map_normalised(&self, x: f32) -> f32 {
+        let x = if x.is_finite() {
+            x.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if let [first, .., last] = self.points[..] {
+            if x <= first[0] {
+                return first[1];
+            }
+            if x >= last[0] {
+                return last[1];
+            }
+            for w in self.points.windows(2) {
+                let ([x0, y0], [x1, y1]) = (w[0], w[1]);
+                if x <= x1 {
+                    return if x1 > x0 {
+                        y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+                    } else {
+                        y1
+                    };
+                }
+            }
+            return last[1];
+        }
+        match self.curve {
+            BindCurve::Linear => self.from + (self.to - self.from) * x,
+            BindCurve::Exponential => {
+                if self.from > 0.0 && self.to > 0.0 {
+                    self.from * (self.to / self.from).powf(x)
+                } else {
+                    self.from + (self.to - self.from) * x
+                }
+            }
+        }
     }
 }
 
@@ -1137,11 +1300,9 @@ impl HausInstrument {
 
     /// The controls with a binding to `group`.
     pub fn controls_binding_group(&self, group: GroupId) -> impl Iterator<Item = &Control> {
-        self.controls.values().filter(move |c| {
-            c.bindings
-                .iter()
-                .any(|b| matches!(b.target, BindingTarget::Group { group: g, .. } if g == group))
-        })
+        self.controls
+            .values()
+            .filter(move |c| c.bindings.iter().any(|b| b.target.group() == Some(group)))
     }
 
     /// The controls with a binding to `zone`.
@@ -1427,17 +1588,53 @@ pub fn validate_control(c: &Control) -> ModelResult<()> {
         ));
     }
     for b in &c.bindings {
-        if !b.from.is_finite() || !b.to.is_finite() {
-            return bad("binding range is not a number".into());
-        }
-        if let BindingTarget::Script { variable } = &b.target
-            && !is_identifier(variable)
-        {
-            return bad(format!("script variable {variable:?} is not a valid name"));
-        }
+        validate_binding(b)?;
     }
     if let Some(cc) = c.cc {
         check_key("control cc", cc)?;
+    }
+    Ok(())
+}
+
+/// Checks one binding on its own (its group or zone is checked by the model).
+pub fn validate_binding(b: &ControlBinding) -> ModelResult<()> {
+    if !b.from.is_finite() || !b.to.is_finite() {
+        return bad("binding range is not a number".into());
+    }
+    if b.curve == BindCurve::Exponential && !(b.from > 0.0 && b.to > 0.0) {
+        return bad("an exponential binding runs between two values above 0".into());
+    }
+    if !b.points.is_empty() {
+        if b.points.len() < 2 || b.points.len() > MAX_BINDING_POINTS {
+            return bad(format!(
+                "a binding table has 2..={MAX_BINDING_POINTS} points"
+            ));
+        }
+        if b.points
+            .iter()
+            .any(|[x, y]| !x.is_finite() || !y.is_finite())
+            || b.points.iter().any(|[x, _]| !(0.0..=1.0).contains(x))
+            || b.points.windows(2).any(|w| w[1][0] < w[0][0])
+        {
+            return bad("binding table points are [x, value] with x rising over 0..1".into());
+        }
+    }
+    match &b.target {
+        BindingTarget::Script { variable } if !is_identifier(variable) => {
+            return bad(format!("script variable {variable:?} is not a valid name"));
+        }
+        BindingTarget::Zone { param, .. } if !param.is_voice_level() => {
+            return bad(format!(
+                "a zone binding moves gain, volume, pan, tune or fine, not {param:?}"
+            ));
+        }
+        BindingTarget::Lfo { lfo, .. } if *lfo >= 4 => {
+            return bad(format!("lfo {lfo}: at most 4 per group"));
+        }
+        BindingTarget::Effect { param, .. } if param.is_empty() || param.len() > 64 => {
+            return bad("an effect binding names the effect's parameter id".into());
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -1626,7 +1823,8 @@ pub(crate) fn instrument_refs_ok(i: &HausInstrument) -> Result<(), String> {
 pub fn control_refs_ok(i: &HausInstrument, c: &Control) -> Result<(), String> {
     for b in &c.bindings {
         match &b.target {
-            BindingTarget::Group { group, .. } if !i.groups.contains_key(group) => {
+            t if t.group().is_some_and(|g| !i.groups.contains_key(&g)) => {
+                let group = t.group().expect("checked");
                 return Err(format!("control {} binds missing group {group}", c.name));
             }
             BindingTarget::Zone { zone, .. } if !i.zones.contains_key(zone) => {
