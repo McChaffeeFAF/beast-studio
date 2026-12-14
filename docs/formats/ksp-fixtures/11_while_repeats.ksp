@@ -1,0 +1,23 @@
+{ fixture 11: a held key repeats every 100 ms, skipping every third repeat
+  input:  on 67/96 @0, off 67 @550
+  expect: original voice 67 is ignored; repeats start on passes 1, 2, 4, 5 (pass 3 is skipped by continue):
+          voice 67 vel 96 @0, @100, @300, @400, each 50 ms long; nothing after the key is up @550
+          (passes run at 0, 100, 200, 300, 400, 500 ms; pass 6 @500 is skipped too)
+          (B: wait in sample time)
+}
+on init
+    declare polyphonic $pass
+end on
+on note
+    ignore_event($EVENT_ID)
+    $pass := 0
+    while ($NOTE_HELD = 1)
+        inc($pass)
+        if ($pass mod 3 = 0)
+            wait(100000)
+            continue
+        end if
+        play_note($EVENT_NOTE, $EVENT_VELOCITY, 0, 50000)
+        wait(100000)
+    end while
+end on

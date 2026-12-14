@@ -1,0 +1,19 @@
+{ fixture 15: marks group notes; by_marks addresses the group
+  input:  on 60/100 @0, on 61/100 @10, cc 1=127 @100, off 60 @400, off 61 @400
+  expect: note 60 carries marks 1 and 2, note 61 carries mark 2 only, then mark 2 is removed from 60;
+          @100 the controller detunes every event with mark 2 by +25 cents (relative):
+          only voice 61 changes tune; voice 60 is unchanged
+}
+on note
+    if ($EVENT_NOTE = 60)
+        set_event_mark($EVENT_ID, $MARK_1 + $MARK_2)
+        delete_event_mark($EVENT_ID, $MARK_2)
+    else
+        set_event_mark($EVENT_ID, $MARK_2)
+    end if
+end on
+on controller
+    if ($CC_NUM = 1 and %CC[1] > 100)
+        change_tune(by_marks($MARK_2), 25000, 1)
+    end if
+end on

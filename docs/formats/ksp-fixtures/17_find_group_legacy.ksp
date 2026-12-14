@@ -1,0 +1,17 @@
+{ fixture 17: the deprecated find_group (documented in the Kontakt 6.7 manual)
+  instrument: groups 0 "body", 1 "noise"
+  input:  on 50/90 @0, off 50 @200
+  expect: log "1 0" (found -> 1; not found -> 0, the old behaviour);
+          one deprecation line for find_group in the log, with its line number (B);
+          voice 50 plays from group 0 only
+}
+on init
+    declare $hit
+    declare $miss
+    $hit := find_group("noise")
+    $miss := find_group("air")
+    message($hit & " " & $miss)
+end on
+on note
+    disallow_group($hit)
+end on

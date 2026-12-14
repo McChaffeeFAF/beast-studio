@@ -1,0 +1,20 @@
+{ fixture 10: a release tail held for 150 ms, with a polyphonic variable
+  input:  on 60/100 @0, on 64/90 @50, off 60 @300, off 64 @320
+  expect: voice 60 @0 and voice 64 @50 (both replaced: the originals are ignored, new notes play);
+          release of the new 60-note @450 and of the new 64-note @470 (150 ms after each key-up);
+          log "60" then log "64" from on release (polyphonic values kept per note), and no
+          more: note_off on the generated notes does not re-enter this script (B)
+}
+on init
+    declare polyphonic $mine
+end on
+on note
+    ignore_event($EVENT_ID)
+    $mine := play_note($EVENT_NOTE, $EVENT_VELOCITY, 0, 0)
+end on
+on release
+    ignore_event($EVENT_ID)
+    message($EVENT_NOTE)
+    wait(150000)
+    note_off($mine)
+end on

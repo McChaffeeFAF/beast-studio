@@ -1,0 +1,9 @@
+{ fixture 06: play_note adds a perfect fifth that ends with the played key
+  input:  on 55/80 @0, off 55 @600
+  expect: voice 55 vel 80 @0, voice 62 vel 70 @0,
+          release 55 @600 and release 62 @600 (duration -1: ends with the key that started the callback)
+          (B: the generated note does not run this script's on note again)
+}
+on note
+    play_note($EVENT_NOTE + 7, $EVENT_VELOCITY - 10, 0, -1)
+end on

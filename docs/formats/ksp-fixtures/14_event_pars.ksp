@@ -1,0 +1,13 @@
+{ fixture 14: free event parameters and the built-in ones
+  input:  on 72/101 @0, off 72 @300
+  expect: log "72 101 5 72"         (note, velocity, the free parameter $EVENT_PAR_1, and
+                                     $EVENT_PAR_NOTE read back)
+          log "-1"                  ($EVENT_PAR_SOURCE: the note came from outside the script)
+          voice 72 @0 with volume -1.5 dB, set through $EVENT_PAR_VOLUME (B: same unit as change_vol)
+}
+on note
+    set_event_par($EVENT_ID, $EVENT_PAR_1, 5)
+    set_event_par($EVENT_ID, $EVENT_PAR_VOLUME, -1500)
+    message(get_event_par($EVENT_ID, $EVENT_PAR_NOTE) & " " & get_event_par($EVENT_ID, $EVENT_PAR_VELOCITY) & " " & get_event_par($EVENT_ID, $EVENT_PAR_1) & " " & $EVENT_NOTE)
+    message(get_event_par($EVENT_ID, $EVENT_PAR_SOURCE))
+end on

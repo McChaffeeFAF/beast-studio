@@ -1,0 +1,22 @@
+{ fixture 01: every subset variable kind, the array fill rule and constants
+  input: none (on init only)
+  expect:
+    log "7 -3 0.25 harp"            (int, int array cell, real, string)
+    log "4 4 4 9"                   (%steps filled with its last initializer from index 2 on; %ones all 9)
+    log "lute 12"                   (string array cell, const)
+}
+on init
+    declare const $SIZE := 4
+    declare const ~HALF := 0.5
+    declare $count := 7
+    declare %steps[$SIZE * 2] := (1, -3, 4)
+    declare %ones[$SIZE] := (9)
+    declare ~ratio := ~HALF * 0.5
+    declare @name
+    declare !names[3]
+    @name := "harp"
+    !names[1] := "lute"
+    message($count & " " & %steps[1] & " " & ~ratio & " " & @name)
+    message(%steps[2] & " " & %steps[5] & " " & %steps[7] & " " & %ones[3])
+    message(!names[1] & " " & $SIZE * 3)
+end on

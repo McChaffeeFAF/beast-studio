@@ -1,0 +1,25 @@
+{ fixture 22: unsupported names still load, and each is logged with its line when reached
+  input:  on 60/100 @0, off 60 @200
+  expect: the script compiles and on init runs to the end;
+          at load, one report line lists every unsupported name with its line:
+          ui_table 13, ui_xy 14, load_array 15, set_controller 19, on pgs_changed 21,
+          pgs_set_key_val 22 (B);
+          at run time: logged unsupported ui_table line 13, ui_xy line 14, load_array line 15
+          (on init), set_controller line 19 (on note @0); pgs_set_key_val is never reached
+          because the callback never runs, so it has no run-time line (B);
+          log "after" from on init; voice 60 @0 plays normally
+}
+on init
+    declare %steps[8]
+    declare $xy_dummy
+    declare ui_table %Shape[8] (3, 2, 100)
+    declare ui_xy ?Pad[2]
+    load_array(%steps, 1)
+    message("after")
+end on
+on note
+    set_controller(1, 64)
+end on
+on pgs_changed
+    pgs_set_key_val(SHARED, 0, 1)
+end on

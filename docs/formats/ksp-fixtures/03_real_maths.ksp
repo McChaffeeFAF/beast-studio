@@ -1,0 +1,19 @@
+{ fixture 03: reals and conversions
+  input: none
+  expect:
+    log "3 3 -2"                    (int() truncates 3.9, 3.1 and -2.7 toward zero)
+    log "4.0 2.0 3.0"               (ceil 3.2, floor 2.9, round 2.5 (B: halves away from zero))
+    log "8.0 3.0 0.5"               (pow 2^3, sqrt 9, real(1) / 2.0)
+    log "1"                         (in_range on reals converted back to int)
+}
+on init
+    declare ~x := 3.9
+    declare ~y := 3.1
+    declare ~w := -2.7
+    message(int(~x) & " " & int(~y) & " " & int(~w))
+    message(ceil(3.2) & " " & floor(2.9) & " " & round(2.5))
+    message(pow(2.0, 3.0) & " " & sqrt(9.0) & " " & real(1) / 2.0)
+    if (in_range(int(~x * 10.0), 38, 40))
+        message(1)
+    end if
+end on

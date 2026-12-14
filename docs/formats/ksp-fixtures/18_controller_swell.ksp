@@ -1,0 +1,12 @@
+{ fixture 18: the mod wheel sets the volume of every sounding note
+  input:  on 60/100 @0, on 64/100 @0, cc 1=0 @100, cc 1=127 @200, cc 7=50 @250, off 60 @400, off 64 @400
+  expect: @100 both voices go to -24 dB (absolute, mode 0); @200 both go to 0 dB;
+          the CC 7 message @250 changes nothing (the script only answers CC 1);
+          log "1" twice and log "7" once ($CC_NUM per message)
+}
+on controller
+    message($CC_NUM)
+    if ($CC_NUM = 1)
+        change_vol($ALL_EVENTS, (%CC[1] - 127) * 24000 / 127, 0)
+    end if
+end on

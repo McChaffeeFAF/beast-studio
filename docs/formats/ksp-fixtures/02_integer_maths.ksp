@@ -1,0 +1,24 @@
+{ fixture 02: integer operators and commands
+  input: none
+  expect:
+    log "17 3 42 2 1"               (+, -, *, / and mod)
+    log "-2 -2"                     (B: / truncates toward zero, mod keeps the left sign)
+    log "12 14 2 -6"                (.and. .or. .xor. .not.)
+    log "40 2 5 -1 1 0"             (sh_left, sh_right, abs, sgn, signbit of -5, signbit of 5)
+    log "11 9"                      (inc, dec)
+    log "0" and a logged runtime error on the division line (B: divide by zero)
+}
+on init
+    declare $a := 14
+    declare $b := 3
+    declare $z := 0
+    declare $n := -7
+    declare $c := 10
+    message($a + $b & " " & $a - 11 & " " & $a * $b & " " & 8 / 4 & " " & 7 mod 2)
+    message($n / 3 & " " & -8 mod 3)
+    message(12 .and. 14 & " " & 6 .or. 8 & " " & 7 .xor. 5 & " " & .not. 5)
+    message(sh_left(5, 3) & " " & sh_right(10, 2) & " " & abs(-5) & " " & sgn($n) & " " & signbit(-5) & " " & signbit(5))
+    inc($c)
+    message($c & " " & $c - 2)
+    message($a / $z)
+end on

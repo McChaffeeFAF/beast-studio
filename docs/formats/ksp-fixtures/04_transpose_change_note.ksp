@@ -1,0 +1,9 @@
+{ fixture 04: change_note before any wait shifts every note up a whole tone
+  input:  on 60/90 @0, off 60 @400, on 71/50 @500, off 71 @900
+  expect: voice 62 vel 90 @0, release 62 @400, voice 73 vel 50 @500, release 73 @900
+          log "62" then log "73"    ($EVENT_NOTE follows the change)
+}
+on note
+    change_note($EVENT_ID, $EVENT_NOTE + 2)
+    message($EVENT_NOTE)
+end on
