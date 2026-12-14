@@ -298,7 +298,7 @@ pub enum ModTarget {
     /// multiplies the voice's gain by `max(0, 1 + depth × (curve(source) − 1))`: with depth 1
     /// the gain follows the source (0 at 0, unchanged at full), with depth 0.5 it runs
     /// 0.5..=1. Not summed with other routes: every amplitude route multiplies.
-    /// **Engine: M3b/T2** (until then the sampler ignores it and warns).
+    /// Plays from M3b/T2 (before that the sampler left it out and warned).
     Amplitude,
 }
 
