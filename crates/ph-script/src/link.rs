@@ -1,0 +1,665 @@
+//! The script thread and the lock-free link between it and the audio thread.
+//!
+//! ```text
+//!  engine scheduler ──ScriptFeed──▶ ScriptPort ──inputs──▶ Worker (ScriptHost) on the
+//!  (lookahead: song notes,          (in the sampler,       script thread
+//!   horizons, resets)                audio thread)  ◀──actions──
+//! ```
+//!
+//! - The **engine** sends sequenced events through a [`ScriptFeed`] [`LOOKAHEAD_FRAMES`]
+//!   ahead of the audio thread, then a horizon; on a transport reset (stop, seek, play
+//!   start) it sends a reset first.
+//! - The **sampler** owns the [`ScriptPort`]. Each block it forwards the feed, sends live
+//!   input stamped one block late ([`ScriptPort::live`]), and takes the actions due in the
+//!   block ([`ScriptPort::take`]). Only `Copy` values cross, through preallocated `rtrb`
+//!   rings; the audio side never allocates, locks or does I/O (waking the thread is an
+//!   `unpark`, as the prefetch thread does).
+//! - The **[`ScriptThread`]** (one per engine) runs every registered [`Worker`]: it consumes
+//!   inputs in order, runs the [`ScriptHost`], publishes how far it got, and moves log lines
+//!   to the instance's [`ScriptLog`] for the control side.
+//!
+//! **Readiness.** A block `[start, end)` is ready when the worker has consumed every input
+//! stamped before `end` that the port sent, and every action stamped before `end` exists
+//! ([`ScriptHost::covered`]). Under [`ScriptPolicy::Live`] an unready block is a **script
+//! underrun**: the block's own input events play unscripted, actions for it that come later
+//! are dropped, and the underrun counter goes up. The audio thread never waits.
+
+use crate::LOOKAHEAD_FRAMES;
+use crate::host::{Input, ScriptHost};
+use crate::types::*;
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::collections::VecDeque;
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::thread::Thread;
+use std::time::{Duration, Instant};
+
+/// Capacity of every ring and audio-side buffer, in messages.
+pub const LINK_CAPACITY: usize = 8192;
+
+/// How long a [`ScriptPolicy::Wait`] block waits for the script thread before it counts an
+/// underrun (as streaming's `Wait`).
+const WAIT_LIMIT: Duration = Duration::from_secs(5);
+/// How long a [`ScriptPolicy::Sync`] block waits (an offline render: only a hung script
+/// thread reaches it).
+const SYNC_LIMIT: Duration = Duration::from_secs(60);
+
+static SIM_WAIT_NS: AtomicU64 = AtomicU64::new(0);
+
+/// Nanoseconds blocks have waited for the script thread under [`ScriptPolicy::Wait`] (the
+/// simulated device keeping the oracle exact; never a real-time path).
+pub fn sim_wait_nanos() -> u64 {
+    SIM_WAIT_NS.load(Relaxed)
+}
+
+/// What the audio side does when a block's actions are not ready.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ScriptPolicy {
+    /// A real device: never wait; play the block unscripted and count a script underrun.
+    Live,
+    /// The simulated device: wake the script thread and wait for it (not real-time).
+    Wait,
+    /// Offline: wait for the script thread.
+    Sync,
+}
+
+/// One action from the worker, tagged with the reset epoch it belongs to.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ScriptOut {
+    pub epoch: u32,
+    pub action: Stamped<ScriptAction>,
+}
+
+/// A script instance's log, for the control side (`sampler.script_log`). Holds the latest
+/// [`ScriptLog::CAPACITY`] lines.
+#[derive(Default)]
+pub struct ScriptLog {
+    inner: Mutex<LogInner>,
+}
+
+#[derive(Default)]
+struct LogInner {
+    lines: VecDeque<LogLine>,
+    total: u64,
+}
+
+impl ScriptLog {
+    pub const CAPACITY: usize = 500;
+
+    pub fn new() -> Arc<Self> {
+        Arc::new(ScriptLog::default())
+    }
+
+    /// Appends lines (script thread or control thread; never the audio thread).
+    pub fn push(&self, lines: impl IntoIterator<Item = LogLine>) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for l in lines {
+            g.total += 1;
+            if g.lines.len() == Self::CAPACITY {
+                g.lines.pop_front();
+            }
+            g.lines.push_back(l);
+        }
+    }
+
+    /// The kept lines, oldest first, and how many were ever written.
+    pub fn snapshot(&self) -> (Vec<LogLine>, u64) {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (g.lines.iter().cloned().collect(), g.total)
+    }
+
+    pub fn clear(&self) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.lines.clear();
+    }
+}
+
+/// One script instance on the script thread.
+pub struct Worker {
+    state: Mutex<WorkerState>,
+    /// Inputs consumed (with their outputs pushed).
+    consumed: AtomicU64,
+    /// [`ScriptHost::covered`] after the last consumed input.
+    covered: AtomicU64,
+    log: Arc<ScriptLog>,
+}
+
+struct WorkerState {
+    host: ScriptHost,
+    rx: Consumer<Input>,
+    tx: Producer<ScriptOut>,
+    /// Outputs waiting for room in `tx`.
+    carry: VecDeque<ScriptOut>,
+    out: Vec<Stamped<ScriptAction>>,
+    epoch: u32,
+    /// The last input's outputs are not all in `tx` yet.
+    owed: bool,
+}
+
+impl Worker {
+    /// Consumes what is waiting. Script thread only.
+    fn step(&self) {
+        let Ok(mut g) = self.state.try_lock() else {
+            return;
+        };
+        let st = &mut *g;
+        loop {
+            // outputs of the last input first; it counts as consumed once they are all out
+            while let Some(o) = st.carry.front().copied() {
+                if st.tx.push(o).is_err() {
+                    return;
+                }
+                st.carry.pop_front();
+            }
+            if st.owed {
+                st.owed = false;
+                self.consumed.fetch_add(1, Release);
+            }
+            let Ok(input) = st.rx.pop() else {
+                break;
+            };
+            if matches!(input, Input::Reset(_)) {
+                st.epoch = st.epoch.wrapping_add(1);
+            }
+            st.host.input(input, &mut st.out);
+            for a in st.out.drain(..) {
+                st.carry.push_back(ScriptOut {
+                    epoch: st.epoch,
+                    action: a,
+                });
+            }
+            self.covered.store(st.host.covered(), Release);
+            st.owed = true;
+        }
+        let log = st.host.take_log();
+        if !log.is_empty() {
+            self.log.push(log);
+        }
+    }
+}
+
+struct Shared {
+    workers: Mutex<Vec<Weak<Worker>>>,
+    stop: AtomicBool,
+    paused: AtomicBool,
+    thread: OnceLock<Thread>,
+}
+
+impl Shared {
+    fn wake(&self) {
+        if let Some(t) = self.thread.get() {
+            t.unpark();
+        }
+    }
+}
+
+/// The script thread: one per engine, started with the first script.
+pub struct ScriptThread {
+    shared: Arc<Shared>,
+    handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Default for ScriptThread {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ScriptThread {
+    pub fn new() -> Self {
+        ScriptThread {
+            shared: Arc::new(Shared {
+                workers: Mutex::new(Vec::new()),
+                stop: AtomicBool::new(false),
+                paused: AtomicBool::new(false),
+                thread: OnceLock::new(),
+            }),
+            handle: Mutex::new(None),
+        }
+    }
+
+    fn register(&self, w: &Arc<Worker>) {
+        {
+            let mut ws = self
+                .shared
+                .workers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            ws.retain(|x| x.strong_count() > 0);
+            ws.push(Arc::downgrade(w));
+        }
+        let mut h = self.handle.lock().unwrap_or_else(|e| e.into_inner());
+        if h.is_none() {
+            let shared = self.shared.clone();
+            let handle = std::thread::Builder::new()
+                .name("beast-script".into())
+                .spawn(move || run(shared))
+                .expect("spawn the script thread");
+            let _ = self.shared.thread.set(handle.thread().clone());
+            *h = Some(handle);
+        }
+        self.shared.wake();
+    }
+
+    /// Tests: stops (or resumes) running scripts, to starve the audio side.
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.paused.store(paused, Relaxed);
+        self.shared.wake();
+    }
+}
+
+impl Drop for ScriptThread {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Relaxed);
+        self.shared.wake();
+        if let Some(h) = self.handle.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn run(shared: Arc<Shared>) {
+    while !shared.stop.load(Relaxed) {
+        if !shared.paused.load(Relaxed) {
+            let workers: Vec<Arc<Worker>> = shared
+                .workers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter_map(Weak::upgrade)
+                .collect();
+            for w in &workers {
+                w.step();
+            }
+        }
+        std::thread::park_timeout(Duration::from_millis(5));
+    }
+}
+
+/// The engine's end of the link: sequenced events (the lookahead), horizons and resets.
+/// Audio thread; never allocates.
+pub struct ScriptFeed {
+    tx: Producer<Input>,
+}
+
+impl ScriptFeed {
+    /// A sequenced event (time order; before any horizon at or after its time).
+    pub fn event(&mut self, time: SampleTime, item: ScriptEvent) {
+        let _ = self.tx.push(Input::Event(Stamped { time, item }));
+    }
+
+    /// Every sequenced event before `time` has been sent.
+    pub fn horizon(&mut self, time: SampleTime) {
+        let _ = self.tx.push(Input::Horizon(time));
+    }
+
+    /// The transport was reset; time restarts at `time`.
+    pub fn reset(&mut self, time: SampleTime) {
+        let _ = self.tx.push(Input::Reset(time));
+    }
+}
+
+/// What [`ScriptPort::take`] did for a block.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// The script's actions for the block.
+    Scripted,
+    /// A script underrun: the block's input events, unscripted.
+    Unscripted,
+}
+
+/// The sampler's end of the link. Audio thread; never allocates, locks or waits (except
+/// under [`ScriptPolicy::Wait`] / [`ScriptPolicy::Sync`], which are not real-time).
+pub struct ScriptPort {
+    feed: Consumer<Input>,
+    tx: Producer<Input>,
+    rx: Consumer<ScriptOut>,
+    worker: Arc<Worker>,
+    thread: Arc<Shared>,
+    policy: ScriptPolicy,
+    underruns: Arc<AtomicU64>,
+    /// Inputs sent to the worker.
+    sent: u64,
+    /// Sequence number of the last reset sent.
+    reset_seq: u64,
+    epoch: u32,
+    /// Inputs not yet played (scripted or not): (time, sequence number, event).
+    pending: VecDeque<(SampleTime, u64, ScriptEvent)>,
+    /// Actions received, in time order.
+    outs: VecDeque<Stamped<ScriptAction>>,
+    horizon: SampleTime,
+    /// Actions stamped before this were played unscripted (an underrun) and are dropped.
+    skip_below: SampleTime,
+    live_latency: u64,
+}
+
+/// Creates the link for one script instance: the sampler's port and the engine's feed. The
+/// host's init log goes to `log` at once. Control thread.
+pub fn link(
+    mut host: ScriptHost,
+    thread: &ScriptThread,
+    policy: ScriptPolicy,
+    underruns: Arc<AtomicU64>,
+    log: Arc<ScriptLog>,
+) -> (ScriptPort, ScriptFeed) {
+    log.push(host.take_log());
+    let (in_tx, in_rx) = RingBuffer::new(LINK_CAPACITY);
+    let (out_tx, out_rx) = RingBuffer::new(LINK_CAPACITY);
+    let (feed_tx, feed_rx) = RingBuffer::new(LINK_CAPACITY);
+    let covered = host.covered();
+    let worker = Arc::new(Worker {
+        state: Mutex::new(WorkerState {
+            host,
+            rx: in_rx,
+            tx: out_tx,
+            carry: VecDeque::new(),
+            out: Vec::with_capacity(256),
+            epoch: 0,
+            owed: false,
+        }),
+        consumed: AtomicU64::new(0),
+        covered: AtomicU64::new(covered),
+        log,
+    });
+    thread.register(&worker);
+    (
+        ScriptPort {
+            feed: feed_rx,
+            tx: in_tx,
+            rx: out_rx,
+            worker,
+            thread: thread.shared.clone(),
+            policy,
+            underruns,
+            sent: 0,
+            reset_seq: 0,
+            epoch: 0,
+            pending: VecDeque::with_capacity(LINK_CAPACITY),
+            outs: VecDeque::with_capacity(LINK_CAPACITY),
+            horizon: 0,
+            skip_below: 0,
+            live_latency: 256,
+        },
+        ScriptFeed { tx: feed_tx },
+    )
+}
+
+impl ScriptPort {
+    /// The live-input latency in frames: one block (`max_frames`). Set at activation.
+    pub fn set_live_latency(&mut self, frames: u64) {
+        self.live_latency = frames;
+    }
+
+    pub fn live_latency(&self) -> u64 {
+        self.live_latency
+    }
+
+    fn send(&mut self, input: Input) -> bool {
+        if self.tx.push(input).is_ok() {
+            self.sent += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn keep(&mut self, time: SampleTime, item: ScriptEvent) {
+        if self.pending.len() < self.pending.capacity() {
+            self.pending.push_back((time, self.sent, item));
+        }
+    }
+
+    /// Start of a block: forwards what the engine fed. Returns true when the feed held a
+    /// reset (the sampler's own state is reset by the engine's all-notes-off as usual).
+    pub fn begin(&mut self) -> bool {
+        let mut reset = false;
+        while let Ok(input) = self.feed.pop() {
+            match input {
+                Input::Event(e) => {
+                    if self.send(input) {
+                        self.keep(e.time, e.item);
+                    }
+                }
+                Input::Horizon(h) => {
+                    if h > self.horizon && self.send(input) {
+                        self.horizon = h;
+                    }
+                }
+                Input::Reset(t) => {
+                    reset = true;
+                    self.pending.clear();
+                    self.outs.clear();
+                    while self.rx.pop().is_ok() {}
+                    self.epoch = self.epoch.wrapping_add(1);
+                    self.horizon = t;
+                    self.skip_below = 0;
+                    if self.send(input) {
+                        self.reset_seq = self.sent;
+                    }
+                }
+                Input::Live(_) => {
+                    let _ = self.send(input);
+                }
+            }
+        }
+        reset
+    }
+
+    /// Live input at `time` (the block's start plus the event's frame): stamped one block
+    /// later and sent at once.
+    pub fn live(&mut self, time: SampleTime, item: ScriptEvent) {
+        let t = time + self.live_latency;
+        if self.send(Input::Live(Stamped { time: t, item })) {
+            self.keep(t, item);
+        }
+    }
+
+    /// End of a block's inputs: declares the live horizon and wakes the script thread.
+    pub fn end_inputs(&mut self, block_end: SampleTime) {
+        let h = block_end + self.live_latency.min(LOOKAHEAD_FRAMES);
+        if h > self.horizon && self.send(Input::Horizon(h)) {
+            self.horizon = h;
+        }
+        self.thread.wake();
+    }
+
+    fn ready(&self, end: SampleTime) -> bool {
+        let need = self
+            .pending
+            .iter()
+            .filter(|p| p.0 < end)
+            .map(|p| p.1)
+            .max()
+            .unwrap_or(0)
+            .max(self.reset_seq);
+        let consumed = self.worker.consumed.load(Acquire);
+        consumed >= need && self.worker.covered.load(Acquire) >= end
+    }
+
+    fn drain(&mut self) {
+        while let Ok(o) = self.rx.pop() {
+            if o.epoch != self.epoch || o.action.time < self.skip_below {
+                continue;
+            }
+            if self.outs.len() == self.outs.capacity() {
+                continue;
+            }
+            let t = o.action.time;
+            // mostly in order: insert from the back, after equal times
+            let mut i = self.outs.len();
+            while i > 0 && self.outs[i - 1].time > t {
+                i -= 1;
+            }
+            self.outs.insert(i, o.action);
+        }
+    }
+
+    /// The actions due in `[start, end)`, in time order, into `out` (up to its capacity).
+    /// Never waits under [`ScriptPolicy::Live`]: an unready block yields the block's input
+    /// events unscripted, counted as an underrun.
+    pub fn take(
+        &mut self,
+        start: SampleTime,
+        end: SampleTime,
+        out: &mut Vec<Stamped<ScriptAction>>,
+    ) -> Taken {
+        let _ = start;
+        let mut ready = self.ready(end);
+        if !ready && self.policy != ScriptPolicy::Live {
+            let limit = if self.policy == ScriptPolicy::Wait {
+                WAIT_LIMIT
+            } else {
+                SYNC_LIMIT
+            };
+            let t0 = Instant::now();
+            while !ready && t0.elapsed() < limit {
+                self.thread.wake();
+                std::thread::yield_now();
+                ready = self.ready(end);
+            }
+            if self.policy == ScriptPolicy::Wait {
+                SIM_WAIT_NS.fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
+            }
+        }
+        if ready {
+            self.drain();
+            while let Some(a) = self.outs.front() {
+                if a.time >= end || out.len() == out.capacity() {
+                    break;
+                }
+                out.push(*a);
+                self.outs.pop_front();
+            }
+            while self.pending.front().is_some_and(|p| p.0 < end) {
+                self.pending.pop_front();
+            }
+            self.pending.retain(|p| p.0 >= end);
+            Taken::Scripted
+        } else {
+            self.underruns.fetch_add(1, Relaxed);
+            self.skip_below = end;
+            for p in self.pending.iter().filter(|p| p.0 < end) {
+                if out.len() == out.capacity() {
+                    break;
+                }
+                let item = match p.2 {
+                    ScriptEvent::NoteOn {
+                        id,
+                        key,
+                        velocity,
+                        pan,
+                        tune,
+                    } => ScriptAction::NoteOn {
+                        id,
+                        key,
+                        velocity,
+                        tune,
+                        volume: 0.0,
+                        pan,
+                    },
+                    ScriptEvent::NoteOff { id, key, velocity } => {
+                        ScriptAction::NoteOff { id, key, velocity }
+                    }
+                    _ => continue,
+                };
+                out.push(Stamped { time: p.0, item });
+            }
+            out.sort_unstable_by_key(|a| a.time);
+            self.pending.retain(|p| p.0 >= end);
+            self.drain();
+            while self.outs.front().is_some_and(|a| a.time < end) {
+                self.outs.pop_front();
+            }
+            Taken::Unscripted
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::HostConfig;
+    use crate::testing::HarmonyEngine;
+    use crate::{Budget, script_seed};
+
+    fn host() -> ScriptHost {
+        ScriptHost::new(
+            Box::new(HarmonyEngine::new(7, 100)),
+            HostConfig {
+                sample_rate: 48_000.0,
+                seed: script_seed(1),
+                budget: Budget::default(),
+            },
+        )
+    }
+
+    fn on(id: NoteId, key: u8) -> ScriptEvent {
+        ScriptEvent::NoteOn {
+            id,
+            key,
+            velocity: 0.8,
+            pan: 0.0,
+            tune: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_waiting_port_gets_the_scripted_block() {
+        let thread = ScriptThread::new();
+        let under = Arc::new(AtomicU64::new(0));
+        let log = ScriptLog::new();
+        let (mut port, mut feed) = link(
+            host(),
+            &thread,
+            ScriptPolicy::Wait,
+            under.clone(),
+            log.clone(),
+        );
+        feed.reset(0);
+        feed.event(10, on(1, 60));
+        feed.horizon(LOOKAHEAD_FRAMES + 256);
+        assert!(port.begin());
+        port.end_inputs(256);
+        let mut out = Vec::with_capacity(64);
+        assert_eq!(port.take(0, 256, &mut out), Taken::Scripted);
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert_eq!(out[1].time, 110);
+        assert_eq!(under.load(Relaxed), 0);
+        assert!(log.snapshot().0[0].message.contains("harmony"));
+    }
+
+    #[test]
+    fn a_starved_live_port_plays_unscripted_and_counts() {
+        let thread = ScriptThread::new();
+        thread.set_paused(true);
+        let under = Arc::new(AtomicU64::new(0));
+        let (mut port, mut feed) = link(
+            host(),
+            &thread,
+            ScriptPolicy::Live,
+            under.clone(),
+            ScriptLog::new(),
+        );
+        feed.reset(0);
+        feed.event(10, on(1, 60));
+        feed.horizon(LOOKAHEAD_FRAMES + 256);
+        port.begin();
+        port.end_inputs(256);
+        let mut out = Vec::with_capacity(64);
+        let t0 = Instant::now();
+        assert_eq!(port.take(0, 256, &mut out), Taken::Unscripted);
+        assert!(t0.elapsed() < Duration::from_millis(50), "never waits");
+        assert_eq!(out.len(), 1, "the note alone, unscripted: {out:?}");
+        assert_eq!(under.load(Relaxed), 1);
+        // the script catches up; its late actions for the block are dropped
+        thread.set_paused(false);
+        let t0 = Instant::now();
+        while !port.ready(512) && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::yield_now();
+        }
+        out.clear();
+        assert_eq!(port.take(256, 512, &mut out), Taken::Scripted);
+        assert!(out.is_empty(), "{out:?}");
+    }
+}

@@ -45,6 +45,8 @@ pub mod render;
 pub mod samples;
 pub mod voice;
 
+/// The script host (M3b): re-exported so the engine reaches it through the sampler.
+pub use ph_script as script;
 pub use plan::Plan;
 pub use samples::{SampleSet, StreamSource, ZoneSample, load_samples, load_samples_streamed};
 
