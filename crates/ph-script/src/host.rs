@@ -105,6 +105,9 @@ impl ScriptHost {
             init_out: Vec::new(),
             overruns: 0,
         };
+        if let Some(e) = h.engine.as_mut() {
+            e.set_budget(cfg.budget);
+        }
         let mut out = Vec::new();
         h.callback(0, None, &mut out);
         h.init_out = out;
@@ -341,7 +344,18 @@ impl ScriptHost {
                     });
                 }
                 let mem = engine.memory_used();
-                if mem > self.cfg.budget.memory_bytes {
+                if let Some(why) = engine.stopped() {
+                    self.log.push(LogLine {
+                        time,
+                        level: LogLevel::Error,
+                        line: None,
+                        message: format!(
+                            "the script is stopped ({why}); the instrument plays unscripted"
+                        ),
+                    });
+                    self.engine = None;
+                    Some(err)
+                } else if mem > self.cfg.budget.memory_bytes {
                     self.log.push(LogLine {
                         time,
                         level: LogLevel::Error,

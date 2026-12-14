@@ -774,7 +774,10 @@ mod tests {
         // the script catches up; its late actions for the block are dropped
         thread.set_paused(false);
         let t0 = Instant::now();
-        while !port.ready(512) && t0.elapsed() < Duration::from_secs(5) {
+        // (every input consumed: `covered` can fall again while the worker is part-way through)
+        while !(port.ready(512) && port.worker.consumed.load(Acquire) >= port.sent)
+            && t0.elapsed() < Duration::from_secs(5)
+        {
             std::thread::yield_now();
         }
         out.clear();
