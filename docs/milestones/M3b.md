@@ -10,16 +10,16 @@ Status: **draft for owner review, not started** (2026-12-14). Nothing below is b
 - No tag without the owner's OK.
 - Kontakt stays private: nothing is decrypted or bypassed.
 
-## Owner decisions needed before work starts
+## Owner decisions
 
-Each has a default; the plan follows the default unless the owner changes it.
+Answered by the owner on 2026-12-14, except 2 and 5, which have a recommendation awaiting the owner's OK.
 
-1. **The tag:** `v0.4.0-m3b` (default) or something else.
+1. **The tag:** `v0.4.0-m3b` (owner, 2026-12-14).
 2. **Known gaps from M3:** should any of the "Known gaps (after M3)" items in `docs/parity/haus-sampler.md` join M3b? *Default:* only the two that controls and scripts make natural, CC-triggered regions (`on_loccN`, `onLoCCN`) and the `first`/`legato` triggers. The rest stay later unless a library you use needs them.
-3. **KSP in M3b or split out:** *default:* KSP stays in M3b with a **named subset** (below). If usage runs tight, KSP moves to its own milestone (M3c) and M3b closes with controls, Luau and skins.
-4. **Who writes Luau scripts:** *default:*
+3. **KSP in M3b or split out (owner, 2026-12-14):** KSP stays in M3b with a **named subset** (below). If usage runs tight, KSP moves to its own milestone (M3c) and M3b closes with controls, Luau and skins.
+4. **Who writes Luau scripts (owner, 2026-12-14):**
    - Scripts are files inside an instrument (`scripts/`), and agents may write them through a command (`sampler.script_set`), sandboxed.
-   - There is no script editor in the UI in M3b, only a script panel showing errors and the log.
+   - **People get a script editor in the UI** (owner addition). It has syntax highlighting, errors shown on their line, the script log, and apply without stopping playback. One edit from the editor is one undo step, like an agent's `sampler.script_set`, and both show in History.
 5. **Live MIDI latency with a script:** *default:* a scripted instrument played live from a keyboard adds one audio block, about 5 ms at 256 samples and 48 kHz. Sequenced notes add none, because they are scripted ahead of time (contract 1 below).
 
 ## Goal
@@ -68,7 +68,7 @@ A person in the UI, or an agent through MCP alone, can play instruments that are
     - a new crate `ph-script`, with a row in the layering check;
     - the script thread, lookahead and instruction budget;
     - `sampler.script_set` and `sampler.script_log`;
-    - the script panel.
+    - the script panel (errors and log).
 - **C:**
   - **T4 Skins:**
     - the layout format and its doc;
@@ -83,7 +83,8 @@ A person in the UI, or an agent through MCP alone, can play instruments that are
     - unsupported built-ins logged with their line, never silently ignored;
     - a fuzzer in CI.
 - **D:**
-  - **T6 Wiring and agent features:**
+  - **T6 Wiring, the script editor and agent features:**
+    - the script editor in the UI (decision 4): highlighting, errors on their line, live apply, undo;
     - KSP `ui_*` controls mapped onto controls and skins;
     - agent features: write a script, read its log, drive controls.
   - **T7 Integration, QA and tag.**
@@ -141,6 +142,7 @@ M3b is done when all of these hold on `main`, with CI green on Windows, Linux an
    - A generated skin and a generated DecentSampler `<ui>` render offscreen to reference images.
    - Every skin control is readable and drivable by agents.
    - An instrument without a skin keeps the generic panel.
+   - **Script editor:** an offscreen UI test edits a script in the editor, applies it during playback, sees an error on its line, and undoes the edit.
 6. **Native format.** Instruments with scripts, controls and a skin save and reopen identically. Version-1 instruments migrate and still render identically.
 7. **Performance.** The M3 reference project plus a scripted 64-voice instrument stays within the M3 30% DSP budget on the reference machine. The script thread's own load is reported separately.
 8. **Coverage and parity.**
