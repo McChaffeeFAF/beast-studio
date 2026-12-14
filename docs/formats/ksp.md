@@ -278,6 +278,9 @@ All [D ch. 5]:
 - `wait_ticks(<ticks>)` pauses by MIDI ticks, **960 per quarter note** [D p. 218].
 - `stop_wait(<callback-id>, 0|1)` ends a waiting callback's current wait (0) or that wait and
   every later one (1) [D p. 213] (proposed, not in the subset).
+- `%NOTE_DURATION[<note>]` holds, per key, the time in microseconds since that key's note
+  started; the manual notes it is mainly useful in `on release` [D p. 283] (proposed).
+  Beast reads it in rendered time, at the callback's sample time (Beast decision).
 - Durations from the host's tempo: `$DURATION_QUARTER`, `$DURATION_EIGHTH`,
   `$DURATION_SIXTEENTH` and their triplets, `$DURATION_BAR` (0 when the clock is not
   running), in microseconds [D p. 281].
