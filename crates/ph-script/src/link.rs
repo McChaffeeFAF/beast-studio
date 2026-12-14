@@ -296,11 +296,22 @@ impl Drop for ScriptThread {
     }
 }
 
+/// Nanoseconds every script thread has spent running hosts (making engines and running
+/// callbacks), for load measurements (M3b/T3: the perf bench reports the script thread's
+/// load beside the audio thread's).
+static BUSY_NANOS: AtomicU64 = AtomicU64::new(0);
+
+/// See [`BUSY_NANOS`]: the script threads' busy time so far, process-wide.
+pub fn script_busy_nanos() -> u64 {
+    BUSY_NANOS.load(Relaxed)
+}
+
 /// The script thread's loop. Hosts (and their engines) are made, run and dropped here.
 fn run(shared: Arc<Shared>) {
     let mut hosts: Vec<(Weak<Worker>, ScriptHost)> = Vec::new();
     while !shared.stop.load(Relaxed) {
         if !shared.paused.load(Relaxed) {
+            let busy = std::time::Instant::now();
             let workers: Vec<Arc<Worker>> = shared
                 .workers
                 .lock()
@@ -320,6 +331,7 @@ fn run(shared: Arc<Shared>) {
                     w.step(h);
                 }
             }
+            BUSY_NANOS.fetch_add(busy.elapsed().as_nanos() as u64, Relaxed);
         }
         std::thread::park_timeout(Duration::from_millis(5));
     }

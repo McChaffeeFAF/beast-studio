@@ -208,8 +208,16 @@ impl ScriptHost {
                 self.rng = self.cfg.seed;
                 self.next_note = 0;
                 self.horizon = t;
+                let mut fresh = false;
                 if let Some(e) = self.engine.as_mut() {
                     e.reset();
+                    fresh = e.fresh_on_reset();
+                }
+                if fresh {
+                    // a new instance: init again, its actions owed to the first input
+                    let mut out = Vec::new();
+                    self.callback(t, None, &mut out);
+                    self.init_out = out;
                 }
             }
         }

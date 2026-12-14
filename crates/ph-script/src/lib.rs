@@ -63,6 +63,7 @@ pub mod types;
 
 pub use engine::{Budget, Ctx, Overrun, ScriptEngine, ScriptError, ScriptFactory};
 pub use host::{HostConfig, ScriptHost};
+pub use link::script_busy_nanos;
 pub use types::*;
 
 /// How far ahead of the audio thread sequenced events are sent to the script, in frames

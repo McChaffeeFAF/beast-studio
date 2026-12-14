@@ -194,7 +194,8 @@ struct ControlBind {
     /// "variable"}), from (target value at the control's min), to (at its max). param:
     /// gain (linear factor, 1 = unchanged) | volume (dB) | pan (-1..1) | tune (semitones) |
     /// cutoff (Hz) | resonance (dB) | attack | release (seconds). Group gain plays now;
-    /// the others play from M3b/T2, script variables from M3b/T3.
+    /// the others play from M3b/T2; script-variable bindings have no effect yet (a Luau
+    /// script hears controls through on_control; KSP variables are M3b/T5).
     #[serde(default)]
     add: Vec<ControlBinding>,
 }

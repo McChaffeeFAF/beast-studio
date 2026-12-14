@@ -412,3 +412,40 @@ fn controls_reach_the_script_and_the_script_moves_controls() {
         inst[0].lines
     );
 }
+
+/// A play after a stop starts the script afresh (M3b/T3: the Luau engine is new at every
+/// reset and init runs again): its variables do not carry over, so the second pass equals the
+/// first bit for bit, live, even with a key held at the stop and a `wait` suspended.
+#[test]
+fn a_play_after_a_stop_starts_the_script_afresh() {
+    let src = r#"
+local n = 0
+function on_init() log("init") end
+function on_note(e)
+  n += 1
+  change_volume(e.id, -1.5 * n)   -- any carried state changes the sound
+  wait(ms(30))
+  play_note(e.key + 7, 0.2 + 0.05 * n, nil, e.id)
+end
+"#;
+    let p = scripted_song(Some(src));
+    // the second play starts at 96 000; the stop at 29 952 is mid-note and mid-wait
+    let (gap, len) = (96_000usize, 29_952usize);
+    let script = vec![
+        (0, Act::T(TransportCommand::Play)),
+        (len, Act::T(TransportCommand::Stop)),
+        (gap, Act::T(TransportCommand::Play)),
+    ];
+    let (out, under, inst) = run_sim_counted(&p, &script, gap + len, 256, 256, 1);
+    assert_eq!(under, 0);
+    let first = &out[0][..len];
+    let second = &out[0][gap..gap + len];
+    assert!(peak(first) > 0.05);
+    let same = first
+        .iter()
+        .zip(second)
+        .all(|(a, b)| a.to_bits() == b.to_bits());
+    assert!(same, "the second pass sounds like the first");
+    let inits = inst[0].lines.iter().filter(|l| l.message == "init").count();
+    assert!(inits >= 2, "init runs again: {:?}", inst[0].lines);
+}

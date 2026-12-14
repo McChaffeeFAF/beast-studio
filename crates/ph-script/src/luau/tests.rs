@@ -743,3 +743,119 @@ fn the_documented_examples_run_without_an_error() {
         assert!(!out.is_empty(), "{src}");
     }
 }
+
+/// What real scripts spend (M3b/T3, the numbers in `docs/formats/script-host.md` §4): the
+/// three shipped examples and the perf bench's piano script, over a 64-note chord with
+/// controllers, releases and a legato run. The smallest budget each needs per callback and the
+/// smallest memory cap it runs under, found by bisection.
+#[test]
+fn real_scripts_use_a_sliver_of_the_budget_and_the_memory_cap() {
+    let piano = r#"
+local wheel, expression, bend = 0.5, 1, 0
+local count = 0
+function on_controller(c, v)
+  if c == 1 then wheel = v elseif c == 11 then expression = v elseif c == 128 then bend = v end
+end
+function on_note(e)
+  count += 1
+  local v = e.velocity ^ (0.6 + 0.8 * wheel)
+  v = math.clamp(v + 0.06 * (math.random() - 0.5), 0.05, 1)
+  change_volume(e.id, 20 * math.log10(v / math.max(e.velocity, 0.01)) - 6 * (1 - expression))
+  change_tune(e.id, 0.05 * (math.random() - 0.5) + 0.5 * bend)
+  if count % 8 == 0 then
+    for i = 1, 4 do wait(ms(10)) change_volume(e.id, 0.5, true) end
+  end
+end
+function on_release(e) if count % 100 == 0 then log("notes", count) end end
+"#;
+    let scripts = [
+        (
+            "legato",
+            include_str!("../../../../crates/ph-sampler-formats/src/build/examples/legato.luau"),
+        ),
+        (
+            "humanize",
+            include_str!("../../../../crates/ph-sampler-formats/src/build/examples/humanize.luau"),
+        ),
+        (
+            "strum",
+            include_str!("../../../../crates/ph-sampler-formats/src/build/examples/strum.luau"),
+        ),
+        ("bench piano", piano),
+    ];
+    let mut inputs = Vec::new();
+    let ev = |time, item| Input::Event(Stamped { time, item });
+    for c in [1u8, 11, 128] {
+        inputs.push(ev(
+            0,
+            ScriptEvent::Controller {
+                controller: c,
+                value: 0.4,
+            },
+        ));
+    }
+    for n in 0..64u32 {
+        inputs.push(on(10 + n as u64 * 15, n + 1, 30 + n as u8));
+    }
+    for n in 0..64u32 {
+        inputs.push(off(48_000 + n as u64, n + 1, 30 + n as u8));
+    }
+    let runs_within = |src: &str, budget: Budget| {
+        let mut h = host_with(src, budget);
+        let (_, _) = run(&mut h, &inputs);
+        h.running() && h.overruns() == 0
+    };
+    let smallest = |ok: &dyn Fn(u64) -> bool, mut hi: u64| {
+        let mut lo = 1;
+        assert!(ok(hi));
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if ok(mid) { hi = mid } else { lo = mid + 1 }
+        }
+        lo
+    };
+    for (name, src) in scripts {
+        let points = smallest(
+            &|n| {
+                runs_within(
+                    src,
+                    Budget {
+                        interrupts: n,
+                        ..Budget::default()
+                    },
+                )
+            },
+            1_000_000,
+        );
+        let memory = smallest(
+            &|m| {
+                runs_within(
+                    src,
+                    Budget {
+                        memory_bytes: m as usize,
+                        ..Budget::default()
+                    },
+                )
+            },
+            16 << 20,
+        );
+        eprintln!(
+            "{name}: at most {points} interrupt points a callback, runs under a {memory}-byte cap"
+        );
+        assert!(
+            points < 10_000,
+            "{name}: {points} points: under 1% of the budget"
+        );
+        assert!(
+            memory < 2 << 20,
+            "{name}: {memory} bytes: under 1/8 of the cap"
+        );
+    }
+    // what the whole budget costs in time (printed for the docs, not asserted: it is the
+    // machine's): a runaway loop stopped at 1 000 000 points
+    let mut h = host("function on_note(e) local x = 0 while true do x += 1 end end");
+    let t = std::time::Instant::now();
+    let _ = run(&mut h, &[on(0, 1, 60)]);
+    eprintln!("a runaway callback stops after {:?}", t.elapsed());
+    assert_eq!(h.overruns(), 1);
+}

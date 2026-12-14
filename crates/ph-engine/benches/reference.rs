@@ -23,6 +23,12 @@
 //! every 1/32 beat for the four bars, 2048 points) under the notes: the cost of generating the
 //! lane events block by block, against the piano alone.
 //!
+//! M3b criterion 7 (M3b/T3, with `--features luau`): that piano with lanes running a
+//! realistic Luau script (`PIANO_SCRIPT`: a velocity curve from CC1, seeded humanized
+//! velocity and detune, a pitch-bend follower, a timed swell on every eighth note), against the
+//! same piano unscripted. The script thread's own load (its busy time ÷ audio time) is
+//! reported beside it (`*_script_thread_pct`).
+//!
 //! `cargo bench -p ph-engine` prints the DSP load (all cores, and one thread), then runs
 //! the criterion benchmarks.
 
@@ -334,6 +340,136 @@ fn piano_project(lanes: bool) -> Project {
     e.finish().0
 }
 
+/// The realistic script of the scripted piano load (M3b/T3).
+#[cfg(feature = "luau")]
+const PIANO_SCRIPT: &str = r#"
+local wheel, expression, bend = 0.5, 1, 0
+local count = 0
+function on_controller(c, v)
+  if c == 1 then wheel = v
+  elseif c == 11 then expression = v
+  elseif c == 128 then bend = v end
+end
+function on_note(e)
+  count += 1
+  -- a velocity curve from the mod wheel, humanized from the seeded stream
+  local v = e.velocity ^ (0.6 + 0.8 * wheel)
+  v = math.clamp(v + 0.06 * (math.random() - 0.5), 0.05, 1)
+  change_volume(e.id, 20 * math.log10(v / math.max(e.velocity, 0.01)) - 6 * (1 - expression))
+  change_tune(e.id, 0.05 * (math.random() - 0.5) + 0.5 * bend)
+  if count % 8 == 0 then
+    for i = 1, 4 do
+      wait(ms(10))
+      change_volume(e.id, 0.5, true)
+    end
+  end
+end
+function on_release(e)
+  if count % 100 == 0 then log("notes", count) end
+end
+"#;
+
+/// The piano with lanes, running [`PIANO_SCRIPT`].
+#[cfg(feature = "luau")]
+fn scripted_piano_project() -> Project {
+    let p = piano_project(true);
+    let i = *p.instruments.keys().next().unwrap();
+    let mut e = Edit::new(&p);
+    e.set_script(
+        i,
+        Some(InstrumentScript::new(ScriptLanguage::Luau, PIANO_SCRIPT)),
+    )
+    .unwrap();
+    e.finish().0
+}
+
+#[cfg(not(feature = "luau"))]
+fn scripted_piano_project() -> Project {
+    unreachable!("the scripted piano load needs --features luau")
+}
+
+/// The simulated device's waits so far, nanoseconds: for the prefetch thread and (M3b/T3)
+/// for the script thread. Neither is the audio thread's work; both are taken off.
+fn sim_waits() -> u64 {
+    ph_engine::sim_wait_nanos() + ph_sampler::script::link::sim_wait_nanos()
+}
+
+/// Script-thread busy time so far, seconds (M3b/T3).
+fn script_busy() -> f64 {
+    ph_sampler::script::script_busy_nanos() as f64 * 1e-9
+}
+
+/// The loads measured: the scripted piano only with `--features luau`.
+fn configurations() -> Vec<(&'static str, &'static str, usize, Load)> {
+    let mut v = vec![
+        ("all_cores", "all cores", 0usize, Load::Reference),
+        ("one_thread", "one thread", 1, Load::Reference),
+        (
+            "audio_all_cores",
+            "all cores, + 8 stretched audio clips",
+            0,
+            Load::Audio,
+        ),
+        (
+            "audio_one_thread",
+            "one thread, + 8 stretched audio clips",
+            1,
+            Load::Audio,
+        ),
+        (
+            "automation_all_cores",
+            "all cores, + 8 stretched clips + 4 automation clips",
+            0,
+            Load::AudioAutomation,
+        ),
+        (
+            "automation_one_thread",
+            "one thread, + 8 stretched clips + 4 automation clips",
+            1,
+            Load::AudioAutomation,
+        ),
+        (
+            "piano_all_cores",
+            "all cores, + 64-voice streamed piano",
+            0,
+            Load::Piano,
+        ),
+        (
+            "piano_one_thread",
+            "one thread, + 64-voice streamed piano",
+            1,
+            Load::Piano,
+        ),
+        (
+            "piano_lanes_all_cores",
+            "all cores, + piano with controller lanes",
+            0,
+            Load::PianoLanes,
+        ),
+        (
+            "piano_lanes_one_thread",
+            "one thread, + piano with controller lanes",
+            1,
+            Load::PianoLanes,
+        ),
+    ];
+    if cfg!(feature = "luau") {
+        v.push((
+            "piano_luau_all_cores",
+            "all cores, + piano with lanes and a Luau script",
+            0,
+            Load::PianoLuau,
+        ));
+        v.push((
+            "piano_luau_one_thread",
+            "one thread, + piano with lanes and a Luau script",
+            1,
+            Load::PianoLuau,
+        ));
+    }
+    v
+}
+
 fn reference_project() -> Project {
     let mut e = Edit::new(&Project::empty("reference"));
     e.update_settings(|s| s.bpm = 120.0).unwrap();
@@ -412,6 +548,7 @@ enum Load {
     AudioAutomation,
     Piano,
     PianoLanes,
+    PianoLuau,
 }
 
 fn engine(threads: usize, load: Load) -> (Engine, ph_engine::SimulatedDevice) {
@@ -431,6 +568,7 @@ fn engine(threads: usize, load: Load) -> (Engine, ph_engine::SimulatedDevice) {
         Load::AudioAutomation => automated_project(),
         Load::Piano => piano_project(false),
         Load::PianoLanes => piano_project(true),
+        Load::PianoLuau => scripted_piano_project(),
     };
     engine.set_project(Arc::new(project)).unwrap();
     engine.transport(TransportCommand::Play);
@@ -479,38 +617,55 @@ fn trace_worst(times: &[f64]) {
 /// Block times over `blocks` callbacks, in seconds: with the simulated device's wait for the
 /// prefetch thread taken off, and as measured (`raw`).
 ///
-/// The simulated device waits for the prefetch thread when a block is not loaded yet (so the
-/// oracle tests compare equal data); that wait is the simulation's, not the audio thread's
+/// The simulated device waits for the prefetch thread when a block is not loaded yet, and for
+/// the script thread when a scripted block is not ready (so the oracle tests compare equal
+/// data); that wait is the simulation's, not the audio thread's
 /// work. It is summed over every thread that waited, so on all cores it can exceed the
 /// block's wall time and the adjusted time is clamped at 0: the adjusted all-cores figures
 /// are a lower bound, the raw ones an upper bound, and with one thread (where only the
 /// pulling thread waits) the adjustment is exact.
-fn block_times(threads: usize, blocks: usize, load: Load) -> (Vec<f64>, Vec<f64>) {
+///
+/// Also returns the script thread's busy share of the audio time (M3b/T3).
+fn block_times_and_script(
+    threads: usize,
+    blocks: usize,
+    load: Load,
+) -> ((Vec<f64>, Vec<f64>), f64) {
     let (engine, mut dev) = engine(threads, load);
+    let busy0 = script_busy();
     let trace = std::env::var_os("PH_PERF_TRACE").is_some();
     let mut raw: Vec<f64> = Vec::new();
     let times: Vec<f64> = (0..blocks)
         .map(|_| {
-            let w0 = ph_engine::sim_wait_nanos();
+            let w0 = sim_waits();
             let t = Instant::now();
             let b = dev.pull(BUFFER as usize);
             let dt = t.elapsed().as_secs_f64();
             std::hint::black_box(&b);
-            let waited = (ph_engine::sim_wait_nanos() - w0) as f64 * 1e-9;
+            let waited = (sim_waits() - w0) as f64 * 1e-9;
             raw.push(dt);
             (dt - waited).max(0.0)
         })
         .collect();
+    let script_share = (script_busy() - busy0) / (blocks as f64 * BUFFER as f64 / SR as f64);
     let st = engine.stats();
     assert!(st.warnings.is_empty(), "{:?}", st.warnings);
     assert_eq!(st.underruns, 0, "streaming fell behind");
+    assert_eq!(st.script_underruns, 0, "the script thread fell behind");
+    if load == Load::PianoLuau {
+        let running = engine.script_instances();
+        assert!(
+            running.len() == 1 && running[0].running,
+            "the script runs: {running:?}"
+        );
+    }
     if trace {
         let budget = BUFFER as f64 / SR as f64;
         let worst_raw = raw.iter().copied().fold(0.0, f64::max) / budget * 100.0;
         eprintln!("  worst block before taking the prefetch wait off: {worst_raw:.0}%");
     }
     trace_worst(&times);
-    (times, raw)
+    ((times, raw), script_share)
 }
 
 /// Mean, median and worst DSP load (block time / buffer duration).
@@ -529,24 +684,15 @@ fn loads(times: &[f64]) -> (f64, f64, f64) {
 /// reported figure is the median of the runs, which keeps one noisy run from deciding.
 fn perf_json(path: &str) {
     let mut fields = Vec::new();
-    for (label, threads, load) in [
-        ("all_cores", 0usize, Load::Reference),
-        ("one_thread", 1, Load::Reference),
-        ("audio_all_cores", 0, Load::Audio),
-        ("audio_one_thread", 1, Load::Audio),
-        ("automation_all_cores", 0, Load::AudioAutomation),
-        ("automation_one_thread", 1, Load::AudioAutomation),
-        ("piano_all_cores", 0, Load::Piano),
-        ("piano_one_thread", 1, Load::Piano),
-        ("piano_lanes_all_cores", 0, Load::PianoLanes),
-        ("piano_lanes_one_thread", 1, Load::PianoLanes),
-    ] {
+    for (label, _, threads, load) in configurations() {
+        let mut scripts = Vec::new();
         let mut means = Vec::new();
         let mut medians = Vec::new();
         let mut worsts = Vec::new();
         let (mut raw_means, mut raw_worsts) = (Vec::new(), Vec::new());
         for _ in 0..5 {
-            let (adjusted, raw) = block_times(threads, 2000, load);
+            let ((adjusted, raw), script) = block_times_and_script(threads, 2000, load);
+            scripts.push(script);
             let (mean, median, worst) = loads(&adjusted);
             let (raw_mean, _, raw_worst) = loads(&raw);
             means.push(mean);
@@ -571,6 +717,12 @@ fn perf_json(path: &str) {
             mid(&mut raw_means),
             mid(&mut raw_worsts)
         ));
+        if load == Load::PianoLuau {
+            fields.push(format!(
+                "  \"{label}_script_thread_pct\": {:.2}",
+                mid(&mut scripts)
+            ));
+        }
     }
     let json = format!(
         "{{
@@ -593,39 +745,17 @@ fn bench(c: &mut Criterion) {
         perf_json(&path);
         return;
     }
-    for (label, threads, load) in [
-        ("all cores", 0usize, Load::Reference),
-        ("one thread", 1, Load::Reference),
-        ("all cores, + 8 stretched audio clips", 0, Load::Audio),
-        ("one thread, + 8 stretched audio clips", 1, Load::Audio),
-        (
-            "all cores, + 8 stretched clips + 4 automation clips",
-            0,
-            Load::AudioAutomation,
-        ),
-        (
-            "one thread, + 8 stretched clips + 4 automation clips",
-            1,
-            Load::AudioAutomation,
-        ),
-        ("all cores, + 64-voice streamed piano", 0, Load::Piano),
-        ("one thread, + 64-voice streamed piano", 1, Load::Piano),
-        (
-            "all cores, + piano with controller lanes",
-            0,
-            Load::PianoLanes,
-        ),
-        (
-            "one thread, + piano with controller lanes",
-            1,
-            Load::PianoLanes,
-        ),
-    ] {
-        let (adjusted, raw) = block_times(threads, 2000, load);
+    for (_, label, threads, load) in configurations() {
+        let ((adjusted, raw), script) = block_times_and_script(threads, 2000, load);
         let (mean, median, worst) = loads(&adjusted);
         let (raw_mean, _, raw_worst) = loads(&raw);
+        let script = if load == Load::PianoLuau {
+            format!(", script thread {:.1}%", script * 100.0)
+        } else {
+            String::new()
+        };
         println!(
-            "reference project, 48 kHz / {BUFFER} frames, {label}: DSP load {:.1}% mean, {:.1}% median, {:.1}% worst block (as measured: {:.1}% mean, {:.1}% worst)",
+            "reference project, 48 kHz / {BUFFER} frames, {label}: DSP load {:.1}% mean, {:.1}% median, {:.1}% worst block (as measured: {:.1}% mean, {:.1}% worst){script}",
             mean * 100.0,
             median * 100.0,
             worst * 100.0,
@@ -634,18 +764,7 @@ fn bench(c: &mut Criterion) {
         );
     }
     let mut g = c.benchmark_group("reference_project_block_256");
-    for (label, threads, load) in [
-        ("all_cores", 0usize, Load::Reference),
-        ("one_thread", 1, Load::Reference),
-        ("audio_all_cores", 0, Load::Audio),
-        ("audio_one_thread", 1, Load::Audio),
-        ("automation_all_cores", 0, Load::AudioAutomation),
-        ("automation_one_thread", 1, Load::AudioAutomation),
-        ("piano_all_cores", 0, Load::Piano),
-        ("piano_one_thread", 1, Load::Piano),
-        ("piano_lanes_all_cores", 0, Load::PianoLanes),
-        ("piano_lanes_one_thread", 1, Load::PianoLanes),
-    ] {
+    for (label, _, threads, load) in configurations() {
         let (_engine, mut dev) = engine(threads, load);
         g.bench_function(label, |b| b.iter(|| dev.pull(BUFFER as usize)));
     }

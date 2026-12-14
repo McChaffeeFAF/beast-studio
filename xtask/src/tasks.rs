@@ -112,7 +112,16 @@ pub fn perf(root: &Path, report_only: bool, update: bool) -> Result<(), Vec<Stri
     std::fs::create_dir_all(root.join("target")).map_err(|e| vec![e.to_string()])?;
     let mut cmd = cargo();
     cmd.current_dir(root)
-        .args(["bench", "-p", "ph-engine", "--bench", "reference"])
+        // `luau`: the scripted piano load (M3b/T3); the other loads do not use it
+        .args([
+            "bench",
+            "-p",
+            "ph-engine",
+            "--features",
+            "luau",
+            "--bench",
+            "reference",
+        ])
         .env("PH_PERF_OUT", &out);
     run(&mut cmd)?;
     let current = read_json(&out)?;

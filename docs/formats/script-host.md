@@ -130,7 +130,7 @@ delivered with the first input after it (T0 dropped it).
 ## 4. Budget
 
 Each callback has a budget of **interrupt points** (`Budget::interrupts`, default
-1 000 000, **provisional** until T3 measures real scripts). The engine counts them through
+1 000 000; settled in T3, see "The numbers" below). The engine counts them through
 `Ctx::charge`: for Luau, the interrupt hook's firings (calls, returns, loop back-edges and
 string pattern-matching steps, **not** single instructions); for the KSP layer, one per
 statement or loop iteration. The count is deterministic only with the **Luau compiler
@@ -146,8 +146,26 @@ arranged).
 
 The budget is not a complete guard on its own: one interrupt point can do a lot of work (a
 64 MB `string.rep` is a single point). The **memory cap** is the other half: an instance
-may hold `Budget::memory_bytes` (default 16 MiB, provisional). Going over stops the script
+may hold `Budget::memory_bytes` (default 16 MiB). Going over stops the script
 **for good**: the instrument plays unscripted from then on, and the log says so.
+
+**The numbers (M3b/T3, Luau 0.748, level 1).** Measured by bisection over a 64-note chord with
+controllers, releases and a legato run (`ph-script`
+`real_scripts_use_a_sliver_of_the_budget_and_the_memory_cap`): the three shipped examples
+and the perf bench's piano script need at most **6–9 interrupt points per callback** and run
+under a memory cap of **0.55–0.58 MB** (almost all of it the bare sandboxed state). A runaway
+callback stopped at 1 000 000 points takes about **13–17 ms** on the owner's machine, under
+the 85 ms lookahead, so one runaway does not starve the audio even live. So the budget stays
+**1 000 000** (five orders of magnitude over real scripts, one runaway well inside the
+lookahead) and the cap **16 MiB** (about 28 times a script's need; at most 16 MiB per
+scripted channel). Each part of a callback after a `wait` gets a fresh budget. C loops
+(`table.concat`, `table.sort` without a comparator, `string.rep`) cost one or two points
+whatever their size, so the cap, not the budget, bounds them (`c_loops_cost_one_point`).
+
+**State across a reset (T3).** A Luau instance is made new at every reset (stop, seek, play
+start): its variables go and `init` runs again, so a play after a stop renders exactly like a
+fresh offline render (`a_play_after_a_stop_starts_the_script_afresh`). The Rust test engine
+keeps its state (`ScriptEngine::fresh_on_reset`, default false).
 
 ## 5. Randomness
 

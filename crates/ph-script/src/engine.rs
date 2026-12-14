@@ -96,6 +96,13 @@ pub trait ScriptEngine {
     /// (their timers are dropped by the host). Script variables may stay.
     fn reset(&mut self) {}
 
+    /// True when [`ScriptEngine::reset`] makes the engine new (its variables gone) and the
+    /// host must run **init** again (M3b/T3; the Luau engine does, so a play after a stop
+    /// renders exactly like a fresh offline render). Default false: variables stay.
+    fn fresh_on_reset(&self) -> bool {
+        false
+    }
+
     /// Memory the instance holds now, bytes (for [`Budget::memory_bytes`]).
     fn memory_used(&self) -> usize {
         0

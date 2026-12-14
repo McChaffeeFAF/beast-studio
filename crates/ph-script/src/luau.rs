@@ -382,9 +382,22 @@ impl ScriptEngine for LuauEngine {
         }
     }
 
+    /// A fresh state: suspended callbacks are abandoned (their timers are gone with the
+    /// host's) and every script variable goes, so the host's re-run of init starts the script
+    /// as a new instance would (live after a stop equals a fresh offline render).
     fn reset(&mut self) {
-        // suspended callbacks are abandoned (their timers are gone with the host's)
         self.waiting.clear();
+        if let Ok(mut fresh) = Self::build(&self.source) {
+            fresh.memory_cap = self.memory_cap;
+            if self.memory_cap > 0 {
+                let _ = fresh.lua.set_memory_limit(self.memory_cap);
+            }
+            *self = fresh;
+        }
+    }
+
+    fn fresh_on_reset(&self) -> bool {
+        true
     }
 
     fn memory_used(&self) -> usize {
