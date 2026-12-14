@@ -96,10 +96,23 @@ pub struct HausInstrument {
     /// [`ksp_script_from_extra`] (M3b contract 5).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, String>,
-    /// The instrument's skin files (M3b): paths relative to [`HausInstrument::folder`], each
-    /// under `ui/` (`ui/panel.png`). Kept opaque until the skin format (M3b/T4) reads them.
+    /// The instrument's skin files (M3b): paths under `ui/` (`ui/panel.png`), relative to
+    /// [`HausInstrument::ui_folder`] (else [`HausInstrument::folder`]). The layout itself is
+    /// [`HausInstrument::skin`]; in an instrument folder it is the file `ui/skin.toml`
+    /// ([`SKIN_FILE`]), which is listed here only when it could not be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ui: Vec<String>,
+    /// Where the `ui` files resolve when they do not live beside the samples (M3b/T4): a
+    /// project-relative folder (`instruments/<name>`) or an absolute one. Set when an
+    /// imported library plays its samples in place (linked) while its skin images were
+    /// copied into the project. `None` = [`HausInstrument::folder`]. Project data only:
+    /// never in an instrument file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_folder: Option<String>,
+    /// The instrument's panel layout (M3b/T4), drawn in its window in place of the generic
+    /// panel. Part of the instrument's own patch value (`sampler.skin_set`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<Skin>,
     /// Controls by id (M3b). Separate objects (`instrument/<i>/control/<c>`): never inside
     /// the instrument's own patch value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1263,6 +1276,8 @@ impl HausInstrument {
             import_notes: Vec::new(),
             extra: BTreeMap::new(),
             ui: Vec::new(),
+            ui_folder: None,
+            skin: None,
             controls: BTreeMap::new(),
             script: None,
             groups: BTreeMap::new(),
@@ -1784,13 +1799,12 @@ pub fn validate_instrument_header(i: &HausInstrument) -> ModelResult<()> {
         }
     }
     for f in &i.ui {
-        let bad_path = !f.starts_with("ui/")
-            || f.contains('\\')
-            || f.contains(':')
-            || f.split('/').any(|c| c == ".." || c.is_empty());
-        if bad_path {
+        if !skin_path_ok(f) {
             return bad(format!("ui file {f:?} must be a path under ui/"));
         }
+    }
+    if let Some(s) = &i.skin {
+        validate_skin(s)?;
     }
     Ok(())
 }
