@@ -1,6 +1,6 @@
 # Milestone 3b: Scripts, controls and skins
 
-Status: **draft for owner review, not started** (2026-12-14). Nothing below is built yet. The plan implements DESIGN.md as decided: §8 (scripting, the KSP compatibility layer, declarative skins), plus the parts of §4, §5 and §9 that they touch. These three items were moved out of M3 into M3b (M3.md, decision 1). The 96% weekly usage stop still applies.
+Status: **approved 2026-12-14, not started.** Nothing below is built yet. The plan implements DESIGN.md as decided: §8 (scripting, the KSP compatibility layer, declarative skins), plus the parts of §4, §5 and §9 that they touch. These three items were moved out of M3 into M3b (M3.md, decision 1). The 96% weekly usage stop still applies.
 
 **Standing rules carried over:**
 - At most two local agents at a time.
@@ -12,15 +12,15 @@ Status: **draft for owner review, not started** (2026-12-14). Nothing below is b
 
 ## Owner decisions
 
-Answered by the owner on 2026-12-14, except 2 and 5, which have a recommendation awaiting the owner's OK.
+All answered by the owner on 2026-12-14.
 
 1. **The tag:** `v0.4.0-m3b` (owner, 2026-12-14).
-2. **Known gaps from M3:** should any of the "Known gaps (after M3)" items in `docs/parity/haus-sampler.md` join M3b? *Default:* only the two that controls and scripts make natural, CC-triggered regions (`on_loccN`, `onLoCCN`) and the `first`/`legato` triggers. The rest stay later unless a library you use needs them.
+2. **Known gaps from M3 (owner, 2026-12-14):** three join M3b, because they share the event and control paths that scripts and controls use: CC-triggered regions (`on_loccN`, `onLoCCN`), the `first`/`legato` triggers, and `amplitude_onccN` (a linear-gain modulation route, which controls bound to volume need). The rest of "Known gaps (after M3)" stays later unless a library the owner uses needs it.
 3. **KSP in M3b or split out (owner, 2026-12-14):** KSP stays in M3b with a **named subset** (below). If usage runs tight, KSP moves to its own milestone (M3c) and M3b closes with controls, Luau and skins.
 4. **Who writes Luau scripts (owner, 2026-12-14):**
    - Scripts are files inside an instrument (`scripts/`), and agents may write them through a command (`sampler.script_set`), sandboxed.
    - **People get a script editor in the UI** (owner addition). It has syntax highlighting, errors shown on their line, the script log, and apply without stopping playback. One edit from the editor is one undo step, like an agent's `sampler.script_set`, and both show in History.
-5. **Live MIDI latency with a script:** *default:* a scripted instrument played live from a keyboard adds one audio block, about 5 ms at 256 samples and 48 kHz. Sequenced notes add none, because they are scripted ahead of time (contract 1 below).
+5. **Live MIDI latency with a script (owner, 2026-12-14):** a scripted instrument played live from a keyboard adds one audio block (about 5 ms at 256 samples, 2.7 ms at 128, at 48 kHz). Sequenced notes and unscripted instruments add none. The added latency is shown next to the instrument.
 
 ## Goal
 
@@ -63,12 +63,14 @@ A person in the UI, or an agent through MCP alone, can play instruments that are
     - the model, commands and `get_state` view;
     - controls in the generic panel;
     - automation and lane targets;
-    - DecentSampler `<ui>` bindings mapped to controls, which closes parity row F-DS-11.
+    - DecentSampler `<ui>` bindings mapped to controls, which closes parity row F-DS-11;
+    - `amplitude_onccN` and the volume route that controls need (decision 2).
   - **T3 Luau script host:**
     - a new crate `ph-script`, with a row in the layering check;
     - the script thread, lookahead and instruction budget;
     - `sampler.script_set` and `sampler.script_log`;
-    - the script panel (errors and log).
+    - the script panel (errors and log), and the live-latency readout (decision 5);
+    - CC-triggered regions and the `first`/`legato` triggers (decision 2).
 - **C:**
   - **T4 Skins:**
     - the layout format and its doc;
