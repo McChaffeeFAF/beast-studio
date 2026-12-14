@@ -676,7 +676,7 @@ root_key = 60
 
     #[test]
     fn version_one_files_load_unchanged() {
-        // the version 1 text of `full()`, as M3 wrote it
+        // the version 1 text of `full()` (no version 2 parts, so the writer emits only v1 keys)
         let v1 = instrument_to_toml(&full())
             .unwrap()
             .replacen("version = 2", "version = 1", 1);

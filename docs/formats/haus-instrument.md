@@ -20,9 +20,12 @@ global **settings**. The same model lives in two places:
 <Name>/
   instrument.toml   the zone map and settings (this document)
   samples/          the audio files the zones play
-  ui/               skin files (images, layouts) named by `ui` (version 2); copied by the
-                    saver, never interpreted by the file code
+  ui/               skin files (images, layouts) named by `ui` (version 2); never
+                    interpreted by the file code
   scripts/          the script named by `[script]` (version 2): `main.luau` or `main.ksp`
+
+`sampler.save_native`, `sampler.collect` and `sampler.load` with `collect` copy the skin files
+under the same paths as the samples' folder; `save_instrument` writes the script file.
 ```
 
 - Sample paths in `instrument.toml` are **relative to the folder**, with forward slashes, no
@@ -361,8 +364,10 @@ crossfade = 2048
 - **File version 2** (M3b/T0): `ui`, `[script]`, `[[control]]`, zone `cc_trigger`, the
   `first`/`legato` triggers and the `amplitude` modulation target. Migration 1 → 2 changes
   nothing but refuses version 2 keys in a version 1 file; a version 1 file loads into the
-  same model it did in M3 (fixture `crates/ph-formats/tests/fixtures/m3-instrument/`, which
-  is the example above as M3 wrote it) and renders as it did. Writers always write version 2.
+  same model it did in M3 (fixture `crates/ph-formats/tests/fixtures/m3-instrument/`: the
+  example above as it stood at the end of M3), so it renders as it did: the M3 render path for
+  an instrument without controls or a script is unchanged (the M3 oracle tests and
+  `tests/golden/sfz` references pass untouched). Writers always write version 2.
 - `ph_formats::instrument` keeps a `MIGRATIONS` list like the project format: a step upgrades
   version `n` to `n + 1` in place on the parsed TOML table; adding a field with a default needs
   no step. Every step comes with a fixture of the old version in the tests.

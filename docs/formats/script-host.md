@@ -35,7 +35,10 @@ actions**, whatever the block or buffer size (tested: `ph-script`
 **Live input** (a keyboard, preview notes) takes the one-block path: it is stamped one
 block (`max_frames`) after it arrives and runs at once, so it is heard one block late on a
 scripted instrument and on time on an unscripted one (`live_latency_frames`; reported as
-`latency_frames` by `sampler.script_log` and `get_state { view: controls }`).
+`latency_frames` by `sampler.script_log` and `get_state { view: controls }`; tested:
+`preview_notes_on_a_scripted_channel_are_one_block_late`). Because the delay is one block,
+**live input to a scripted instrument is not bit-identical across block sizes**; sequenced
+notes are.
 
 **Order of callbacks at the same sample time** (settles the tie T1 left open):
 
@@ -50,7 +53,12 @@ notes at the loop end. Song end (offline): notes are released once at the end, n
 sent after. Plan swap keeping the node: the lead re-finds its place in the new note stream;
 notes in the window it already passed are not re-sent, so **an edit to a scripted channel's
 notes is heard up to 4096 frames later** (deterministic: plan swaps install on chunk
-boundaries in both renders). Choke groups do not cut a scripted channel's sequenced notes
+boundaries in both renders). **Transport jumps:** in steady play the lead's position at each
+chunk start equals the transport's. When they differ (the loop region set, moved or cleared
+while playing, a tempo edit moving the loop points), the notes already sent cannot be taken
+back, so the channel is cut and restarted like a seek: an all-notes-off and a script reset
+(tested: `a_scripted_channel_is_cut_only_when_the_transport_jumps`; regular wraps, pattern
+loops and the song end never cut). Choke groups do not cut a scripted channel's sequenced notes
 in T0.
 
 ### Underruns
@@ -58,9 +66,9 @@ in T0.
 On a real device the audio thread **never waits** for the script thread. A block whose
 actions are not ready is a **script underrun**: the block's incoming notes play unscripted,
 actions that arrive later for that block are dropped, and `EngineStats.script_underruns`
-(beside `underruns`, engine-wide, shown by `get_state { view: controls }`) goes up. The
-simulated device waits (as streaming does) and offline renders wait, so oracle tests compare
-equal data and assert zero underruns.
+(beside `underruns`, engine-wide, shown by `get_state { view: controls }`) goes up. The simulated device waits up to 5 s per block (as streaming does) and offline renders up to
+60 s, so oracle tests compare equal data and assert zero underruns. Past those limits the
+block counts as an underrun; T3 should make an offline timeout a render error instead.
 
 ## 2. Callbacks (events)
 

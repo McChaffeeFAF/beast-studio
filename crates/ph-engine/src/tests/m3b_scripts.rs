@@ -408,3 +408,160 @@ fn automation_and_a_controller_lane_drive_a_control() {
         "the lane sets a quarter: {pl} / {pf}"
     );
 }
+
+// ------------------------------------------------------------------ loops, jumps, mutes
+
+/// Loops wrap where the transport does, with a note held across the wrap, in song mode
+/// (a loop region ending mid-note), across a mute and unmute (the sampler keeps running), and
+/// when the loop region moves under the lead while it plays (the channel is cut and restarts
+/// like a seek): live matches offline in every case, with no underruns.
+#[test]
+fn scripted_loops_mutes_and_loop_moves_match_live_and_offline() {
+    let p = scripted_song(Some(HARMONY));
+    let frames = 4 * SR as usize;
+    let muted = {
+        let mut e = Edit::new(&p);
+        e.update_channel(ChannelId(0), |c| c.muted = true).unwrap();
+        e.finish().0
+    };
+    let script = vec![
+        // a 1-bar-and-a-step loop: the wrap lands inside a held note
+        (
+            0,
+            Act::T(TransportCommand::SetLoop(Some((0, 4 * PPQ + STEP)))),
+        ),
+        (0, Act::T(TransportCommand::Play)),
+        (48_128, Act::P(Arc::new(muted))),
+        (48_128 + 8192, Act::P(Arc::new(p.clone()))),
+        // the transport is past 2 beats: the new loop sends it back while the lead is ahead
+        (
+            2 * 48_128,
+            Act::T(TransportCommand::SetLoop(Some((PPQ, 2 * PPQ)))),
+        ),
+        (3 * 48_128, Act::T(TransportCommand::SetLoop(None))),
+    ];
+    let out = check_live_matches_offline(&p, &script, frames);
+    assert!(
+        peak(&out[0][2 * 48_128 + 4096..3 * 48_128]) > 0.05,
+        "it plays after the jump"
+    );
+}
+
+#[test]
+fn a_scripted_pattern_loop_matches_live_and_offline() {
+    let p = scripted_song(Some(HARMONY));
+    let pat = *p.patterns.keys().next().unwrap();
+    let frames = 5 * SR as usize;
+    let script = vec![
+        (
+            0,
+            Act::T(TransportCommand::SetMode(crate::PlayMode::Pattern(pat))),
+        ),
+        (0, Act::T(TransportCommand::Play)),
+    ];
+    let out = check_live_matches_offline(&p, &script, frames);
+    assert!(
+        peak(&out[0][3 * SR as usize..]) > 0.05,
+        "the pattern keeps looping"
+    );
+}
+
+/// Live input to a scripted channel takes the one-block path: it is heard one block
+/// (`max_frames`) later than on an unscripted one, and is scripted too (its harmony
+/// follows). The sequenced notes around it are unchanged.
+#[test]
+fn preview_notes_on_a_scripted_channel_are_one_block_late() {
+    let frames = SR as usize;
+    let at = 12_288;
+    let first_change = |p: &Project| -> (usize, u32) {
+        let base = vec![(0, Act::T(TransportCommand::Play))];
+        let mut with = base.clone();
+        with.push((at, Act::Preview(ChannelId(0), 90, 0.9, true)));
+        with.push((at + 9_216, Act::Preview(ChannelId(0), 90, 0.9, false)));
+        let plain = run_sim(p, &base, frames, 256, 256, 1);
+        let (engine, _) = sim(256, 1);
+        engine.set_project(Arc::new(p.clone())).unwrap();
+        let latency = engine.script_latency_frames();
+        let (pre, _, _) = run_sim_counted(p, &with, frames, 256, 256, 1);
+        let k = (0..frames)
+            .find(|&i| pre[0][i].to_bits() != plain[0][i].to_bits())
+            .expect("the preview sounds");
+        (k, latency)
+    };
+    let (unscripted, _) = first_change(&scripted_song(None));
+    let (scripted, latency) = first_change(&scripted_song(Some(HARMONY)));
+    // (a tone starting at phase 0 differs from the frame after its start)
+    assert!(
+        (at..at + 2).contains(&unscripted),
+        "an unscripted channel plays it at once: {unscripted}"
+    );
+    assert_eq!(
+        scripted,
+        unscripted + latency as usize,
+        "a scripted one plays it one block ({latency} frames) later"
+    );
+}
+
+/// Cuts of scripted channels (`Runtime::lead_jumps`) in an offline run of `script`.
+fn lead_jumps(initial: &Project, script: &[(usize, Act)], frames: usize) -> u64 {
+    let a = GenAssets;
+    let mut off = crate::offline::Offline::new(initial, settings(256), &a, 0).unwrap();
+    let (mut at, mut k) = (0, 0);
+    while at < frames {
+        while k < script.len() && script[k].0 <= at {
+            match &script[k].1 {
+                Act::T(t) => off.transport(t.clone()),
+                Act::P(p) => off.set_project(p, &a).unwrap(),
+                Act::Preview(..) => {}
+            }
+            k += 1;
+        }
+        let next = script.get(k).map_or(frames, |s| s.0.min(frames));
+        off.render(next - at, 256);
+        at = next;
+    }
+    off.rt.lead_jumps
+}
+
+/// The lead's jump check: never at a regular loop wrap or a song end, once when the loop
+/// region moves under it.
+#[test]
+fn a_scripted_channel_is_cut_only_when_the_transport_jumps() {
+    let p = scripted_song(Some(HARMONY));
+    let pat = *p.patterns.keys().next().unwrap();
+    let frames = 4 * SR as usize;
+    let looped = vec![
+        (
+            0,
+            Act::T(TransportCommand::SetLoop(Some((0, 4 * PPQ + STEP)))),
+        ),
+        (0, Act::T(TransportCommand::Play)),
+    ];
+    assert_eq!(lead_jumps(&p, &looped, frames), 0, "song loop wraps");
+    let pattern = vec![
+        (
+            0,
+            Act::T(TransportCommand::SetMode(crate::PlayMode::Pattern(pat))),
+        ),
+        (0, Act::T(TransportCommand::Play)),
+    ];
+    assert_eq!(lead_jumps(&p, &pattern, frames), 0, "pattern wraps");
+    let plain = vec![(0, Act::T(TransportCommand::Play))];
+    assert_eq!(
+        lead_jumps(&p, &plain, 10 * SR as usize),
+        0,
+        "past the song end"
+    );
+    let moved = vec![
+        (0, Act::T(TransportCommand::Play)),
+        (
+            2 * 48_128,
+            Act::T(TransportCommand::SetLoop(Some((PPQ, 2 * PPQ)))),
+        ),
+    ];
+    assert_eq!(
+        lead_jumps(&p, &moved, frames),
+        1,
+        "the loop moved under the lead"
+    );
+}

@@ -27,6 +27,11 @@
 //!   already passed are not re-sent, so an edit to a scripted channel's notes is heard up to
 //!   [`LOOKAHEAD_FRAMES`] later. A swap that rebuilds the node (any instrument or script
 //!   edit) starts a new script instance at clock 0.
+//! - **The transport jumps under the lead.** In steady play the lead's position at the
+//!   chunk's start equals the transport's (both wrap at the same loop end). When they differ
+//!   (the loop region moved or was switched while playing, a tempo edit moved the loop
+//!   points), notes already sent cannot be taken back, so the channel is cut and restarted
+//!   like a seek: an all-notes-off to the sampler and a script reset ([`Lead::diverged`]).
 //! - Choke groups do not cut a scripted channel's sequenced notes in T0 (they never reach
 //!   the channel's event list); see `docs/formats/script-host.md`.
 
@@ -38,6 +43,10 @@ use ph_sampler::script::{LOOKAHEAD_FRAMES, ScriptEvent, ScriptFactory};
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
+
+/// Most lead segments remembered (a segment ends at each loop wrap): enough for loops down
+/// to `LOOKAHEAD_FRAMES / SEGMENTS` frames; with shorter loops the jump check is skipped.
+const SEGMENTS: usize = 64;
 
 /// Ids the lead gives sequenced notes: their own range, so they never meet preview ids
 /// (counted from 0) or script-made ids (`SCRIPT_NOTE_BIT`).
@@ -130,6 +139,9 @@ pub(crate) struct Lead {
     next_id: u32,
     /// One segment's events, sorted before they are sent.
     batch: Vec<(u64, u8, u8, u32, ScriptEvent)>,
+    /// The stretches of script time the lead walked, `(front, pos, len)`, still ahead of or at
+    /// the clock: where the lead expects the transport to be.
+    segs: Vec<(u64, i64, u64)>,
 }
 
 impl Lead {
@@ -146,7 +158,23 @@ impl Lead {
             active: Vec::with_capacity(ACTIVE_CAP),
             next_id: 0,
             batch: Vec::with_capacity(4 * ACTIVE_CAP),
+            segs: Vec::with_capacity(SEGMENTS),
         }
+    }
+
+    /// True when the transport's chunk start `a` is not where the lead walked for this
+    /// clock: the transport jumped (see the module docs). The caller then cuts the channel
+    /// (all-notes-off to the sampler, [`Lead::all_off`]).
+    pub fn diverged(&self, a: i64) -> bool {
+        if !self.started {
+            return false;
+        }
+        let c = self.clock;
+        self.segs
+            .iter()
+            .rev()
+            .find(|s| s.0 <= c && c < s.0 + s.2)
+            .is_some_and(|s| s.1 + (c - s.0) as i64 != a)
     }
 
     /// The channel got an all-notes-off this chunk: the sampler's clock restarts at 0.
@@ -154,6 +182,7 @@ impl Lead {
         self.clock = 0;
         self.started = false;
         self.active.clear();
+        self.segs.clear();
         self.feed.reset(0);
     }
 
@@ -175,6 +204,7 @@ impl Lead {
                 self.started = true;
                 self.ended = false;
                 self.active.clear();
+                self.segs.clear();
                 self.feed.reset(self.clock);
                 self.pos = a;
                 self.front = self.clock;
@@ -306,7 +336,13 @@ impl Lead {
                 }
             }
             self.flush();
-            self.front += (seg - self.pos) as u64;
+            let len = (seg - self.pos) as u64;
+            let clock = self.clock;
+            self.segs.retain(|s| s.0 + s.2 > clock);
+            if len > 0 && self.segs.len() < self.segs.capacity() {
+                self.segs.push((self.front, self.pos, len));
+            }
+            self.front += len;
             self.pos = seg;
         }
     }

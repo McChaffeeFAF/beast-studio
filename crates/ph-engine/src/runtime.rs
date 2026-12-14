@@ -146,6 +146,9 @@ pub(crate) struct Runtime {
     /// Tests: record into `tap` (off by default: pushing allocates).
     #[cfg(test)]
     pub tap_on: bool,
+    /// Tests: scripted channels cut because the transport jumped under their lead (M3b).
+    #[cfg(test)]
+    pub lead_jumps: u64,
 }
 
 // SAFETY: the job's raw plan pointer only refers to `self.plan` during `run_graph`.
@@ -212,6 +215,8 @@ impl Runtime {
             tap: Vec::new(),
             #[cfg(test)]
             tap_on: false,
+            #[cfg(test)]
+            lead_jumps: 0,
         }
     }
 
@@ -624,6 +629,8 @@ impl Runtime {
     fn schedule_events(&mut self, a: i64, b: i64) {
         // a scripted channel's lead wraps where the transport will (M3b)
         let looping = self.loop_samples();
+        #[cfg(test)]
+        let mut jumps = 0u64;
         let plan: &Plan = &self.plan;
         let nch = plan.n_channels;
         let playing = self.tr.playing;
@@ -649,7 +656,16 @@ impl Runtime {
                 continue;
             };
             st.events.clear();
-            if st.all_off {
+            // a scripted channel whose lead the transport jumped away from is cut like a seek
+            let jumped = playing && st.lead.as_deref().is_some_and(|l| l.diverged(a));
+            if jumped {
+                st.active.clear();
+                #[cfg(test)]
+                {
+                    jumps += 1;
+                }
+            }
+            if st.all_off || jumped {
                 st.all_off = false;
                 push_event(st, 0, EventKind::AllNotesOff);
                 if let Some(l) = st.lead.as_deref_mut() {
@@ -791,6 +807,10 @@ impl Runtime {
                 }
             }
             st.events.sort_unstable_by_key(event_order);
+        }
+        #[cfg(test)]
+        {
+            self.lead_jumps += jumps;
         }
     }
 

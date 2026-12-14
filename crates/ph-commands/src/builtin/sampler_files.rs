@@ -63,6 +63,27 @@ fn sample_file(
     read_path(ctx, &reference)
 }
 
+/// Copies an instrument's skin files (`ui`, M3b) into the copier's folder under the same
+/// paths, and returns the paths they got (unchanged unless two clashed). Skipped when the
+/// target is the folder they already live in.
+fn copy_ui(
+    ctx: &CommandCtx<'_>,
+    inst: &HausInstrument,
+    c: &mut Copier,
+    target: &Path,
+) -> CmdResult<Vec<String>> {
+    let mut out = Vec::with_capacity(inst.ui.len());
+    for u in &inst.ui {
+        let src = sample_file(ctx, inst, &SampleRef::File(u.clone()))?;
+        if join_rel(target, u) == src {
+            out.push(u.clone());
+        } else {
+            out.push(c.copy(&src, u)?);
+        }
+    }
+    Ok(out)
+}
+
 /// A folder name safe on every file system.
 fn safe_name(name: &str) -> String {
     let s: String = name
@@ -256,6 +277,12 @@ pub(crate) fn load(ctx: &mut CommandCtx<'_>, p: Load) -> CmdResult<CommandOutput
             }
         }
         copied = c.copied;
+        // skin files (M3b) come along under the same paths
+        let mut ui = Vec::with_capacity(inst.ui.len());
+        for u in &inst.ui {
+            ui.push(c.copy(&dir.join(u), u)?);
+        }
+        inst.ui = ui;
         inst.folder = Some(folder);
     } else {
         inst.folder = Some(if Path::new(&rel).is_absolute() {
@@ -318,6 +345,11 @@ pub(crate) fn collect(ctx: &mut CommandCtx<'_>, p: InstrumentOnly) -> CmdResult<
         let name = c.copy(&src, &rel)?;
         renamed.push((z.id, name));
     }
+    let samples = c.copied;
+    let ui = {
+        let dir = c.dir.clone();
+        copy_ui(ctx, &inst, &mut c, &dir)?
+    };
     let mut ed = Edit::new(ctx.project);
     for (z, name) in &renamed {
         ed.update_zone(p.instrument, *z, |zone| {
@@ -325,13 +357,16 @@ pub(crate) fn collect(ctx: &mut CommandCtx<'_>, p: InstrumentOnly) -> CmdResult<
         })?;
     }
     let f = folder.clone();
-    ed.update_instrument(p.instrument, |i| i.folder = Some(f))?;
+    ed.update_instrument(p.instrument, |i| {
+        i.folder = Some(f);
+        i.ui = ui;
+    })?;
     Ok(CommandOutput::from_edit(
         ed,
-        json!({ "instrument": p.instrument, "copied": c.copied, "folder": folder }),
+        json!({ "instrument": p.instrument, "copied": samples, "folder": folder }),
         format!(
             "collected {} of {} into the project",
-            plural(c.copied, "sample", "samples"),
+            plural(samples, "sample", "samples"),
             inst.name
         ),
     ))
@@ -387,11 +422,13 @@ pub(crate) fn save_native(ctx: &mut CommandCtx<'_>, p: SaveNative) -> CmdResult<
         let name = if same_file { rel } else { c.copy(&src, &rel)? };
         z.sample = SampleRef::File(name);
     }
+    let samples = c.copied;
+    out.ui = copy_ui(ctx, &inst, &mut c, &target)?;
     let file = save_instrument(&out, &target).map_err(|e| CmdError::Host(e.to_string()))?;
     Ok(CommandOutput::value(json!({
         "instrument": p.instrument,
         "path": file.to_string_lossy(),
-        "samples": c.copied,
+        "samples": samples,
         "zones": out.zones.len(),
     })))
 }

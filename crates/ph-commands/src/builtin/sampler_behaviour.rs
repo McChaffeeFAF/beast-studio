@@ -1292,3 +1292,57 @@ fn sampler_set_initial_controller_values() {
     );
     assert!(r.inst().settings.initial_cc.is_empty());
 }
+
+/// M3b: an instrument's skin files (`ui`) travel with it: `save_native` writes them beside
+/// the samples, `load` with `collect` and `collect` copy them into the project, under the
+/// same paths. `samples` still counts samples only.
+#[test]
+fn skin_files_travel_with_save_load_and_collect() {
+    let mut r = FsRig::new();
+    let sfz = r.sfz_library();
+    r.run("sampler.import", json!({ "path": sfz.to_string_lossy() }));
+    let out = r.run(
+        "sampler.save_native",
+        json!({ "instrument": 0, "path": "native/Piano" }),
+    );
+    assert_eq!(out["samples"], 3);
+    // give the saved instrument a skin, as a skin editor would
+    let dir = r.h.project.join("native/Piano");
+    std::fs::create_dir_all(dir.join("ui")).unwrap();
+    std::fs::write(dir.join("ui/panel.png"), b"png bytes").unwrap();
+    let mut inst = ph_formats::instrument::load_instrument(&dir).unwrap();
+    inst.ui = vec!["ui/panel.png".into()];
+    ph_formats::instrument::save_instrument(&inst, &dir).unwrap();
+
+    // linked, then collected
+    r.run("sampler.load", json!({ "path": "native/Piano" }));
+    assert_eq!(r.inst(1).ui, ["ui/panel.png"]);
+    let out = r.run("sampler.collect", json!({ "instrument": 1 }));
+    assert_eq!(out["copied"], 3, "samples only");
+    let folder = r.h.project.join(out["folder"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read(folder.join("ui/panel.png")).unwrap(),
+        b"png bytes"
+    );
+    assert_eq!(r.inst(1).ui, ["ui/panel.png"]);
+    // loaded collected
+    let out = r.run(
+        "sampler.load",
+        json!({ "path": "native/Piano", "collect": true }),
+    );
+    let folder = r.h.project.join(out["folder"].as_str().unwrap());
+    assert!(folder.join("ui/panel.png").is_file());
+    assert_eq!(out["copied"], 3, "samples only");
+    // saved again elsewhere
+    let out = r.run(
+        "sampler.save_native",
+        json!({ "instrument": 1, "path": "native/Copy" }),
+    );
+    assert_eq!(out["samples"], 3, "samples only");
+    assert_eq!(
+        std::fs::read(r.h.project.join("native/Copy/ui/panel.png")).unwrap(),
+        b"png bytes"
+    );
+    let back = ph_formats::instrument::load_instrument(&r.h.project.join("native/Copy")).unwrap();
+    assert_eq!(back.ui, ["ui/panel.png"]);
+}

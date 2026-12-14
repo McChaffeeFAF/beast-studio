@@ -240,8 +240,9 @@ fn version_3_projects_with_instruments_round_trip_and_are_checked() {
     assert!(project_from_json(&broken).is_err());
 }
 
-/// M3b/T0: an instrument file exactly as M3 wrote it (`fixtures/m3-instrument/`, version 1,
-/// the M3 example of `docs/formats/haus-instrument.md`) loads into the same model as its
+/// M3b/T0: a version 1 instrument file (`fixtures/m3-instrument/`: the example of
+/// `docs/formats/haus-instrument.md` as it stood at the end of M3, hand-written, not writer
+/// output) loads into the same model as its
 /// version 2 resave, with no controls, script or skin, so it plans and renders as in M3. The
 /// resave differs from the original only in its version line.
 #[test]
