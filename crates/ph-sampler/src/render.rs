@@ -47,8 +47,8 @@ pub struct Controls {
     pub volume: f32,
     pub pan: f32,
     pub sample_rate: f64,
-    /// Per group, the linear gain instrument controls set (M3b; empty = 1 everywhere).
-    pub group_gain: Box<[f32]>,
+    /// What instrument controls set (M3b/T2; empty tables = nothing bound).
+    pub bound: crate::bind::Live,
 }
 
 impl Default for Controls {
@@ -60,7 +60,7 @@ impl Default for Controls {
             volume: 1.0,
             pan: 0.0,
             sample_rate: 48_000.0,
-            group_gain: Box::new([]),
+            bound: crate::bind::Live::default(),
         }
     }
 }
@@ -177,13 +177,32 @@ pub fn modulate(
     ctl: &Controls,
     lfo: &[f32; MAX_LFOS],
 ) -> Mods {
+    modulate_scaled(routes, fixed, v, ctl, lfo, None)
+}
+
+/// [`modulate`], with the depth of every route from LFO `i` multiplied by `lfo_depth[i]`
+/// (a control bound to an LFO's depth, M3b/T2).
+pub fn modulate_scaled(
+    routes: &[PlanRoute],
+    fixed: bool,
+    v: &Voice,
+    ctl: &Controls,
+    lfo: &[f32; MAX_LFOS],
+    lfo_depth: Option<&[f32; MAX_LFOS]>,
+) -> Mods {
     let mut m = Mods::default();
     for r in routes.iter().filter(|r| r.is_static() == fixed) {
         let shaped = curve(source(&r.source, v, ctl, lfo), r.curve);
+        let depth = match (lfo_depth, &r.source) {
+            (Some(d), ModSource::Lfo { index }) => {
+                r.depth * d.get(*index as usize).copied().unwrap_or(1.0)
+            }
+            _ => r.depth,
+        };
         if r.target == ModTarget::Amplitude {
-            m.amp *= amplitude_factor(r.depth, shaped);
+            m.amp *= amplitude_factor(depth, shaped);
         } else {
-            add(&mut m, r.target, r.depth * shaped);
+            add(&mut m, r.target, depth * shaped);
         }
     }
     m
@@ -274,6 +293,10 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     let z = &plan.zones[v.zone];
     let g = &plan.groups[v.group];
     let sr = ctl.sample_rate;
+    // what instrument controls set (M3b/T2): absent when nothing is bound
+    let gb = ctl.bound.groups.get(v.group);
+    let zb = ctl.bound.zones.get(v.zone);
+    let ib = &ctl.bound.inst;
     // LFOs: delay, then fade in; phases run from the note-on
     let mut lfo = [0.0f32; MAX_LFOS];
     let age = v.age as f64 / sr;
@@ -286,7 +309,8 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
             1.0
         };
         lfo[i] = depth * lfo_shape(l.shape, v.lfo_phase[i], v.lfo_hold[i]);
-        let mut p = v.lfo_phase[i] + l.rate.clamp(0.01, 100.0) as f64 * CTRL as f64 / sr;
+        let rate = gb.and_then(|b| b.lfo_rate[i]).unwrap_or(l.rate);
+        let mut p = v.lfo_phase[i] + rate.clamp(0.01, 100.0) as f64 * CTRL as f64 / sr;
         if p >= 1.0 {
             p -= p.floor();
             if l.shape == LfoShape::Random {
@@ -297,7 +321,7 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     }
     let mut m = v.fixed;
     if !g.routes.is_empty() {
-        let d = modulate(&g.routes, false, v, ctl, &lfo);
+        let d = modulate_scaled(&g.routes, false, v, ctl, &lfo, gb.map(|b| &b.lfo_depth));
         m.pitch += d.pitch;
         m.volume += d.volume;
         m.pan += d.pan;
@@ -307,8 +331,14 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     }
     // gain: levels, the volume parameter, crossfades, modulation; then pan
     let mut vol = v.level * ctl.volume * v.vel_xfade;
-    if let Some(g) = ctl.group_gain.get(v.group) {
-        vol *= *g;
+    let mut bpan = 0.0;
+    let mut bpitch = 0.0;
+    for b in [Some(ib), gb.map(|b| &b.voice), zb].into_iter().flatten() {
+        if b.gain != 1.0 {
+            vol *= b.gain;
+        }
+        bpan += b.pan;
+        bpitch += b.pitch;
     }
     if z.cc_crossfade {
         vol *= crossfade_gain(&z.crossfades, v.velocity, &ctl.cc, Some(false));
@@ -319,7 +349,11 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     if m.amp != 1.0 {
         vol *= m.amp;
     }
-    let p = (v.note_pan + ctl.pan + m.pan).clamp(-1.0, 1.0);
+    let mut p = v.note_pan + ctl.pan + m.pan;
+    if bpan != 0.0 {
+        p += bpan;
+    }
+    let p = p.clamp(-1.0, 1.0);
     let target = [vol * (1.0 - p).min(1.0), vol * (1.0 + p).min(1.0)];
     if v.age == 0 {
         v.g_now = target;
@@ -337,7 +371,10 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     } else {
         ctl.bend * plan.bend_down
     };
-    let semis = v.glide + bend as f64 + m.pitch as f64 / 100.0;
+    let mut semis = v.glide + bend as f64 + m.pitch as f64 / 100.0;
+    if bpitch != 0.0 {
+        semis += bpitch;
+    }
     v.rate = if semis == 0.0 {
         v.step
     } else {
@@ -353,8 +390,17 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     }
     // filter
     if let Some(f) = &g.filter {
-        let fc = cutoff_hz(f, v.key, v.fenv.level(), m.cutoff);
-        let k = res_db_to_k(f.resonance + m.resonance);
+        let (fc, res) = match gb {
+            Some(b) if b.cutoff.is_some() || b.resonance.is_some() || b.env_depth.is_some() => {
+                let mut f = f.clone();
+                f.cutoff = b.cutoff.unwrap_or(f.cutoff);
+                f.resonance = b.resonance.unwrap_or(f.resonance);
+                f.env_depth = b.env_depth.unwrap_or(f.env_depth);
+                (cutoff_hz(&f, v.key, v.fenv.level(), m.cutoff), f.resonance)
+            }
+            _ => (cutoff_hz(f, v.key, v.fenv.level(), m.cutoff), f.resonance),
+        };
+        let k = res_db_to_k(res + m.resonance);
         let gg = tpt_g(fc, sr as f32);
         for s in v.filt.iter_mut() {
             s.set_coefs(gg, k);

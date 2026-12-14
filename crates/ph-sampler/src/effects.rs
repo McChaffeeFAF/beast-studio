@@ -17,13 +17,36 @@
 //! either), so tails and effect state do not depend on where blocks start: live output stays
 //! bit-identical to offline.
 
-use ph_node::{ActivateInfo, ProcessContext, ProcessIo, ProcessStatus, Processor};
+use ph_node::{ActivateInfo, Event, ProcessContext, ProcessIo, ProcessStatus, Processor};
 
 /// One slot of a group's chain.
 pub struct GroupFx {
     pub fx: Box<dyn Processor>,
     /// Dry/wet, 0..=1.
     pub mix: f32,
+    /// Parameter events for this block (control bindings, M3b/T2), in frame order.
+    events: Vec<Event>,
+}
+
+/// Room for one block's parameter events per slot (more are dropped, oldest kept).
+const SLOT_EVENTS: usize = 256;
+
+impl GroupFx {
+    pub fn new(fx: Box<dyn Processor>, mix: f32) -> Self {
+        Self {
+            fx,
+            mix,
+            events: Vec::with_capacity(SLOT_EVENTS),
+        }
+    }
+
+    /// Queues a parameter event for the current block. Real-time (no allocation: a full
+    /// queue drops the event).
+    pub fn queue(&mut self, e: Event) {
+        if self.events.len() < self.events.capacity() {
+            self.events.push(e);
+        }
+    }
 }
 
 /// Every group's chain and the buffers they run in. Allocated in `activate`.
@@ -81,6 +104,7 @@ impl Chains {
         for chain in self.chains.iter_mut() {
             for slot in chain.iter_mut() {
                 slot.fx.reset();
+                slot.events.clear();
             }
         }
         self.bufs.fill(0.0);
@@ -131,12 +155,13 @@ impl Chains {
                 let mut io = ProcessIo {
                     inputs: &in_ports,
                     outputs: &mut out_ports,
-                    events: &[],
+                    events: &slot.events,
                 };
                 if slot.fx.process(ctx, &mut io) == ProcessStatus::Continue {
                     alive = true;
                 }
             }
+            slot.events.clear();
             let mix = slot.mix.clamp(0.0, 1.0);
             if mix >= 1.0 {
                 gl.copy_from_slice(sl);

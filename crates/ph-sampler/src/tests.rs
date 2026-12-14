@@ -1371,3 +1371,5 @@ fn mono_and_legato_return_to_the_held_key() {
         .collect();
     assert_eq!(keys, vec![72]);
 }
+
+mod bind;
