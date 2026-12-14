@@ -37,7 +37,7 @@ A person in the UI, or an agent through MCP alone, can play instruments that are
 1. **Determinism.** M3 criterion 5 requires live output bit-identical to the offline render, and DESIGN §8 puts scripts on a non-real-time thread. Both hold under these rules:
    - **One schedule.** A script sees events in one fixed order, with sample-accurate timestamps, and emits events stamped in sample time. Live and offline use the same code and the same order.
    - **Lookahead for sequenced material.** For notes from the song, the script thread runs ahead of the audio thread by a fixed window, a few blocks. The audio thread consumes already-scripted events, so there is no added latency and the result equals offline.
-   - **The budget is counted in Luau instructions, not wall time.** Luau's interrupt hook counts them. A callback that exceeds its budget is stopped at the same point live and offline, logged, and its partial output is dropped, the same way in both.
+   - **The budget is counted in interrupt points, not wall time.** Luau's interrupt fires on calls, returns and loop back-edges (T1a), so the count is deterministic with the compiler's optimisation level pinned. The memory cap is the other half of the guard, because a single built-in call can do a lot of work at one interrupt point. A callback that exceeds its budget is stopped at the same point live and offline, logged, and its partial output is dropped, the same way in both.
    - **Randomness is seeded per render,** like round robins in M3.
    - **Timers** (`wait`, KSP `wait()`) are in sample time, not wall-clock time.
    - **Starvation.** If the OS starves the script thread and the lookahead runs out live, the audio thread never waits. It plays the events unscripted for that block and counts a "script underrun", the way an audio underrun is counted. Oracle tests assert zero script underruns. The UI and `get_state` show the count.
@@ -93,7 +93,7 @@ A person in the UI, or an agent through MCP alone, can play instruments that are
 
 ## KSP: the named subset that defines "done"
 
-The full list goes in `docs/parity/ksp.md`, one row per callback and built-in, marked supported, approximated or unsupported. The names below are from memory of the language; T1b confirms each one against the public reference manual before it becomes a criterion.
+The full list goes in `docs/parity/ksp.md`, one row per callback and built-in, marked supported, approximated or unsupported. T1b checked every name against the public reference manual (Kontakt 8.0 edition) and corrected the list; `docs/parity/ksp.md` has 390 rows. Rows marked "proposed" there (real arrays `?`, `polyphonic` variables and others) are outside M3b unless the owner adds them.
 
 **Supported in M3b:**
 - **Callbacks:** `on init`, `on note`, `on release`, `on controller`, `on ui_control`, `on persistence_changed`.
@@ -108,7 +108,8 @@ The full list goes in `docs/parity/ksp.md`, one row per callback and built-in, m
   - `play_note`, `ignore_event`, `note_off`;
   - `change_tune`, `change_vol`, `change_pan`, `change_velo`, `change_note`;
   - `set_event_par`, `get_event_par`, `by_marks`.
-- **Groups:** `allow_group`, `disallow_group`, `find_group`.
+- **Groups:** `allow_group`, `disallow_group`, `get_group_idx` (with `find_group` as a deprecated alias; T1b).
+- **Companions the subset needs (T1b):** `set_event_mark`, `delete_event_mark`, `add_menu_item`, `get_ui_id`, `get_mod_idx`.
 - **Controls:**
   - `ui_knob`, `ui_slider`, `ui_menu`, `ui_button`, `ui_switch`, `ui_label`;
   - `make_persistent`, `set_control_par` for the parameters the controls model has.
@@ -116,7 +117,7 @@ The full list goes in `docs/parity/ksp.md`, one row per callback and built-in, m
 
 **Unsupported in M3b, always logged:**
 - multi scripts;
-- `on pgs_changed`, NKS and the `ui_table`/`ui_xy`/`ui_waveform` family;
+- `on pgs_changed` and the `ui_table`/`ui_xy`/`ui_waveform` family;
 - file functions (`load_array` from disk, `save_array`);
 - engine parameters with no Beast Sampler equivalent.
 
