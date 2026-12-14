@@ -356,18 +356,38 @@ with bindings, `value` = state index), `menu` (`<option>` children with bindings
 `AARRGGBB` hex with a leading `#` or `0x`-free form [S, appendix A, not read in full; I
 for the exact parse].
 
-M3 **[PH]:**
-- Every `labeled-knob`/`control` with at least one mapped binding becomes a native
-  instrument control: name = `label` (or `parameterName`), range = `minValue`…`maxValue`,
-  value = `value`, and the bindings' translations become its mapping.
-- `button` and `menu` become stepped controls with one setting per state/option.
+M3b/T2 **[PH]** (`crates/ph-sampler-formats/src/dspreset/ui.rs`):
+- Every `labeled-knob`/`control` becomes a native instrument control (haus-instrument.md
+  §4.8): a `knob`, or a `slider` for a `linear*` style; name from `parameterName` or `label`
+  (made an identifier, unique: a second "Tone" is `Tone_2`), the label kept when it differs;
+  range `minValue`…`maxValue`, value `value`, default `defaultValue` (else `value`); an
+  integer `valueType` makes it stepped.
+- A `menu` becomes a `menu` control (DecentSampler's 1-based `value` becomes 0-based), a
+  two-state `button` a `switch`, a button with more states a `menu`. Their per-option
+  `fixed_value` bindings become one table binding per target (`points`, haus-instrument.md
+  §4.8.1), options without a value for a target taking the nearest one's.
+- Binding translations: `linear` (with `translationOutputMin/Max`, `translationReversed`)
+  maps to `from`/`to`; `table` to `points`; `fixed_value` to a table over the options.
+- Mapped targets: `amp` `AMP_VOLUME` at instrument or group level (a linear volume, so a
+  `gain` factor over the saved volume: the saved sound is unchanged at the saved value),
+  `GLOBAL_TUNING`/`GROUP_TUNING` (`tune`, semitones), `PAN` (DecentSampler −100…100 → −1…1),
+  the `ENV_*` stages (`delay`, `attack`, `hold`, `decay`, `sustain`, `release`, clamped to DecentSampler's ranges); `effect`
+  `FX_FILTER_FREQUENCY` (`cutoff`, Hz) and `FX_FILTER_RESONANCE` (`resonance`, DS value / 5)
+  of a filter effect, as `effect` targets on the slot the filter became in each group's chain.
+- A binding with no target is listed in the report (`ui:binding:<PARAMETER>`, skipped);
+  a control with no mapped binding is still listed, with no bindings.
+- The saved values apply at load, as DecentSampler's `triggerOnLoad` does: the instrument
+  renders with its knobs where the preset left them.
 - `<keyboard><color>` ranges become keyboard colour hints in the zone map.
-- Everything else is kept verbatim (the whole `<ui>` subtree as a string) for M3b.
+- The whole `<ui>` subtree is still kept verbatim in `extra["dspreset.ui"]` for skins.
 
 ### 5.3 `<midi>` and keyswitches [S, DS-MIDI, DS-KS]
 
 - `<cc number="N">` with bindings: CC N drives the bound parameters (input 0–127 scaled
-  to 0–1 before translation [I]).
+  to 0–1 before translation [I]). **[PH]** M3b/T2: when every binding of the `<cc>` is a
+  mapped target that one UI control also binds, CC N becomes that control's learned `cc`
+  (the controller moves the knob) instead of a modulation route; otherwise its bindings
+  become CC routes as in M3.
 - `<note note="K" | "K1-K2" eventType="note_on|note_off|any|first_note_on|last_note_off"
   enabled swallowNotes>` with bindings; `eventType` default `any`; `swallowNotes` (default
   false) stops the note from also playing samples [S].
@@ -461,6 +481,7 @@ Fixtures are XML written by test code, with soundgen samples.
 | F-DS-09 keyswitch | two groups toggled by `<midi><note>` `ENABLED` bindings, `swallowNotes`, keyboard colours | keyswitch recognition |
 | F-DS-10 effects | instrument chain of each effect type, group-level lowpass, a bus with reverb | effects mapping, data kept |
 | F-DS-11 ui | knobs bound to `AMP_VOLUME` (linear), `FX_FILTER_FREQUENCY` (table translation), a menu, a button, an unmappable control | control mapping |
+| F-DS-15 ui 2 (M3b/T2) | an integer knob on `GROUP_TUNING` with a matching `<cc>`, a duplicate label as a vertical slider on `ENV_ATTACK` and a group filter's reversed `FX_FILTER_RESONANCE`, a three-option menu of fixed group volumes, a two-state pan button | controls, tables, learned CC |
 | F-DS-12 modulators | voice LFO to group tuning, global LFO to filter, envelope, midiCC, random | modulation matrix |
 | F-DS-13 misc | tags with polyphony, `outputNTarget` to AUX, oscillator (skipped), noteSequences (kept), unknown element, Windows-case path | report and data retention |
 | F-DS-14 bundle | a `.dsbundle` folder with `DSLibraryInfo.xml` and two presets | containers |
