@@ -50,6 +50,14 @@ pub const REMOVED_GLOBALS: &[&str] = &[
 pub const BUDGET_MESSAGE: &str = "script budget exceeded";
 
 /// A sandboxed Luau state with a budget and a memory cap.
+///
+/// Without mlua's `send` feature a `Lua` is not `Send`, so it must be created, used and
+/// dropped on the script thread (`tests/threading.rs`). Proof:
+///
+/// ```compile_fail
+/// fn assert_send<T: Send>() {}
+/// assert_send::<luau_spike::mlua::Lua>();
+/// ```
 pub struct Sandbox {
     pub lua: Lua,
     count: Rc<Cell<u64>>,
@@ -62,6 +70,12 @@ impl Sandbox {
     /// A hardened sandbox: `REMOVED_GLOBALS` gone, `math.random` host-seeded, the sandbox
     /// on, then the memory cap. `memory_cap` is in bytes (0 = none).
     pub fn new(memory_cap: usize, seed: u64) -> Result<Self> {
+        Self::with_options(memory_cap, seed, false)
+    }
+
+    /// As `new`; `strict_pcall` also installs the host `pcall` (see `install_strict_pcall`
+    /// for what it closes and what it costs).
+    pub fn with_options(memory_cap: usize, seed: u64, strict_pcall: bool) -> Result<Self> {
         let lua = Lua::new();
         lua.set_compiler(Compiler::new().set_optimization_level(OPT_LEVEL));
         let globals = lua.globals();
@@ -79,7 +93,9 @@ impl Sandbox {
                 Ok(())
             })?,
         )?;
-        install_strict_pcall(&lua)?;
+        if strict_pcall {
+            install_strict_pcall(&lua)?;
+        }
 
         lua.sandbox(true)?;
 
@@ -106,9 +122,18 @@ impl Sandbox {
     }
 
     /// Runs a chunk under `budget` interrupts. Returns the result and the interrupt count.
-    pub fn exec(&self, src: &str, budget: u64) -> (Result<()>, u64) {
+    ///
+    /// The chunk is always loaded as **text**: mlua auto-detects Luau bytecode in
+    /// `Lua::load`, so without `ChunkMode::Text` a "script" made of bytecode would run
+    /// unverified (`tests/sandbox.rs`).
+    pub fn exec(&self, src: impl AsRef<[u8]>, budget: u64) -> (Result<()>, u64) {
         self.begin(budget);
-        let r = self.lua.load(src).set_name("=script").exec();
+        let r = self
+            .lua
+            .load(src.as_ref())
+            .set_name("=script")
+            .set_mode(mlua::chunk::ChunkMode::Text)
+            .exec();
         (r, self.count.get())
     }
 
@@ -183,8 +208,18 @@ pub fn install_seeded_random(lua: &Lua, seed: u64) -> Result<()> {
 /// Luau's `pcall` catches "not enough memory" like any error, so a script could swallow
 /// the cap and carry on (`tests/memory.rs` shows it). This host `pcall` passes ordinary
 /// errors back to the script as `false, message` but re-raises memory errors and the
-/// budget error, so they always reach the host. `xpcall` is removed for the same reason.
-/// Must run before `sandbox(true)`.
+/// budget error. `xpcall` is removed for the same reason. Must run before `sandbox(true)`.
+///
+/// **Not on by default, and not recommended**, because the spike found it does not close
+/// the hole and it costs a feature:
+/// - `coroutine.resume` is a second protected call that also returns
+///   `false, "not enough memory"`;
+/// - it would also have to cover any later protected call the host adds.
+///
+/// (A yield inside the host `pcall` does work with mlua 0.12.3: `tests/threading.rs`.)
+///
+/// Swallowing is harmless anyway: the refused allocation never happens (the cap holds),
+/// and the budget error is sticky (every later interrupt raises it again).
 pub fn install_strict_pcall(lua: &Lua) -> Result<()> {
     let globals = lua.globals();
     globals.raw_set(

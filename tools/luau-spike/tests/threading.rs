@@ -92,3 +92,28 @@ fn script_thread_round_trip() {
 
 // `Lua` is not `Send` without mlua's `send` feature (a compile-time fact). The design above
 // never moves it: it is created, used and dropped on the script thread.
+
+#[test]
+fn a_yield_crosses_both_pcalls_and_resumes_correctly() {
+    // If T3 implements `wait` as a coroutine yield, it must work inside pcall, including
+    // a host-implemented (Rust) pcall. Measured: it does, with mlua 0.12.3 + Luau 0.748.
+    let src = "local co = coroutine.create(function()
+                   local ok = pcall(function() coroutine.yield(1) emit(2) end)
+                   emit(ok and 3 or 4)
+               end)
+               local _, v = coroutine.resume(co)
+               emit(10 + (v or 0))
+               emit(coroutine.status(co) == 'suspended' and 20 or 21)
+               local ok2 = coroutine.resume(co)
+               emit(ok2 and 30 or 31)
+               emit(coroutine.status(co) == 'dead' and 40 or 41)";
+    for strict in [false, true] {
+        let sb = Sandbox::with_options(1 << 20, 1, strict).unwrap();
+        sb.exec(src, u64::MAX).0.unwrap();
+        assert_eq!(
+            *sb.actions.borrow(),
+            vec![11, 20, 2, 3, 30, 40],
+            "strict pcall = {strict}"
+        );
+    }
+}

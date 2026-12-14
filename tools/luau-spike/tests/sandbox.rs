@@ -193,3 +193,19 @@ fn a_script_cannot_reach_host_files_by_any_route() {
     ok(&sb, &src);
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep me");
 }
+
+#[test]
+fn the_host_load_path_auto_detects_bytecode_unless_forced_to_text() {
+    let bytecode = mlua::chunk::Compiler::new().compile("emit(7)").unwrap();
+    // mlua's `Lua::load` runs Luau bytecode when it sees it (luaL_isbytecode).
+    let lua = default_sandbox().unwrap();
+    lua.globals()
+        .set("emit", lua.create_function(|_, _: i64| Ok(())).unwrap())
+        .unwrap();
+    lua.load(&bytecode[..]).exec().unwrap();
+    // The hardened host forces text mode, so the same bytes are refused.
+    let sb = hardened();
+    let (r, _) = sb.exec(&bytecode, u64::MAX);
+    assert!(r.is_err());
+    assert!(sb.actions.borrow().is_empty());
+}

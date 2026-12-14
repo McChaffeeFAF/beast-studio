@@ -61,7 +61,7 @@ fn luau_pcall_swallows_a_memory_error() {
 
 #[test]
 fn the_host_pcall_re_raises_memory_errors() {
-    let sb = Sandbox::new(CAP, 1).unwrap();
+    let sb = Sandbox::with_options(CAP, 1, true).unwrap();
     let (r, _) = sb.exec(
         "local ok, err = pcall(function() local s = string.rep('x', 64 * 1024 * 1024) end)
          emit(1)",
@@ -79,4 +79,23 @@ fn the_host_pcall_re_raises_memory_errors() {
     .unwrap();
     assert_eq!(sb.actions.borrow().last(), Some(&2));
     sb.exec("assert(xpcall == nil)", u64::MAX).0.unwrap();
+}
+
+#[test]
+fn coroutine_resume_also_catches_a_memory_error() {
+    // coroutine.resume is a second protected call besides pcall, so even the strict host
+    // pcall does not route every memory error to the host.
+    let sb = Sandbox::with_options(CAP, 1, true).unwrap();
+    let (r, _) = sb.exec(
+        "local co = coroutine.create(function() local s = string.rep('x', 64 * 1024 * 1024) end)
+         local ok, err = coroutine.resume(co)
+         emit(ok and 1 or 0)
+         emit(string.find(tostring(err), 'not enough memory') and 1 or 0)",
+        u64::MAX,
+    );
+    println!("coroutine.resume: {r:?} actions {:?}", sb.actions.borrow());
+    r.unwrap();
+    assert_eq!(*sb.actions.borrow(), vec![0, 1]);
+    // The cap still held: the allocation was refused, and the state is still capped.
+    assert!(sb.lua.used_memory() < CAP);
 }
