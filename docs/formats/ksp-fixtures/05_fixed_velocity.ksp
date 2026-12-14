@@ -1,0 +1,9 @@
+{ fixture 05: change_velo pins every note to velocity 64
+  input:  on 48/127 @0, off 48 @200, on 50/3 @250, off 50 @450
+  expect: voice 48 vel 64 @0, release 48 @200, voice 50 vel 64 @250, release 50 @450
+          log "64" twice            ($EVENT_VELOCITY follows the change)
+}
+on note
+    change_velo($EVENT_ID, 64)
+    message($EVENT_VELOCITY)
+end on

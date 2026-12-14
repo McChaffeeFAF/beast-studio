@@ -1,0 +1,11 @@
+{ fixture 23: an engine parameter with no Beast equivalent is logged and ignored
+  input:  on 60/100 @0, off 60 @200
+  expect: logged unsupported $ENGINE_PAR_FORMANT_TALK line 8 and $ENGINE_PAR_SEND_EFFECT_TYPE line 9;
+          the supported call on line 10 still applies (group 0 tune 600000 -> +7.2 semitones, B);
+          voice 60 @0 plays
+}
+on init
+    set_engine_par($ENGINE_PAR_FORMANT_TALK, 400000, 0, 0, -1)
+    set_engine_par($ENGINE_PAR_SEND_EFFECT_TYPE, 0, -1, 0, -1)
+    set_engine_par($ENGINE_PAR_TUNE, 600000, 0, -1, -1)
+end on

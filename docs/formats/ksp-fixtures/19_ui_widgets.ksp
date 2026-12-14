@@ -1,0 +1,47 @@
+{ fixture 19: the six subset widgets, menus, persistence and UI callbacks
+  input:  ui $Spread=30 @0, ui $Mode=2 @10 (selects the entry whose value is 20), ui $Hold=1 @20,
+          ui $Trigger=1 @30, then on 60/100 @100, off 60 @300
+  expect: controls created: knob Spread 0..100 (display / 10, default 20), slider Depth -50..50,
+          menu Mode (entries "Narrow"=0, "Wide"=10, "Huge"=20), switch Hold, button Trigger,
+          label Info (2 x 1 grid units);
+          log "spread 30", log "mode 20", log "hold 1", log "trigger" in that order;
+          Info's text becomes "ready" after on persistence_changed runs (after on init);
+          @100 voice 60 with pan = 30 x 10 = 300 (from $Spread);
+          saving and reopening the instrument restores Spread 30, Mode 20, Hold 1 (persistent),
+          Depth back to 0 (not persistent)
+}
+on init
+    declare ui_knob $Spread (0, 100, 10)
+    declare ui_slider $Depth (-50, 50)
+    declare ui_menu $Mode
+    declare ui_switch $Hold
+    declare ui_button $Trigger
+    declare ui_label $Info (2, 1)
+    add_menu_item($Mode, "Narrow", 0)
+    add_menu_item($Mode, "Wide", 10)
+    add_menu_item($Mode, "Huge", 20)
+    set_knob_defval($Spread, 20)
+    set_knob_unit($Spread, $KNOB_UNIT_PERCENT)
+    $Spread := 20
+    make_persistent($Spread)
+    make_persistent($Mode)
+    make_persistent($Hold)
+end on
+on persistence_changed
+    set_text($Info, "ready")
+end on
+on ui_control ($Spread)
+    message("spread " & $Spread)
+end on
+on ui_control ($Mode)
+    message("mode " & $Mode)
+end on
+on ui_control ($Hold)
+    message("hold " & $Hold)
+end on
+on ui_control ($Trigger)
+    message("trigger")
+end on
+on note
+    change_pan($EVENT_ID, $Spread * 10, 0)
+end on

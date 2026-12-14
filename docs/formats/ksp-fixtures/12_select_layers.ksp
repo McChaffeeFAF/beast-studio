@@ -1,0 +1,16 @@
+{ fixture 12: velocity picks one of three groups (soft, medium, loud)
+  instrument: groups 0 "soft", 1 "medium", 2 "loud", each mapping every key
+  input:  on 60/20 @0, off 60 @100, on 60/80 @200, off 60 @300, on 60/120 @400, off 60 @500
+  expect: voice 60 from group 0 only @0; from group 1 only @200; from group 2 only @400
+}
+on note
+    disallow_group($ALL_GROUPS)
+    select ($EVENT_VELOCITY)
+        case 1 to 40
+            allow_group(0)
+        case 41 to 100
+            allow_group(1)
+        case 101 to 127
+            allow_group(2)
+    end select
+end on

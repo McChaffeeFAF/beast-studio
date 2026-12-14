@@ -1,0 +1,19 @@
+{ fixture 16: get_group_idx finds a group by name, $NI_NOT_FOUND otherwise
+  instrument: groups 0 "body", 1 "noise"
+  input:  on 50/90 @0, off 50 @200
+  expect: log "1" and log "missing" (no group named "air");
+          voice 50 plays from group 0 only (group "noise" disallowed)
+}
+on init
+    declare $noise
+    declare $air
+    $noise := get_group_idx("noise")
+    $air := get_group_idx("air")
+    message($noise)
+    if ($air = $NI_NOT_FOUND)
+        message("missing")
+    end if
+end on
+on note
+    disallow_group($noise)
+end on

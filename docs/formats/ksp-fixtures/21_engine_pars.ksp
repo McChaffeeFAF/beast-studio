@@ -1,0 +1,26 @@
+{ fixture 21: set_engine_par for the seven subset parameters
+  instrument: group 0 "main" with a filter in effect slot 0 and an amplitude envelope its native file names "amp shape"
+  input:  none after on init; on 60/100 @0, off 60 @500 to hear the result
+  expect (all B for the real-unit values, which the manual does not state):
+    instrument volume 630000 -> 0 dB; group 0 volume 315000 -> -30 dB;
+    group 0 pan 750000 -> half right (+0.5); group 0 tune 500000 -> 0 semitones;
+    filter cutoff 1000000 -> 20 kHz, resonance 0 -> none;
+    envelope attack 0 -> 0 ms, release 500000 -> about 157 ms ((25000 ^ 0.5) - 1);
+    log "found" (get_mod_idx found the envelope); log "630000" (get_engine_par reads back)
+}
+on init
+    declare $env
+    set_engine_par($ENGINE_PAR_VOLUME, 630000, -1, -1, -1)
+    set_engine_par($ENGINE_PAR_VOLUME, 315000, 0, -1, -1)
+    set_engine_par($ENGINE_PAR_PAN, 750000, 0, -1, -1)
+    set_engine_par($ENGINE_PAR_TUNE, 500000, 0, -1, -1)
+    set_engine_par($ENGINE_PAR_CUTOFF, 1000000, 0, 0, -1)
+    set_engine_par($ENGINE_PAR_RESONANCE, 0, 0, 0, -1)
+    $env := get_mod_idx(0, "amp shape")
+    if ($env # $NI_NOT_FOUND)
+        message("found")
+        set_engine_par($ENGINE_PAR_ATTACK, 0, 0, $env, -1)
+        set_engine_par($ENGINE_PAR_RELEASE, 500000, 0, $env, -1)
+    end if
+    message(get_engine_par($ENGINE_PAR_VOLUME, -1, -1, -1))
+end on

@@ -1,0 +1,22 @@
+{ fixture 10: every note is doubled an octave up; the double is stopped with note_off on release
+  input:  on 48/90 @0, on 55/70 @100, off 48 @300, off 55 @500
+  expect: voice 48 vel 90 @0 and voice 60 vel 90 @0; voice 55 vel 70 @100 and voice 67 vel 70 @100;
+          @300 release 48 and release 60 (note_off of the double kept in a polyphonic variable);
+          @500 release 55 and release 67;
+          log "short 300" then log "long 400" (key held under / over 350 ms, from %NOTE_DURATION);
+          the doubles never run this script's own callbacks (B)
+}
+on init
+    declare polyphonic $double
+end on
+on note
+    $double := play_note($EVENT_NOTE + 12, $EVENT_VELOCITY, 0, 0)
+end on
+on release
+    note_off($double)
+    if (%NOTE_DURATION[$EVENT_NOTE] < 350000)
+        message("short " & %NOTE_DURATION[$EVENT_NOTE] / 1000)
+    else
+        message("long " & %NOTE_DURATION[$EVENT_NOTE] / 1000)
+    end if
+end on

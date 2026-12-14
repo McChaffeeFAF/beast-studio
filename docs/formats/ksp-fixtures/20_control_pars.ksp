@@ -1,0 +1,29 @@
+{ fixture 20: get_ui_id, set_control_par and get_control_par
+  input:  ui $Cut=0 @0 (a user move, after on init)
+  expect: during on init: Cut's default becomes 600, its value 450 (no ui_control callback runs),
+          its label "450 Hz", its automation name "Cutoff";
+          log "0 1000 450"          (min, max and value read back)
+          log "Cutoff"              (the string read back)
+          log "first id ok"         (ui ids start at 32768 and follow declaration order)
+          @0 log "moved 0"
+          a set_control_par on a picture parameter is logged as ignored (B)
+}
+on init
+    declare $first
+    declare ui_slider $Cut (0, 1000)
+    declare $id
+    $id := get_ui_id($Cut)
+    set_control_par($id, $CONTROL_PAR_DEFAULT_VALUE, 600)
+    set_control_par($id, $CONTROL_PAR_VALUE, 450)
+    set_control_par_str($id, $CONTROL_PAR_LABEL, "450 Hz")
+    set_control_par_str($id, $CONTROL_PAR_AUTOMATION_NAME, "Cutoff")
+    message(get_control_par($id, $CONTROL_PAR_MIN_VALUE) & " " & get_control_par($id, $CONTROL_PAR_MAX_VALUE) & " " & get_control_par($id, $CONTROL_PAR_VALUE))
+    message(get_control_par_str($id, $CONTROL_PAR_AUTOMATION_NAME))
+    if (get_ui_id($first) = 32768 and $id = 32769)
+        message("first id ok")
+    end if
+    set_control_par_str($id, $CONTROL_PAR_PICTURE, "slider_strip")
+end on
+on ui_control ($Cut)
+    message("moved " & $Cut)
+end on

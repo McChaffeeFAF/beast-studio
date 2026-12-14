@@ -1,0 +1,12 @@
+{ fixture 08: change_tune, absolute then relative
+  input:  on 60/100 @0, off 60 @500
+  expect: voice 60 @0 with tune +50 cents; @100 tune becomes -20 cents (absolute);
+          @200 tune becomes +80 cents (relative +100 cents = one semitone)
+}
+on note
+    change_tune($EVENT_ID, 50000, 0)
+    wait(100000)
+    change_tune($EVENT_ID, -20000, 0)
+    wait(100000)
+    change_tune($EVENT_ID, 100000, 1)
+end on

@@ -1,0 +1,17 @@
+{ fixture 09: change_vol and change_pan in modes 0, 1 and 2
+  input:  on 60/100 @0, off 60 @400 (the zone has its own volume -3 dB and pan -200)
+  expect: @0   vol -6 dB ignoring the zone volume (mode 0), pan 300 ignoring the zone pan;
+          @100 vol -6 + 2 = -4 dB (mode 1), pan 300 - 100 = 200;
+          @200 vol -6 dB on top of the zone's -3 dB = -9 dB (mode 2), pan 300 + (-200) = 100
+          (B: the event model of ksp.md 3.4)
+}
+on note
+    change_vol($EVENT_ID, -6000, 0)
+    change_pan($EVENT_ID, 300, 0)
+    wait(100000)
+    change_vol($EVENT_ID, 2000, 1)
+    change_pan($EVENT_ID, -100, 1)
+    wait(100000)
+    change_vol($EVENT_ID, -6000, 2)
+    change_pan($EVENT_ID, 300, 2)
+end on

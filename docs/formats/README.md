@@ -21,6 +21,7 @@ others were written clean-room from public documentation and files the project g
 | [`dspreset.md`](dspreset.md) | DecentSampler `.dspreset`, `.dsbundle`, `.dslibrary` | `sampler.import` |
 | [`exs.md`](exs.md) | EXS24 `.exs` (layout unconfirmed on real files) | `sampler.import` |
 | [`flp.md`](flp.md) | FL Studio projects | `file.import_flp` |
+| [`ksp.md`](ksp.md) | KSP (Kontakt Script Processor) script text, the M3b subset | the KSP interpreter (M3b/T5) |
 
 ## Test and tracking documents
 
@@ -29,7 +30,8 @@ others were written clean-room from public documentation and files the project g
 | [`sampler-fixtures.md`](sampler-fixtures.md) | The generated fixtures every instrument importer is tested with, and the shared rules |
 | [`flp-corpus-report.md`](flp-corpus-report.md) | The FLP importer's aggregate result over a local corpus (no private files in it) |
 | [`fl-behaviour-notes.md`](fl-behaviour-notes.md) | FL Studio behaviour taken from the public manual, with citations |
-| [`m2-dependencies.md`](m2-dependencies.md), [`m3-dependencies.md`](m3-dependencies.md) | The third-party crates each milestone added, with their licences |
+| [`m2-dependencies.md`](m2-dependencies.md), [`m3-dependencies.md`](m3-dependencies.md), [`m3b-dependencies.md`](m3b-dependencies.md) | The third-party crates each milestone added, with their licences (M3b: the `mlua` + Luau spike) |
+| [`ksp-fixtures/`](ksp-fixtures/) | Generated KSP scripts, one subset feature each, with their expected events |
 
 The per-feature coverage of the sampler importers is in [`docs/parity/haus-sampler.md`](../parity/haus-sampler.md).
 Project files (`project.json`, format 3) are described in DESIGN §10.

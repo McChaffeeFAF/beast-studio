@@ -1,0 +1,29 @@
+{ fixture 13: functions share globals; exit leaves only the function
+  input:  on 40/100 @0, off 40 @100, on 70/100 @200, off 70 @300
+  expect: log "low 52" for note 40 (one octave added in the function, then "low" chosen);
+          log "high 70" for note 70 (the function exits before adding the octave);
+          both voices play at their original pitch (nothing changes the event)
+}
+on init
+    declare $work
+    declare @where
+end on
+function lift
+    $work := $EVENT_NOTE
+    if ($work >= 60)
+        exit
+    end if
+    $work := $work + 12
+end function
+function label()
+    if ($work < 60)
+        @where := "low "
+    else
+        @where := "high "
+    end if
+end function
+on note
+    call lift
+    call label()
+    message(@where & $work)
+end on
