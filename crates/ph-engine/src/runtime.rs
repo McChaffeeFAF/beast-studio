@@ -695,6 +695,19 @@ impl Runtime {
             }
             st.preview.clear();
             for m in 0..st.preview_mod.len() {
+                // a scripted channel's script hears live controllers too (M3b/T3)
+                if let Some(l) = st.lead.as_deref_mut() {
+                    let (controller, value) = match st.preview_mod[m] {
+                        ModKind::Cc { controller, value } => (controller & 127, value),
+                        ModKind::Bend { value } => {
+                            (ph_sampler::script::CONTROLLER_PITCH_BEND, value)
+                        }
+                        ModKind::Pressure { value } => {
+                            (ph_sampler::script::CONTROLLER_PRESSURE, value)
+                        }
+                    };
+                    l.live_controller(controller, value);
+                }
                 match st.preview_mod[m] {
                     ModKind::Cc { controller, value } => {
                         push_event(st, 0, EventKind::Cc { controller, value });
@@ -725,7 +738,16 @@ impl Runtime {
             let stream = stream_of(i);
             if let Some(l) = st.lead.as_deref_mut() {
                 // a scripted instrument: its sequenced notes go to the script, ahead
-                l.chunk(stream, a, (b - a) as u64, playing, resync, looping, end);
+                l.chunk_with_lanes(
+                    stream,
+                    cc_of(i),
+                    a,
+                    (b - a) as u64,
+                    playing,
+                    resync,
+                    looping,
+                    end,
+                );
             } else if resync {
                 st.cursor = stream.partition_point(|e| e.start < a);
             }

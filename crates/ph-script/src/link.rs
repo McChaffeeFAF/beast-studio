@@ -346,6 +346,13 @@ impl ScriptFeed {
     pub fn reset(&mut self, time: SampleTime) {
         let _ = self.tx.push(Input::Reset(time));
     }
+
+    /// Live input that reached the engine at `time` (a controller moved on a keyboard): the
+    /// port stamps it one block later, as [`ScriptPort::live`] does (M3b/T3). Observed only:
+    /// it is not played unscripted on an underrun.
+    pub fn live(&mut self, time: SampleTime, item: ScriptEvent) {
+        let _ = self.tx.push(Input::Live(Stamped { time, item }));
+    }
 }
 
 /// What [`ScriptPort::take`] did for a block.
@@ -521,8 +528,11 @@ impl ScriptPort {
                         self.reset_seq = self.sent;
                     }
                 }
-                Input::Live(_) => {
-                    let _ = self.send(input);
+                Input::Live(e) => {
+                    let _ = self.send(Input::Live(Stamped {
+                        time: e.time + self.live_latency,
+                        item: e.item,
+                    }));
                 }
             }
         }

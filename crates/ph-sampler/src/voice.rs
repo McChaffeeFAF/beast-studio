@@ -182,6 +182,8 @@ pub struct Voice {
     pub win_start: i64,
     /// Output level at the last control update (for `quietest` stealing).
     pub loudness: f32,
+    /// What the note's script changed on it (M3b/T3): tune, volume and pan offsets.
+    pub script: crate::scripted::ScriptMods,
 }
 
 impl Default for Voice {
@@ -224,6 +226,7 @@ impl Default for Voice {
             fade_len: 0,
             win_start: i64::MIN,
             loudness: 0.0,
+            script: Default::default(),
         }
     }
 }
@@ -353,6 +356,7 @@ impl VoicePool {
         v.fade = 0;
         v.fade_len = 0;
         v.win_start = i64::MIN;
+        v.script = Default::default();
         i
     }
 

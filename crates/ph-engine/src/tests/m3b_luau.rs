@@ -257,3 +257,158 @@ fn an_offline_script_timeout_is_a_render_error() {
     );
     assert!(rendered.is_ok());
 }
+
+// ------------------------------------------------------------- controllers, controls, actions
+
+/// The melody with a CC 1 lane ramping 0 → 1 over its pattern (so over every bar).
+fn with_lane(p: &Project) -> Project {
+    let mut e = Edit::new(p);
+    let pat = *e.project().patterns.keys().next().unwrap();
+    for (tick, value, curve) in [
+        (0, 0.0, CurveKind::Linear),
+        (4 * PPQ - 1, 1.0, CurveKind::Hold),
+    ] {
+        e.add_cc_point(
+            pat,
+            ChannelId(0),
+            CcPointSpec {
+                controller: Controller::Cc(1),
+                tick,
+                value,
+                curve,
+                tension: 0.0,
+            },
+        )
+        .unwrap();
+    }
+    e.finish().0
+}
+
+/// Controller lanes reach the script's `on_controller` ahead, through the lead, so a script
+/// that plays from them renders identically live and offline, across loops.
+#[test]
+fn controller_lanes_reach_the_script_identically_live_and_offline() {
+    let src = r#"
+local level = 0
+local seen = 0
+function on_controller(c, v)
+  if c == 1 then
+    level = v
+    seen += 1
+    if seen % 50 == 1 then log("cc", c, v, now()) end
+  end
+end
+function on_note(e)
+  play_note(e.key + 12, 0.1 + 0.8 * level, nil, e.id)
+  change_tune(e.id, level * 0.5)
+end
+"#;
+    let p = with_lane(&scripted_song(Some(src)));
+    let frames = 3 * SR as usize;
+    let script = vec![
+        (
+            0,
+            Act::T(TransportCommand::SetLoop(Some((0, 4 * PPQ + STEP)))),
+        ),
+        (0, Act::T(TransportCommand::Play)),
+        (48_128, Act::T(TransportCommand::SetLoop(None))),
+    ];
+    let out = check_live_matches_offline(&p, &script, frames);
+    let plain = run_offline(&with_lane(&scripted_song(None)), &script, frames, 256, 1);
+    assert!(
+        out[0]
+            .iter()
+            .zip(&plain[0])
+            .any(|(a, b)| a.to_bits() != b.to_bits())
+    );
+    let (_, _, inst) = run_sim_counted(&p, &script, frames, 256, 256, 1);
+    let cc: Vec<&crate::ScriptLine> = inst[0]
+        .lines
+        .iter()
+        .filter(|l| l.message.starts_with("cc 1"))
+        .collect();
+    assert!(cc.len() >= 2, "{:?}", inst[0].lines);
+}
+
+/// Per-note tune, volume and pan, group and zone parameters: each changes the sound as
+/// `docs/formats/script-host.md` §3 says.
+#[test]
+fn script_actions_change_the_sound() {
+    let frames = SR as usize;
+    let play = script_without_edits();
+    let render = |src: Option<&str>| run_offline(&scripted_song(src), &play, frames, 256, 1);
+    let plain = render(None);
+    let pk = |x: &[Vec<f32>; 2]| peak(&x[0][..frames / 2]);
+    let ratio = |src: &str| pk(&render(Some(src))) / pk(&plain);
+    // -6 dB on each note, from its own callback and from a later timer
+    assert!((ratio("function on_note(e) change_volume(e.id, -6.0206) end") - 0.5).abs() < 0.01);
+    // from a timer one frame later: the note's first control period is still loud
+    let rms = |x: &[Vec<f32>; 2]| x[0].iter().map(|v| v * v).sum::<f32>().sqrt();
+    let late = rms(&render(Some(
+        "function on_note(e) wait(1) change_volume(e.id, -6.0206) end",
+    ))) / rms(&plain);
+    assert!(late > 0.5 && late < 0.6, "{late}");
+    // a group's and a zone's gain
+    assert!((ratio("function on_init() set_group_param(0, 'gain', 0.5) end") - 0.5).abs() < 0.01);
+    assert!(
+        (ratio("function on_init() set_zone_param(0, 'volume', -6.0206) end") - 0.5).abs() < 0.01
+    );
+    // hard left: the right channel goes quiet
+    let left = render(Some("function on_note(e) change_pan(e.id, -1) end"));
+    assert!(peak(&left[1][..frames / 2]) < 1e-4, "{}", peak(&left[1]));
+    // a glide: the tune moves in steps from timers; live equals offline
+    let glide = "function on_note(e)\n  for i = 1, 8 do\n    wait(ms(5))\n    change_tune(e.id, 0.25, true)\n  end\nend";
+    let p = scripted_song(Some(glide));
+    let g = check_live_matches_offline(&p, &play, frames);
+    assert!(
+        g[0].iter()
+            .zip(&plain[0])
+            .any(|(a, b)| a.to_bits() != b.to_bits())
+    );
+}
+
+/// A control moved by a project edit (its parameter) reaches `on_control`; the script's own
+/// `set_control` moves the control (and its group gain) without calling back.
+#[test]
+fn controls_reach_the_script_and_the_script_moves_controls() {
+    let with = |p: &Project, src: &str| {
+        let mut e = Edit::new(p);
+        e.set_script(
+            InstrumentId(0),
+            Some(InstrumentScript::new(ScriptLanguage::Luau, src)),
+        )
+        .unwrap();
+        e.finish().0
+    };
+    let src = "function on_control(c, v) log('control', c, v) end";
+    let p = with(&super::m3b_scripts::controlled(1.0), src);
+    let mut e = Edit::new(&p);
+    e.set_control_value(InstrumentId(0), ControlId(0), 0.25)
+        .unwrap();
+    let moved = e.finish().0;
+    let script = vec![
+        (0, Act::T(TransportCommand::Play)),
+        (12_288, Act::P(Arc::new(moved))),
+    ];
+    let (_, _, inst) = run_sim_counted(&p, &script, 24_576, 256, 256, 1);
+    assert!(
+        inst[0].lines.iter().any(|l| l.message == "control 0 0.25"),
+        "{:?}",
+        inst[0].lines
+    );
+    // the script halves the control bound to the group's gain: half as loud, and no echo
+    let src = "function on_init() set_control(0, 0.5) end\nfunction on_control(c, v) log('echo', c, v) end";
+    let half = with(&super::m3b_scripts::controlled(1.0), src);
+    let frames = SR as usize;
+    let play = script_without_edits();
+    let full = run_offline(&super::m3b_scripts::controlled(1.0), &play, frames, 256, 1);
+    let h = run_offline(&half, &play, frames, 256, 1);
+    let r = peak(&h[0][..frames / 2]) / peak(&full[0][..frames / 2]);
+    assert!((r - 0.5).abs() < 0.01, "{r}");
+    let (_, _, inst) = run_sim_counted(&half, &play, 4096, 256, 256, 1);
+    assert!(
+        !inst[0].lines.iter().any(|l| l.message.starts_with("echo")),
+        "{:?}",
+        inst[0].lines
+    );
+}

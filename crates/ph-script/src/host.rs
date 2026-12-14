@@ -193,7 +193,18 @@ impl ScriptHost {
                 self.timers.clear();
                 self.notes.sounding.clear();
                 self.ignored_ons.clear();
-                self.init_out.clear();
+                // what init did is still owed (a group parameter or control it set): it is
+                // delivered at the reset's time with the first input after it (M3b/T3; the
+                // engine always resets at play start, before any event)
+                for a in &mut self.init_out {
+                    a.time = t;
+                }
+                self.init_out.retain(|a| {
+                    !matches!(
+                        a.item,
+                        ScriptAction::NoteOn { .. } | ScriptAction::NoteOff { .. }
+                    )
+                });
                 self.rng = self.cfg.seed;
                 self.next_note = 0;
                 self.horizon = t;

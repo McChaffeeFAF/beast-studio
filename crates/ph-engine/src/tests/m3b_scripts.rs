@@ -316,7 +316,7 @@ fn a_starved_link_counts_underruns() {
 
 /// The tone instrument with a `Level` knob bound to its group's gain (0..1), at `value`,
 /// learned to CC 11.
-fn controlled(value: f32) -> Project {
+pub(super) fn controlled(value: f32) -> Project {
     let p = scripted_song(None);
     let mut e = Edit::new(&p);
     let mut c = Control::new("Level", ControlKind::Knob, 0.0, 1.0);

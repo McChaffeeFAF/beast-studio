@@ -126,8 +126,9 @@ impl Offline {
         }
     }
 
-    /// Tests: the script side (its thread, wait limit and counters).
+    /// Tests: the script side (its thread, wait limit and counters; the Luau tests).
     #[cfg(test)]
+    #[cfg_attr(not(feature = "luau"), allow(dead_code))]
     pub fn script_ctx(&mut self) -> &mut crate::script::ScriptCtx {
         &mut self.ctl.audio.script
     }

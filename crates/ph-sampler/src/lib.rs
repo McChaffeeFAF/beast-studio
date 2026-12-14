@@ -43,6 +43,7 @@ pub mod env;
 pub mod plan;
 pub mod render;
 pub mod samples;
+pub mod scripted;
 pub mod voice;
 
 /// The script host (M3b): re-exported so the engine reaches it through the sampler.
@@ -249,7 +250,26 @@ struct ScriptSide {
     pending: Option<(script::ScriptFactory, String, String)>,
     actions: Vec<script::Stamped<script::ScriptAction>>,
     events: Vec<Event>,
-    merged: Vec<Event>,
+    merged: Vec<ScriptItem>,
+    /// Per control (index into [`plan::Plan::controls`]), the value the script was last told
+    /// or set itself (M3b/T3: the control-changed callback).
+    controls: Box<[f32]>,
+}
+
+/// One step of a scripted block: an event for the sampler, or a script action at a frame.
+#[derive(Copy, Clone, Debug)]
+enum ScriptItem {
+    Event(Event),
+    Action(u32, script::ScriptAction),
+}
+
+impl ScriptItem {
+    fn frame(&self) -> u32 {
+        match self {
+            ScriptItem::Event(e) => e.frame,
+            ScriptItem::Action(f, _) => *f,
+        }
+    }
 }
 
 /// Room for one block's events and actions on a scripted sampler.
@@ -376,6 +396,7 @@ impl HausSampler {
             actions: Vec::with_capacity(SCRIPT_EVENTS),
             events: Vec::with_capacity(SCRIPT_EVENTS),
             merged: Vec::with_capacity(SCRIPT_EVENTS),
+            controls: self.controls.iter().map(|v| *v as f32).collect(),
         }));
     }
 
@@ -402,6 +423,23 @@ impl HausSampler {
         let t0 = self.clock;
         sc.port.begin();
         sc.events.clear();
+        // controls moved since the last block other than by this block's events (a project
+        // edit sets the parameter between blocks): the script hears of them at the block's
+        // start (M3b/T3)
+        for (i, told) in sc.controls.iter_mut().enumerate() {
+            if let (Some(v), Some(c)) = (self.controls.get(i), self.plan.controls.get(i))
+                && *v as f32 != *told
+            {
+                *told = *v as f32;
+                sc.port.live(
+                    t0,
+                    script::ScriptEvent::Control {
+                        control: c.control.id.0,
+                        value: *told,
+                    },
+                );
+            }
+        }
         for e in events {
             let at = t0 + e.frame as u64;
             match e.kind {
@@ -435,6 +473,18 @@ impl HausSampler {
                 ),
                 EventKind::AllNotesOff if e.frame == 0 => {}
                 _ => {
+                    // a control moved by its parameter or its controller: the script hears
+                    // of it on the one-block path (M3b/T3)
+                    let port = &mut sc.port;
+                    scripted::control_news(
+                        &self.plan,
+                        self.params.len(),
+                        &mut sc.controls,
+                        e,
+                        |control, value| {
+                            port.live(at, script::ScriptEvent::Control { control, value });
+                        },
+                    );
                     if sc.events.len() < sc.events.capacity() {
                         sc.events.push(*e);
                     }
@@ -449,43 +499,63 @@ impl HausSampler {
         let mut k = 0;
         for a in &sc.actions {
             let frame = (a.time.saturating_sub(t0) as usize).min(n.saturating_sub(1)) as u32;
-            let kind = match a.item {
+            let (item, then) = match a.item {
                 script::ScriptAction::NoteOn {
                     id,
                     key,
                     velocity,
                     tune,
+                    volume,
                     pan,
-                    ..
-                } => EventKind::NoteOn {
-                    note_id: id,
-                    key,
-                    velocity,
-                    pan,
-                    fine_pitch: tune * 100.0,
-                },
-                script::ScriptAction::NoteOff { id, key, velocity } => EventKind::NoteOff {
-                    note_id: id,
-                    key,
-                    velocity,
-                },
-                // per-note volume, pan and tune changes, group/zone parameters and control
-                // moves from scripts play from M3b/T2 and T3
-                _ => continue,
+                } => (
+                    ScriptItem::Event(Event {
+                        frame,
+                        kind: EventKind::NoteOn {
+                            note_id: id,
+                            key,
+                            velocity,
+                            pan,
+                            fine_pitch: tune * 100.0,
+                        },
+                    }),
+                    // the note's own volume change, once its voices exist
+                    (volume != 0.0).then_some(ScriptItem::Action(
+                        frame,
+                        script::ScriptAction::Volume {
+                            id,
+                            db: volume,
+                            relative: false,
+                        },
+                    )),
+                ),
+                script::ScriptAction::NoteOff { id, key, velocity } => (
+                    ScriptItem::Event(Event {
+                        frame,
+                        kind: EventKind::NoteOff {
+                            note_id: id,
+                            key,
+                            velocity,
+                        },
+                    }),
+                    None,
+                ),
+                other => (ScriptItem::Action(frame, other), None),
             };
             while k < sc.events.len() && sc.events[k].frame <= frame {
                 if sc.merged.len() < sc.merged.capacity() {
-                    sc.merged.push(sc.events[k]);
+                    sc.merged.push(ScriptItem::Event(sc.events[k]));
                 }
                 k += 1;
             }
-            if sc.merged.len() < sc.merged.capacity() {
-                sc.merged.push(Event { frame, kind });
+            for i in std::iter::once(item).chain(then) {
+                if sc.merged.len() < sc.merged.capacity() {
+                    sc.merged.push(i);
+                }
             }
         }
         while k < sc.events.len() {
             if sc.merged.len() < sc.merged.capacity() {
-                sc.merged.push(sc.events[k]);
+                sc.merged.push(ScriptItem::Event(sc.events[k]));
             }
             k += 1;
         }
@@ -952,6 +1022,7 @@ impl Processor for HausSampler {
         self.scratch = vec![0.0; info.max_frames.max(1)].into_boxed_slice();
         self.chains.activate(self.plan.groups.len(), info);
         self.clear();
+        self.script_activate();
     }
 
     fn process(&mut self, ctx: &ProcessContext, io: &mut ProcessIo<'_, '_>) -> ProcessStatus {
@@ -966,13 +1037,16 @@ impl Processor for HausSampler {
             self.script_events(n, io.events);
             let sc = self.script.as_deref_mut().expect("checked");
             let merged = std::mem::take(&mut sc.merged);
-            for e in &merged {
-                let f = (e.frame as usize).min(n);
+            for item in &merged {
+                let f = (item.frame() as usize).min(n);
                 if f > at {
                     self.render(io.outputs, at, f);
                     at = f;
                 }
-                self.event(e);
+                match item {
+                    ScriptItem::Event(e) => self.event(e),
+                    ScriptItem::Action(_, a) => self.apply_script(*a),
+                }
             }
             if let Some(sc) = self.script.as_deref_mut() {
                 sc.merged = merged;

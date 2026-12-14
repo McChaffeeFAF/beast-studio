@@ -49,6 +49,10 @@ pub struct Controls {
     pub sample_rate: f64,
     /// Per group, the linear gain instrument controls set (M3b; empty = 1 everywhere).
     pub group_gain: Box<[f32]>,
+    /// Per group and per zone, what the instrument's script set (M3b/T3; empty without a
+    /// script).
+    pub script_group: Box<[crate::scripted::ScriptMods]>,
+    pub script_zone: Box<[crate::scripted::ScriptMods]>,
 }
 
 impl Default for Controls {
@@ -61,6 +65,8 @@ impl Default for Controls {
             pan: 0.0,
             sample_rate: 48_000.0,
             group_gain: Box::new([]),
+            script_group: Box::new([]),
+            script_zone: Box::new([]),
         }
     }
 }
@@ -309,7 +315,10 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     if m.volume != 0.0 {
         vol *= 10f32.powf(m.volume / 20.0);
     }
-    let p = (v.note_pan + ctl.pan + m.pan).clamp(-1.0, 1.0);
+    // what the script changed (M3b/T3)
+    let (s_gain, s_pan, s_tune) = crate::scripted::offsets(v, ctl);
+    vol *= s_gain;
+    let p = (v.note_pan + ctl.pan + m.pan + s_pan).clamp(-1.0, 1.0);
     let target = [vol * (1.0 - p).min(1.0), vol * (1.0 + p).min(1.0)];
     if v.age == 0 {
         v.g_now = target;
@@ -327,7 +336,7 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     } else {
         ctl.bend * plan.bend_down
     };
-    let semis = v.glide + bend as f64 + m.pitch as f64 / 100.0;
+    let semis = v.glide + s_tune + bend as f64 + m.pitch as f64 / 100.0;
     v.rate = if semis == 0.0 {
         v.step
     } else {
