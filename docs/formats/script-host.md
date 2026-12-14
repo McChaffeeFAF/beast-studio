@@ -122,9 +122,10 @@ A child note without a duration is released with its parent. A child of a note t
 sounding does not start. Since T3 the sampler plays every action: per-note tune, volume and
 pan (applied from the next 32-frame control period; the incoming note's own changes ride on
 its note-on), group and zone `gain`, `volume`, `pan` and `tune` (offsets over the model's
-values, kept until the instance resets) and control moves. `cutoff`, `resonance`,
-`attack` and `release` are accepted and have no effect until M3b/T2 adds those parameter
-targets. What `init` does (group parameters, controls) survives the play-start reset: it is
+values, kept until the instance resets), a group's `cutoff` and `resonance` (replacing the
+filter's, following sounding notes) and `attack` and `release` (replacing the amplitude
+envelope's, for later notes; since the T2 merge), and control moves. Those four do nothing
+on a zone or, for the filter two, on a group without a filter. What `init` does (group parameters, controls) survives the play-start reset: it is
 delivered with the first input after it (T0 dropped it).
 
 ## 4. Budget

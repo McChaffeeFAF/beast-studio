@@ -17,13 +17,58 @@
 //! either), so tails and effect state do not depend on where blocks start: live output stays
 //! bit-identical to offline.
 
-use ph_node::{ActivateInfo, ProcessContext, ProcessIo, ProcessStatus, Processor};
+use ph_node::{ActivateInfo, Event, ProcessContext, ProcessIo, ProcessStatus, Processor};
 
 /// One slot of a group's chain.
 pub struct GroupFx {
     pub fx: Box<dyn Processor>,
     /// Dry/wet, 0..=1.
     pub mix: f32,
+    /// Parameter events for this block (control bindings, M3b/T2), in frame order.
+    events: Vec<Event>,
+}
+
+/// Room for one block's parameter events per slot before activation sizes it
+/// ([`GroupFx::reserve`]).
+const SLOT_EVENTS: usize = 256;
+
+impl GroupFx {
+    pub fn new(fx: Box<dyn Processor>, mix: f32) -> Self {
+        Self {
+            fx,
+            mix,
+            events: Vec::with_capacity(SLOT_EVENTS),
+        }
+    }
+
+    /// Makes room for `n` events a block (off the audio thread).
+    pub fn reserve(&mut self, n: usize) {
+        let n = n.max(SLOT_EVENTS);
+        if self.events.capacity() < n {
+            self.events.reserve_exact(n - self.events.len());
+        }
+    }
+
+    /// Queues a parameter event for the current block. Real-time: a second value for the
+    /// same parameter at the same frame replaces the first; [`GroupFx::reserve`] sizes the
+    /// queue for every bound parameter moving on each automation step of the largest block,
+    /// so it does not fill. If it ever does (live MIDI moving many controls within one
+    /// block), the last queued value is overwritten rather than allocating.
+    pub fn queue(&mut self, e: Event) {
+        if let ph_node::EventKind::Param { id, .. } = e.kind
+            && let Some(last) = self.events.iter_mut().rev().take_while(|q| q.frame == e.frame).find(
+                |q| matches!(q.kind, ph_node::EventKind::Param { id: other, .. } if other == id),
+            )
+        {
+            *last = e;
+            return;
+        }
+        if self.events.len() < self.events.capacity() {
+            self.events.push(e);
+        } else if let Some(last) = self.events.last_mut() {
+            *last = e;
+        }
+    }
 }
 
 /// Every group's chain and the buffers they run in. Allocated in `activate`.
@@ -81,6 +126,7 @@ impl Chains {
         for chain in self.chains.iter_mut() {
             for slot in chain.iter_mut() {
                 slot.fx.reset();
+                slot.events.clear();
             }
         }
         self.bufs.fill(0.0);
@@ -131,12 +177,13 @@ impl Chains {
                 let mut io = ProcessIo {
                     inputs: &in_ports,
                     outputs: &mut out_ports,
-                    events: &[],
+                    events: &slot.events,
                 };
                 if slot.fx.process(ctx, &mut io) == ProcessStatus::Continue {
                     alive = true;
                 }
             }
+            slot.events.clear();
             let mix = slot.mix.clamp(0.0, 1.0);
             if mix >= 1.0 {
                 gl.copy_from_slice(sl);

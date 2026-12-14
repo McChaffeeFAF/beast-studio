@@ -19,10 +19,16 @@ const HARMONY: &str = "interval=7 delay=100";
 /// One tone instrument (`gen:tone`, root 69) on channel 0, a melody over 4 bars, `script`
 /// as its Luau text (run by the test engine), and `controls` added to it.
 pub(super) fn scripted_song(script: Option<&str>) -> Project {
+    scripted_song_with(script, |_| {})
+}
+
+/// [`scripted_song`] with its one group changed by `group` first.
+pub(super) fn scripted_song_with(script: Option<&str>, group: impl FnOnce(&mut Group)) -> Project {
     let mut e = Edit::new(&Project::empty("scripted"));
     let i = e.add_instrument(HausInstrument::new("Lead")).unwrap();
     let mut g = Group::new("tone");
     g.amp_env.release = 0.05;
+    group(&mut g);
     let g = e.add_group(i, g).unwrap();
     e.add_zone(
         i,
@@ -323,14 +329,14 @@ pub(super) fn controlled(value: f32) -> Project {
     c.value = value;
     c.default = 1.0;
     c.cc = Some(11);
-    c.bindings.push(ControlBinding {
-        target: BindingTarget::Group {
+    c.bindings.push(ControlBinding::new(
+        BindingTarget::Group {
             group: GroupId(0),
             param: BindParam::Gain,
         },
-        from: 0.0,
-        to: 1.0,
-    });
+        0.0,
+        1.0,
+    ));
     e.add_control(InstrumentId(0), c).unwrap();
     e.finish().0
 }

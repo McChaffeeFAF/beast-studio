@@ -7,17 +7,20 @@
 //!   change). A note-on action's `volume` starts the note's voices at that offset.
 //! - **Per group and zone:** `GroupParam` and `ZoneParam` with `gain` (linear), `volume`
 //!   (dB), `pan` and `tune` (semitones) are offsets on top of the model's values, for every
-//!   voice of the group or zone, sounding or new. `cutoff`, `resonance`, `attack` and `release`
-//!   are accepted and have no effect yet: they move the same group parameters as control
-//!   bindings, which arrive with M3b/T2's parameter targets.
+//!   voice of the group or zone, sounding or new. A group's `cutoff` (Hz) and `resonance`
+//!   (dB) replace its filter's (over the saved value and any control binding) and follow
+//!   sounding notes; `attack` and `release` (seconds) replace its amplitude envelope's stage
+//!   for notes that start after the call, like an envelope binding (M3b/T2). Zones have no
+//!   filter or envelope of their own, so those four do nothing on a zone; neither does a
+//!   filter param on a group without a filter.
 //! - **Controls:** a `Control` action moves the control (its bindings follow, as for a moved
 //!   knob). The script is not told about its own moves.
 //! - **Control changed:** a control moved by its parameter (a project edit, automation) or by
 //!   its learned controller is sent to the script as a `Control` event on the one-block path
 //!   (like live input).
 //!
-//! The offsets stay until the instance is rebuilt (`activate`); transport resets do not clear
-//! them, because a script's `on_init` (which may have set them) does not run again.
+//! The offsets stay until the instance resets (stop, seek, play start: [`HausSampler::script_clear`]);
+//! the script then starts afresh and its `on_init` runs again.
 
 use crate::script::{EngineParam, NoteId, ScriptAction};
 use crate::voice::Voice;
@@ -33,6 +36,12 @@ pub struct ScriptMods {
     pub pan: f32,
     /// Semitones.
     pub tune: f32,
+    /// Groups only: filter cutoff (Hz) and resonance (dB), amplitude envelope attack and
+    /// release (seconds); `None` = not set by the script.
+    pub cutoff: Option<f32>,
+    pub resonance: Option<f32>,
+    pub attack: Option<f32>,
+    pub release: Option<f32>,
 }
 
 impl Default for ScriptMods {
@@ -42,6 +51,10 @@ impl Default for ScriptMods {
             db: 0.0,
             pan: 0.0,
             tune: 0.0,
+            cutoff: None,
+            resonance: None,
+            attack: None,
+            release: None,
         }
     }
 }
@@ -53,11 +66,11 @@ impl ScriptMods {
             EngineParam::Volume => self.db = value.clamp(-144.0, 24.0),
             EngineParam::Pan => self.pan = value.clamp(-1.0, 1.0),
             EngineParam::Tune => self.tune = value.clamp(-120.0, 120.0),
-            // M3b/T2's parameter targets
-            EngineParam::Cutoff
-            | EngineParam::Resonance
-            | EngineParam::Attack
-            | EngineParam::Release => {}
+            // the ranges of the matching control bindings (M3b/T2)
+            EngineParam::Cutoff => self.cutoff = Some(value.clamp(10.0, 22_000.0)),
+            EngineParam::Resonance => self.resonance = Some(value.clamp(0.0, 40.0)),
+            EngineParam::Attack => self.attack = Some(value.clamp(0.0, 60.0)),
+            EngineParam::Release => self.release = Some(value.clamp(0.0, 60.0)),
         }
     }
 }
@@ -118,6 +131,7 @@ impl HausSampler {
         }
         if moved {
             self.sync_params();
+            self.apply_fx_now();
         }
         if let Some(sc) = self.script.as_deref_mut() {
             for (t, v) in sc.controls.iter_mut().zip(self.controls.iter()) {

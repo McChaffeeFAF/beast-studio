@@ -1392,14 +1392,11 @@ impl Edit {
         for c in inst.controls.values() {
             let mut c = c.clone();
             for b in &mut c.bindings {
-                match &mut b.target {
-                    BindingTarget::Group { group, .. } => {
-                        *group = *group_ids.get(group).ok_or(ModelError::NoGroup(*group))?;
-                    }
-                    BindingTarget::Zone { zone, .. } => {
-                        *zone = *zone_ids.get(zone).ok_or(ModelError::NoZone(*zone))?;
-                    }
-                    _ => {}
+                if let Some(group) = b.target.group_mut() {
+                    *group = *group_ids.get(group).ok_or(ModelError::NoGroup(*group))?;
+                }
+                if let BindingTarget::Zone { zone, .. } = &mut b.target {
+                    *zone = *zone_ids.get(zone).ok_or(ModelError::NoZone(*zone))?;
                 }
             }
             self.add_control(id, c)?;
@@ -1482,9 +1479,8 @@ impl Edit {
         let zones: Vec<ZoneId> = inst.zones_of(id).map(|z| z.id).collect();
         let scoped = inst.modulation.iter().any(|r| r.group == Some(id));
         self.unbind(instrument, |t| match t {
-            BindingTarget::Group { group, .. } => *group == id,
             BindingTarget::Zone { zone, .. } => zones.contains(zone),
-            _ => false,
+            t => t.group() == Some(id),
         })?;
         for z in zones {
             self.put(ObjectPath::Zone(instrument, z), None)?;

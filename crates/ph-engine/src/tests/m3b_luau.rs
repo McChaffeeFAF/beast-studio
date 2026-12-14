@@ -10,7 +10,7 @@
 
 use super::m3b_scripts::{
     check_live_matches_offline, instrument_edit, note_edit, run_sim_counted, script_without_edits,
-    scripted_song,
+    scripted_song, scripted_song_with,
 };
 use super::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -365,6 +365,79 @@ fn script_actions_change_the_sound() {
             .zip(&plain[0])
             .any(|(a, b)| a.to_bits() != b.to_bits())
     );
+}
+
+/// A group's `cutoff`, `resonance`, `attack` and `release` from a script (M3b/T3, on T2's
+/// parameter targets): the filter follows sounding notes, the envelope stages apply to the
+/// next notes; on a group without a filter the filter params change nothing; live equals
+/// offline.
+#[test]
+fn script_filter_and_envelope_params_change_the_sound() {
+    let frames = SR as usize;
+    let play = script_without_edits();
+    let filtered = |g: &mut Group| {
+        g.filter = Some(Filter {
+            kind: FilterKind::LowPass12,
+            cutoff: 8000.0,
+            resonance: 0.0,
+            key_track: 0.0,
+            env_depth: 0.0,
+        })
+    };
+    let render = |p: &Project| run_offline(p, &play, frames, 256, 1);
+    let rms = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let same = |a: &[Vec<f32>; 2], b: &[Vec<f32>; 2]| {
+        a[0].iter()
+            .zip(&b[0])
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+    // cutoff on a group without a filter: nothing
+    let plain = render(&scripted_song(None));
+    let no_filter = render(&scripted_song(Some(
+        "function on_init() set_group_param(0, 'cutoff', 200) end",
+    )));
+    assert!(same(&plain, &no_filter));
+    // a low cutoff darkens (quieter for a tone well above it), resonance changes it again
+    let open = render(&scripted_song_with(None, filtered));
+    let dark_src = "function on_init() set_group_param(0, 'cutoff', 100) end";
+    let dark = render(&scripted_song_with(Some(dark_src), filtered));
+    assert!(
+        rms(&dark[0]) < 0.5 * rms(&open[0]),
+        "{} {}",
+        rms(&dark[0]),
+        rms(&open[0])
+    );
+    let res = render(&scripted_song_with(
+        Some(
+            "function on_init() set_group_param(0, 'cutoff', 100) set_group_param(0, 'resonance', 24) end",
+        ),
+        filtered,
+    ));
+    assert!(!same(&dark, &res));
+    // from a note callback: the sounding note follows
+    let late = render(&scripted_song_with(
+        Some("function on_note(e) wait(ms(20)) set_group_param(0, 'cutoff', 100) end"),
+        filtered,
+    ));
+    assert!(rms(&late[0]) < rms(&open[0]) && rms(&late[0]) > rms(&dark[0]));
+    // a slow attack: the first 10 ms are much quieter
+    let head = |x: &[Vec<f32>; 2]| rms(&x[0][..480]);
+    let slow = render(&scripted_song(Some(
+        "function on_init() set_group_param(0, 'attack', 0.5) end",
+    )));
+    assert!(
+        head(&slow) < 0.2 * head(&plain),
+        "{} {}",
+        head(&slow),
+        head(&plain)
+    );
+    // a long release: each note rings on under the next, so the render is louder
+    let long = render(&scripted_song(Some(
+        "function on_init() set_group_param(0, 'release', 1.0) end",
+    )));
+    assert!(rms(&long[0]) > rms(&plain[0]));
+    // live equals offline
+    check_live_matches_offline(&scripted_song_with(Some(dark_src), filtered), &play, frames);
 }
 
 /// A control moved by a project edit (its parameter) reaches `on_control`; the script's own

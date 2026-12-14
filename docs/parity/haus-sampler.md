@@ -73,7 +73,7 @@ opcode onto; the importer reports it, and a model change is needed to support it
 | `loop_type` (alternate, backward), `loop_crossfade` | §5.1 | must | `alternate` (ping-pong), `backward` (2026-11-29, M3/T8: forward to the loop end, then the loop region backwards), `loop_crossfade` (seconds to frames) | | | F-SFZ-08 (sound checked); ph-sampler `loop_crossfade_is_continuous_and_loops_turn_and_exit` |
 | `volume`, `amplitude`, `pan`, `width`, `position`, `output` | §6 | must | `volume`, `amplitude`, per-level volumes/amplitudes (summed in dB), `pan`, `output` (0–15) | | `width`, `position` (model gap, reported) | F-SFZ-01, F-SFZ-02 |
 | Velocity curve: `amp_veltrack`, `amp_velcurve_N`, `amp_random`, `amp_keytrack` | §6 | must | `amp_random`, `amp_keytrack` (+ `amp_keycenter`) as modulation routes | `amp_veltrack`, `amp_velcurve_N`: the sampler's own velocity response (reported) | | F-SFZ-03 (sound checked) |
-| CC gain/pan/amplitude modulation with `_curveccN` | §6 | must | `gain_onccN`, `pan_onccN` with `_curveccN` | | `amplitude_onccN` (model gap: no linear-gain route, reported) | F-SFZ-14 (sound checked at controller 0 only) |
+| CC gain/pan/amplitude modulation with `_curveccN` | §6 | must | `gain_onccN`, `pan_onccN` with `_curveccN`; `amplitude_onccN` to the `amplitude` route (M3b/T2) | `amplitude_onccN` = P is read as depth P/100: 1 − P/100 of the level at controller 0, full level at 127 (the spec is silent below 100; reported) | | F-SFZ-14 (sound checked: the amplitude route halves the level at controller 0) |
 | `_smoothccN`, `_stepccN` | §6 | skip | | | reported | `opcodes::leftover` |
 | Crossfades key / velocity / CC with `gain` and `power` curves | §6.1 | must | velocity and CC (0–127) crossfades, both curves | overlapping ranges put in order (reported) | key crossfades (model gap, reported) | F-SFZ-03, F-SFZ-07 (sound checked; 07 with CC 1 starting at 64 from `set_cc1`) |
 | Pitch: keycenter, keytrack, tune, transpose, veltrack, random, bend range | §7 | must | all (keytrack ≠ 100 and veltrack/random as routes; bend range instrument-wide) | regions with different bend ranges share the first (reported) | | F-SFZ-01 |
@@ -184,9 +184,9 @@ the Beast Sampler model has nothing to map onto; the importer reports it.
 | Effects: reverb, delay, chorus, phaser, compressor, stereo, bit crusher | §4 | approx | | built-in `reverb`, `delay` (free times, musical time at 120 BPM), `chorus`, `phaser`, `compressor`, `stereo`, `bitcrush`; peak and shelves → `eq` band 2; reverb and delay `wetLevel` as a send level over the full dry signal (slot mix `w/(1+w)` + an `eq` make-up slot) | | F-DS-10 (sound checked) |
 | Effects: pitch shift, wave folder/shaper, stutter | §4 | skip | | | reported, kept as data | F-DS-10 |
 | Group effect chains | §4 | approx | group chains | the instrument chain runs in every group's insert chain (reported) | | F-DS-10 |
-| UI knobs/menus/buttons → native controls via bindings | §5.1–5.2 | approx | | | model gap: no instrument controls yet; the `<ui>` is kept for M3b and reported | F-DS-11 |
+| UI knobs/menus/buttons → native controls via bindings | §5.1–5.2 | approx | 2026-12-14 (M3b/T2): knobs, sliders, menus and buttons become controls with label, range, default, value and bindings to volume, tunings, pan, envelope stages and filter-effect frequency and resonance; values apply at load | menus and buttons as tables over their options; `AMP_VOLUME` as a gain factor over the saved volume | bindings with no target listed in the report (`ui:binding:<PARAMETER>`) | F-DS-11, F-DS-15 |
 | `<ui>` kept as data | §5.2 | data | `extra["dspreset.ui"]` (keyboard colours included) | | | F-DS-09, F-DS-11 |
-| MIDI CC bindings | §5.3 | must | | `<cc>` bindings to `AMP_VOLUME`, `PAN`, tunings and `FX_FILTER_FREQUENCY` become CC routes added to the stored value (depth from the binding's range; reported) | other parameters kept as data (reported) | F-DS-11 |
+| MIDI CC bindings | §5.3 | must | a `<cc>` whose bindings one UI control also binds with the same translation, or that names a control's `VALUE` by index, becomes that control's learned CC (M3b/T2) | other `<cc>` bindings to `AMP_VOLUME`, `PAN`, tunings and `FX_FILTER_FREQUENCY` become CC routes added to the stored value (depth from the binding's range; reported) | other parameters kept as data (reported) | F-DS-11, F-DS-15 |
 | Keyswitches from `<midi><note>` group-enable bindings | §5.3 | must | 2026-11-05 (articulations; default = the file's enabled set; groups no keyswitch names play always) | keys without `swallowNotes` are silent keyswitches (reported) | other `<note>` bindings kept as data (reported) | F-DS-09 |
 | Modulators: LFO, envelope, midiCC, velocity, random | §5.4 | must | | group LFOs, the envelope as the group's second envelope, CC, velocity and random sources routed to pitch, pan, volume and cutoff; depth from the binding's range × `modAmount`; global LFOs run per voice (reported) | other targets kept as data | F-DS-12 (sound checked) |
 | MPE modulators | §5.4 | skip | | | reported | F-DS-12 |
@@ -240,7 +240,7 @@ What the importers read but the Beast Sampler model does not play yet (M3/T8, 20
 **Playing and triggering:**
 - DecentSampler `previousNotes` and `legatoInterval`: the sample plays without the condition. (CC-triggered regions and the `first` and `legato` triggers play since M3b/T3.)
 - Bend and aftertouch conditions on zones, extended-CC (above 127) conditions, `sustain_sw`, `sustain_cc` and `sustain_lo`, `note_polyphony`, `delay_random`.
-- Key crossfades (SFZ), and `amplitude_onccN` (no linear-gain modulation route).
+- Key crossfades (SFZ). (`amplitude_onccN` plays from M3b/T2.)
 - SF2 velocity substitution, and the default modulators for vibrato depth by pressure and by mod wheel.
 
 **Sound shaping:**

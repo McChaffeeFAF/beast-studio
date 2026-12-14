@@ -84,8 +84,11 @@ Changing the incoming note inside its own `on_note` changes how it starts. Later
 | `set_zone_param(zone, name, value)` | the same for one zone |
 | `set_control(id, value)` | moves an instrument control (its bindings follow). The script is not told about its own move. |
 
-`cutoff`, `resonance`, `attack` and `release` are accepted names too but have **no effect
-in this build** (they wait for M3b/T2's parameter targets); `log` them if you rely on them.
+A group also takes `cutoff` (Hz, 10..22000) and `resonance` (dB, 0..40), which replace its
+filter's values (over the saved ones and any control binding) and follow sounding notes, and
+`attack` and `release` (seconds, 0..60), which replace its amplitude envelope's stages for
+notes that start afterwards. On a group without a filter the filter names do nothing; on a
+zone none of the four does anything (zones have no filter or envelope of their own).
 
 ### Time
 

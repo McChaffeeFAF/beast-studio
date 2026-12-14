@@ -23,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use xml::Element;
 
+mod ui;
+
 /// Bumped whenever the importer changes what it maps.
 pub const DS_IMPORTER_VERSION: u32 = 1;
 
@@ -787,7 +789,7 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
                 inst.extra.insert("dspreset.ui".into(), c.to_xml());
                 notes.kept(
                     "element:ui",
-                    "the UI (knobs, menus, buttons, keyboard colours) is kept as data for M3b; its controls are not shown yet",
+                    "the UI is kept as data for the instrument's skin; its knobs, sliders, menus and buttons are the instrument's controls",
                 );
             }
             "noteSequences" | "arpeggiator" => {
@@ -1055,8 +1057,14 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
         }
     }
     // <midi><cc> bindings: added routes (§5.3)
+    // a <cc> that moves what one UI control moves becomes that control's learned CC
+    // (M3b/T2: `ui::controls_from_ui`), not a route as well
+    let cc_ui = ui::cc_controls(&root);
     if let Some(m) = root.child("midi") {
-        for cc in m.children_named("cc") {
+        for (k, cc) in m.children_named("cc").enumerate() {
+            if cc_ui.contains_key(&k) {
+                continue;
+            }
             let Some(n) = cc
                 .attr("number")
                 .and_then(num)
@@ -1128,6 +1136,7 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
     let mut samples: Vec<(String, PathBuf)> = Vec::new();
     let mut probes: BTreeMap<PathBuf, Result<SampleInfo, String>> = BTreeMap::new();
     let mut zone_files: Vec<PathBuf> = Vec::new();
+    let mut origins: Vec<ui::ZoneOrigin> = Vec::new();
     let mut choke_sets: Vec<BTreeSet<String>> = Vec::new();
 
     for (gi, g) in groups.iter().enumerate() {
@@ -1593,6 +1602,7 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
                 }
             }
             z.volume_db = clampf(vol, -144.0, 24.0) as f32;
+            let bus_fx = fx.len() - gfx.len();
             fx.extend(inst_fx.iter().cloned());
             d.group.effects = fx;
             // group-wide settings
@@ -1633,6 +1643,11 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
                 .collect();
             // the sample, by its path relative to the preset's folder
             zone_files.push(file_path.clone());
+            origins.push(ui::ZoneOrigin {
+                group: gi,
+                group_fx: gfx.len(),
+                bus_fx,
+            });
             let gid = asm.group(&d);
             asm.zone(z, gid);
         }
@@ -1648,6 +1663,18 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
         );
         choke(&mut inst, &choke_sets);
     }
+    // <ui> knobs, sliders, menus and buttons become controls (M3b/T2)
+    let cx = ui::Context {
+        groups: &groups,
+        groups_el,
+        inst_fx: ui::fx_slots(root.child("effects")),
+        group_fx: groups
+            .iter()
+            .map(|g| ui::fx_slots(g.child("effects")))
+            .collect(),
+        origins,
+    };
+    ui::controls_from_ui(&root, &cx, &mut inst, &mut notes);
     // names relative to the folder the samples share
     let mut root_dir: Option<PathBuf> = None;
     for p in &zone_files {

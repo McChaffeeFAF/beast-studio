@@ -255,3 +255,51 @@ fn script_set_is_one_undo_step_for_its_author_and_script_log_reads_it() {
     let log = r.run("sampler.script_log", json!({ "instrument": 0 }));
     assert_eq!(log["script"], Value::Null);
 }
+
+/// M3b/T2: `reset` returns a control to its default; bindings take the new targets, a curve
+/// and a table, and a zone binding to a group-only parameter is refused.
+#[test]
+fn control_reset_and_the_t2_binding_shapes() {
+    let mut r = Rig::new();
+    r.run(
+        "sampler.control_add",
+        json!({ "instrument": 0, "name": "Cut", "kind": "knob", "default": 0.25 }),
+    );
+    r.run(
+        "sampler.control_set",
+        json!({ "instrument": 0, "control": 0, "value": 0.9 }),
+    );
+    let out = r.run(
+        "sampler.control_set",
+        json!({ "instrument": 0, "control": 0, "reset": true }),
+    );
+    assert_eq!(out, json!({ "control": 0, "value": 0.25 }));
+    assert!(
+        r.err(
+            "sampler.control_set",
+            json!({ "instrument": 0, "control": 0, "reset": true, "value": 0.5 })
+        )
+        .contains("not both")
+    );
+    r.run(
+        "sampler.control_bind",
+        json!({ "instrument": 0, "control": 0, "add": [
+            { "target": { "kind": "group", "group": 0, "param": "cutoff" },
+              "from": 200, "to": 8000, "curve": "exponential" },
+            { "target": { "kind": "lfo", "group": 0, "lfo": 0, "param": "rate" },
+              "from": 0.5, "to": 8 },
+            { "target": { "kind": "zone", "zone": 0, "param": "fine" },
+              "from": 0, "to": 0, "points": [[0, -20], [0.5, 0], [1, 20]] } ] }),
+    );
+    let c = r.inst().control(ControlId(0)).unwrap();
+    assert_eq!(c.bindings[0].curve, BindCurve::Exponential);
+    assert_eq!(c.bindings[2].map_normalised(0.25), -10.0);
+    assert!(
+        r.err(
+            "sampler.control_bind",
+            json!({ "instrument": 0, "control": 0, "add": [
+                { "target": { "kind": "zone", "zone": 0, "param": "cutoff" }, "from": 0, "to": 1 } ] })
+        )
+        .contains("zone binding")
+    );
+}

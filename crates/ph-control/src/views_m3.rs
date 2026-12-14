@@ -799,20 +799,61 @@ pub fn controls_view(
         .values()
         .filter(|i| only.is_none_or(|o| o == i.id))
         .map(|i| {
-            let controls: Vec<Value> = i
-                .controls
-                .values()
-                .map(|c| {
-                    json!({
-                        "id": c.id, "name": c.name, "label": c.label, "kind": c.kind,
-                        "min": c.min, "max": c.max, "default": c.default, "value": c.value,
-                        "unit": c.display.unit, "steps": c.display.steps,
-                        "labels": c.display.labels, "cc": c.cc, "bindings": c.bindings,
-                        "param": ph_core::control_param_id(c.id),
-                    })
-                })
-                .collect();
             let channels: Vec<ChannelId> = p.channels_playing(i.id).map(|c| c.id).collect();
+            let controls: Vec<Value> =
+                i.controls
+                    .values()
+                    .map(|c| {
+                        let param = ph_core::control_param_id(c.id);
+                        // automation clips of `ctl.<id>` on a channel playing the instrument,
+                        // and controller lanes of its learned CC (M3b/T2)
+                        let automation: Vec<Value> = p
+                            .clips
+                            .values()
+                            .filter_map(|k| {
+                                let a = k.automation()?;
+                                match &a.target {
+                                    ph_core::ParamPath::ChannelParam(ch, id)
+                                        if *id == param && channels.contains(ch) =>
+                                    {
+                                        Some(json!({ "channel": ch, "clip": k.id,
+                                        "points": a.points.len() }))
+                                    }
+                                    _ => None,
+                                }
+                            })
+                            .collect();
+                        let lanes: Vec<Value> =
+                            c.cc.map(|n| {
+                                p.patterns
+                                    .values()
+                                    .flat_map(|pat| {
+                                        channels.iter().filter_map(move |ch| {
+                                            let pts = pat.cc.get(ch)?.values().filter(|x| {
+                                                x.controller == ph_core::Controller::Cc(n)
+                                            });
+                                            let count = pts.count();
+                                            (count > 0).then(|| {
+                                                json!({ "channel": ch,
+                                            "pattern": pat.id, "controller": n,
+                                            "points": count })
+                                            })
+                                        })
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        json!({
+                            "id": c.id, "name": c.name, "label": c.label, "kind": c.kind,
+                            "min": c.min, "max": c.max, "default": c.default, "value": c.value,
+                            "unit": c.display.unit, "steps": c.display.steps,
+                            "labels": c.display.labels, "cc": c.cc, "bindings": c.bindings,
+                            "param": param,
+                            "automated": !automation.is_empty() || !lanes.is_empty(),
+                            "automation": automation, "lanes": lanes,
+                        })
+                    })
+                    .collect();
             // a script adds one block of latency to live input, once a language runs
             let runs = i
                 .script
