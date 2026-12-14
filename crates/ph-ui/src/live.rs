@@ -221,7 +221,8 @@ fn run(engine: Arc<Engine>, ctx: Context, rx: Receiver<EngineMsg>, live: Arc<Mut
         let record = engine.record_status();
         let recording = engine.is_recording();
         let polls = live.lock().unwrap().polls;
-        let scripts = (polls % SCRIPT_POLL_EVERY == 0)
+        let scripts = polls
+            .is_multiple_of(SCRIPT_POLL_EVERY)
             .then(|| (engine.script_instances(), engine.script_latency_frames()));
         // hold the peak briefly and let it fall ~ 20 dB/s
         let fall = 10f32.powf(-20.0 * dt / 20.0);
