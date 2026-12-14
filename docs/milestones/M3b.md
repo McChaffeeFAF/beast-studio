@@ -36,7 +36,7 @@ A person in the UI, or an agent through MCP alone, can play instruments that are
 
 1. **Determinism.** M3 criterion 5 requires live output bit-identical to the offline render, and DESIGN §8 puts scripts on a non-real-time thread. Both hold under these rules:
    - **One schedule.** A script sees events in one fixed order, with sample-accurate timestamps, and emits events stamped in sample time. Live and offline use the same code and the same order.
-   - **Lookahead for sequenced material.** For notes from the song, the script thread runs ahead of the audio thread by a fixed window, a few blocks. The audio thread consumes already-scripted events, so there is no added latency and the result equals offline.
+   - **Lookahead for sequenced material.** For notes from the song, the script thread runs ahead of the audio thread by a fixed window in frames (T0: 4096), never in blocks, so the result does not depend on the block size. The audio thread consumes already-scripted events, so there is no added latency and the result equals offline.
    - **The budget is counted in interrupt points, not wall time.** Luau's interrupt fires on calls, returns and loop back-edges (T1a), so the count is deterministic with the compiler's optimisation level pinned. The memory cap is the other half of the guard, because a single built-in call can do a lot of work at one interrupt point. A callback that exceeds its budget is stopped at the same point live and offline, logged, and its partial output is dropped, the same way in both.
    - **Randomness is seeded per render,** like round robins in M3.
    - **Timers** (`wait`, KSP `wait()`) are in sample time, not wall-clock time.
@@ -46,7 +46,7 @@ A person in the UI, or an agent through MCP alone, can play instruments that are
    - callbacks: init, note, release, controller, control changed, timer;
    - actions: play a note, ignore an event, change tune, volume or pan of an event or voice, set a group or zone parameter, set a control, and log.
    - The sandbox has no file, OS, network or `require` access, and a memory cap per instrument.
-4. **Native format.** `ui/` and `scripts/` change from reserved to used. The format version goes up by one, with a migration (older files simply have none) and an update to `docs/formats/haus-instrument.md`.
+4. **Native format.** `ui/` and `scripts/` change from reserved to used. The format version goes up by one, with a migration (older files simply have none) and an update to `docs/formats/haus-instrument.md`. Consequence (T0): an M3 build refuses instruments saved by M3b builds.
 5. **Where KSP text comes from.** Importers already keep script text in `HausInstrument::extra` (key `ksp.script`, `ImportNoteKind::Kept`). M3b reads it from there.
    - An importer outside the repository (through the hook) supplies KSP text the same way and gets the KSP layer for free.
    - The public repository has generated KSP fixtures only.
@@ -66,7 +66,7 @@ A person in the UI, or an agent through MCP alone, can play instruments that are
     - DecentSampler `<ui>` bindings mapped to controls, which closes parity row F-DS-11;
     - `amplitude_onccN` and the volume route that controls need (decision 2).
   - **T3 Luau script host:**
-    - a new crate `ph-script`, with a row in the layering check;
+    - the Luau engine inside `ph-script` (T0 created the crate);
     - the script thread, lookahead and instruction budget;
     - `sampler.script_set` and `sampler.script_log`;
     - the script panel (errors and log), and the live-latency readout (decision 5);
