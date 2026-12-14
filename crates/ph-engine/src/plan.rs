@@ -592,6 +592,13 @@ fn instrument_identity(spec: &InstrumentSpec, project: &Project) -> Option<Strin
     }
 }
 
+/// A made instrument node, its warnings, and its script lead (M3b) when scripted.
+pub(crate) type Created = (
+    Box<dyn ph_node::Processor>,
+    Vec<String>,
+    Option<Box<crate::script::Lead>>,
+);
+
 /// Builds a built-in instrument for a channel: the Beast Sampler from the project's
 /// instrument model, everything else through `ph_instruments`. Off the audio thread.
 ///
@@ -609,14 +616,7 @@ pub(crate) fn create_instrument(
     spec: &InstrumentSpec,
     assets: &dyn AssetResolver,
     audio: Option<&mut AudioCtx>,
-) -> Result<
-    (
-        Box<dyn ph_node::Processor>,
-        Vec<String>,
-        Option<Box<crate::script::Lead>>,
-    ),
-    String,
-> {
+) -> Result<Created, String> {
     match spec {
         InstrumentSpec::MultiSampler {
             instrument: Some(id),

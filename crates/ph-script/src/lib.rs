@@ -24,8 +24,8 @@
 //!   block whose actions are not ready is played **unscripted** (its input events as they
 //!   came) and counts a **script underrun** ([`link::ScriptPolicy::Live`]). The simulated
 //!   device waits ([`link::ScriptPolicy::Wait`], like streaming) and offline renders wait
-//!   without limit ([`link::ScriptPolicy::Sync`]), so oracle tests compare equal data and
-//!   assert zero underruns.
+//!   up to 60 s per block ([`link::ScriptPolicy::Sync`]; past that the block counts as an
+//!   underrun), so oracle tests compare equal data and assert zero underruns.
 //! - **Budget.** Each callback has a budget of **interrupt points** counted by the engine
 //!   ([`Ctx::charge`]; for Luau the interrupt hook's firings), never wall time. A callback
 //!   that exceeds it stops at the same point live and offline; its partial output is
