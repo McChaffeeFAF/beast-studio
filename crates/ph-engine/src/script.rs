@@ -64,6 +64,10 @@ pub(crate) struct ScriptCtx {
     pub factory: Option<ScriptFactory>,
     /// The log of each scripted channel's current instance.
     pub logs: Arc<Mutex<BTreeMap<ChannelId, Arc<ScriptLog>>>>,
+    /// How long a block waits for the script thread under the waiting policies before it
+    /// counts an underrun (`None`: 5 s simulated, 60 s offline). Offline, an underrun is a
+    /// render error ([`ScriptCtx::timed_out`]). Tests shorten it.
+    pub wait_limit: Option<std::time::Duration>,
 }
 
 impl ScriptCtx {
@@ -78,7 +82,20 @@ impl ScriptCtx {
             underruns: Arc::new(AtomicU64::new(0)),
             factory: test_factory(),
             logs: Arc::new(Mutex::new(BTreeMap::new())),
+            wait_limit: None,
         }
+    }
+
+    /// Offline only (the `Sync` policy, where a block waits for its script): the error for a
+    /// render in which a script did not answer in time, so the render is never returned with
+    /// unscripted blocks in it (M3b/T3).
+    pub fn timed_out(&self) -> Option<String> {
+        let n = self.underruns.load(std::sync::atomic::Ordering::Relaxed);
+        (self.policy == ScriptPolicy::Sync && n > 0).then(|| {
+            format!(
+                "a script did not answer in time ({n} block(s) waited past the limit); the render is incomplete"
+            )
+        })
     }
 
     /// Lists `channel`'s current script instance (a rebuilt node replaces the old one).
@@ -105,9 +122,21 @@ impl ScriptCtx {
 /// In this crate's tests, scripts run on the Rust test engine
 /// (`ph_sampler::script::testing`): a script whose text it reads (`interval=7 delay=100`)
 /// runs, anything else reports why it cannot. Never in a real build.
+///
+/// With the `luau` feature, text the test engine cannot read goes to the real engine of its
+/// language instead, so Luau scripts run for real in the same tests (M3b/T3).
 #[cfg(test)]
 fn test_factory() -> Option<ScriptFactory> {
-    Some(ph_sampler::script::testing::factory())
+    let harmony = ph_sampler::script::testing::factory();
+    Some(Arc::new(
+        move |language: &str, source: &str| match harmony(language, source) {
+            Ok(e) => Ok(e),
+            Err(_) if ph_sampler::script::runs(language) => {
+                ph_sampler::script::create_engine(language, source)
+            }
+            Err(why) => Err(why),
+        },
+    ))
 }
 
 #[cfg(not(test))]

@@ -29,6 +29,10 @@ assert_no_alloc.workspace = true
 [features]
 # Steinberg ASIO host (GPLv3 build, DESIGN §11). Off by default.
 asio = ["cpal/asio"]
+# Luau scripts run (M3b/T3; forwards `ph-sampler/luau`). Off by default so the Miri and loom
+# jobs (`-p ph-engine`) never build the C++ Luau VM; `ph-control` switches it on, so every
+# front end and a `--workspace` build have it.
+luau = ["ph-sampler/luau"]
 
 [dev-dependencies]
 criterion.workspace = true

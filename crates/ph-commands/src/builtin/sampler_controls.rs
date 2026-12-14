@@ -1,8 +1,8 @@
 //! `sampler.control_*` and `sampler.script_*` (M3b/T0): instrument controls and the
 //! instrument script. Controls and the script are project objects
 //! (`instrument/<i>/control/<c>`, `instrument/<i>/script`), so every edit here is an
-//! ordinary undoable, author-attributed patch set. Scripts do not run before M3b/T3 (Luau)
-//! and M3b/T5 (KSP); `sampler.script_set` stores them and `sampler.script_log` reads what
+//! ordinary undoable, author-attributed patch set. Luau scripts run since M3b/T3; KSP runs from
+//! M3b/T5. `sampler.script_set` stores them and `sampler.script_log` reads what
 //! the engine's script host logged. See `docs/formats/script-host.md`.
 
 use super::util::*;

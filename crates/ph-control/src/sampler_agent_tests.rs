@@ -412,8 +412,8 @@ fn an_agent_routes_a_groups_output_to_an_insert_and_hears_the_difference() {
 }
 
 /// M3b/T0: controls and the script through the agent: `get_state { view: controls }` lists
-/// a control with its automation param and the script; a saved Luau script does not run in
-/// this build, so it adds no latency and `sampler.script_log` reports no running instance.
+/// a control with its automation param and the script. Since M3b/T3 a saved Luau script
+/// runs: it adds one block of live latency and `sampler.script_log` reports its instance.
 #[test]
 fn the_controls_view_and_script_log_report_controls_and_the_script() {
     let dir = tempfile::tempdir().unwrap();
@@ -449,8 +449,8 @@ fn the_controls_view_and_script_log_report_controls_and_the_script() {
     assert_eq!(inst["controls"][0]["param"], "ctl.0", "{v}");
     assert_eq!(inst["controls"][0]["value"], json!(0.8f32), "{v}");
     assert_eq!(inst["script"]["language"], "luau", "{v}");
-    assert_eq!(inst["script"]["runs"], false, "{v}");
-    assert_eq!(inst["latency_frames"], 0, "{v}");
+    assert_eq!(inst["script"]["runs"], true, "{v}");
+    assert_eq!(inst["latency_frames"], 256, "one block: {v}");
     assert_eq!(v["script_underruns"], 0, "{v}");
     let log = call(
         &a,
@@ -459,5 +459,7 @@ fn the_controls_view_and_script_log_report_controls_and_the_script() {
     )
     .value()
     .unwrap();
-    assert_eq!(log["results"][0]["result"]["instances"], json!([]), "{log}");
+    let instances = &log["results"][0]["result"]["instances"];
+    assert_eq!(instances.as_array().map(Vec::len), Some(1), "{log}");
+    assert_eq!(instances[0]["running"], true, "{log}");
 }

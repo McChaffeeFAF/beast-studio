@@ -643,6 +643,10 @@ pub(crate) fn create_instrument(
                             c.underruns.clone(),
                             log.clone(),
                         );
+                        let mut port = port;
+                        if let Some(limit) = c.wait_limit {
+                            port.set_wait_limit(limit);
+                        }
                         p.attach_script(port, factory, lang, &sc.source);
                         lead = Some(Box::new(crate::script::Lead::new(feed, log)));
                     }

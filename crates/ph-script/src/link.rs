@@ -381,6 +381,9 @@ pub struct ScriptPort {
     skip_below: SampleTime,
     live_latency: u64,
     started: bool,
+    /// How long a waiting policy waits for a block (`None`: [`WAIT_LIMIT`] or
+    /// [`SYNC_LIMIT`]).
+    wait_limit: Option<Duration>,
 }
 
 /// Creates the link for one script instance: the sampler's port and the engine's feed.
@@ -441,6 +444,7 @@ fn link_with(
             skip_below: 0,
             live_latency: 256,
             started: false,
+            wait_limit: None,
         },
         ScriptFeed { tx: feed_tx },
     )
@@ -465,6 +469,13 @@ impl ScriptPort {
 
     pub fn live_latency(&self) -> u64 {
         self.live_latency
+    }
+
+    /// How long a [`ScriptPolicy::Wait`] or [`ScriptPolicy::Sync`] block waits for the script
+    /// thread before it counts an underrun (default 5 s and 60 s). Under `Sync` an underrun
+    /// is a timeout, which an offline render reports as an error (M3b/T3). Control thread.
+    pub fn set_wait_limit(&mut self, limit: Duration) {
+        self.wait_limit = Some(limit);
     }
 
     fn send(&mut self, input: Input) -> bool {
@@ -582,11 +593,13 @@ impl ScriptPort {
         self.drain();
         let mut ready = self.ready(end);
         if !ready && self.policy != ScriptPolicy::Live {
-            let limit = if self.policy == ScriptPolicy::Wait {
-                WAIT_LIMIT
-            } else {
-                SYNC_LIMIT
-            };
+            let limit = self
+                .wait_limit
+                .unwrap_or(if self.policy == ScriptPolicy::Wait {
+                    WAIT_LIMIT
+                } else {
+                    SYNC_LIMIT
+                });
             let t0 = Instant::now();
             while !ready && t0.elapsed() < limit {
                 self.thread.wake();

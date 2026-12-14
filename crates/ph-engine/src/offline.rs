@@ -117,6 +117,21 @@ impl Offline {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// `Err` when a script did not answer a block in time (M3b/T3; see
+    /// [`crate::script::ScriptCtx::timed_out`]).
+    pub fn script_check(&self) -> EngineResult<()> {
+        match self.ctl.audio.script.timed_out() {
+            Some(why) => Err(crate::EngineError::Script(why)),
+            None => Ok(()),
+        }
+    }
+
+    /// Tests: the script side (its thread, wait limit and counters).
+    #[cfg(test)]
+    pub fn script_ctx(&mut self) -> &mut crate::script::ScriptCtx {
+        &mut self.ctl.audio.script
+    }
+
     /// Queues a command for the next block.
     pub fn command(&mut self, cmd: Command) {
         let _ = self.cmds.push(cmd);
@@ -253,6 +268,7 @@ pub(crate) fn render_with(
             out[c].extend_from_slice(&tail[c][..keep]);
         }
     }
+    off.script_check()?;
     let [l, r] = out;
     Ok(AudioBuffer {
         sample_rate: s.sample_rate,

@@ -10,6 +10,8 @@ mod automation;
 mod cc_lanes;
 mod m2_oracle;
 mod m3_oracle;
+#[cfg(feature = "luau")]
+mod m3b_luau;
 mod m3b_scripts;
 mod midi;
 mod oracle;

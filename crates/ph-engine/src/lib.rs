@@ -70,6 +70,10 @@ pub enum EngineError {
     Plan(String),
     #[error("asset error: {0}")]
     Asset(String),
+    /// A render a script made incomplete (M3b/T3): offline, a block whose script did not
+    /// answer in time is an error, never a silent unscripted block.
+    #[error("script error: {0}")]
+    Script(String),
     /// A feature whose contract exists but whose implementation is a later M2 track.
     #[error("{feature} is not available until M2/{track}")]
     Unavailable {
