@@ -463,3 +463,220 @@ fn the_controls_view_and_script_log_report_controls_and_the_script() {
     assert_eq!(instances.as_array().map(Vec::len), Some(1), "{log}");
     assert_eq!(instances[0]["running"], true, "{log}");
 }
+
+/// The `channels` of a float WAV the render tool wrote.
+fn read_render(out: &ToolOutput) -> Vec<Vec<f32>> {
+    let v = out.value().unwrap();
+    let path = v["path"].as_str().unwrap_or_else(|| panic!("{v}"));
+    ph_formats::decode::decode_file(Path::new(path))
+        .unwrap()
+        .channels
+}
+
+/// M3b acceptance criterion 1, the Luau half (M3b/T3): an agent loads a generated native
+/// instrument with a Luau script (the strum example), changes one line with
+/// `sampler.script_set`, reads `sampler.script_log`, writes a 16-bar part and renders it.
+/// The oracle is the same part played unscripted with the chord notes the script should add
+/// written out: the two renders are the same, so the script's notes are all there, on time.
+#[test]
+fn an_agent_scripts_a_native_instrument_and_the_render_matches_the_oracle() {
+    use ph_sampler_formats::build::examples::{Example, write_example};
+    let dir = tempfile::tempdir().unwrap();
+    let s = studio(dir.path());
+    let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
+    let folder = write_example(Example::Strum, &dir.path().join("lib")).unwrap();
+    call(&a, "set_tempo", json!({ "bpm": 120.0 }));
+    let loaded = call(
+        &a,
+        "run",
+        json!({ "id": "sampler.load", "params": { "path": folder.to_string_lossy() } }),
+    )
+    .value()
+    .unwrap();
+    let r = &loaded["results"][0]["result"];
+    let (inst, ch) = (r["instrument"].clone(), r["channel"].clone());
+    let log = |a: &Agent| {
+        call(
+            a,
+            "run",
+            json!({ "id": "sampler.script_log", "params": { "instrument": inst } }),
+        )
+        .value()
+        .unwrap()["results"][0]["result"]
+            .clone()
+    };
+    let mut l = Value::Null;
+    wait_for(
+        || {
+            l = log(&a);
+            l["instances"][0]["running"] == true
+        },
+        "the script runs",
+    );
+    assert!(
+        l.to_string().contains("strum: one string every 720 frames"),
+        "{l}"
+    );
+
+    // one line changed: a string every 1000 frames (40 ticks at 120 BPM)
+    let src = Example::Strum
+        .script()
+        .replace("local STRUM = ms(15)", "local STRUM = 1000");
+    assert_ne!(src, Example::Strum.script());
+    call(
+        &a,
+        "run",
+        json!({ "id": "sampler.script_set", "params": { "instrument": inst, "source": src } }),
+    );
+    wait_for(
+        || {
+            l = log(&a);
+            l.to_string().contains("one string every 1000 frames")
+        },
+        "the edited script runs",
+    );
+    assert_eq!(l["instances"][0]["running"], true, "{l}");
+    assert_eq!(l["errors"].as_array().map_or(0, Vec::len), 0, "{l}");
+
+    // a 16-bar part: a root every half bar (I, IV, V, ii in C)
+    let pat = call(&a, "add_pattern", json!({ "name": "Part" }))
+        .value()
+        .unwrap()["results"][0]["result"]["pattern"]
+        .clone();
+    let roots = [48u64, 53, 55, 50];
+    let part: Vec<(u64, u64, u64)> = (0..32)
+        .map(|i| (roots[i as usize % 4], i * 1920, 1800))
+        .collect();
+    let notes = |n: &[(u64, u64, u64)]| -> Vec<Value> {
+        n.iter()
+            .map(|(k, t, l)| json!({ "key": k, "start": t, "length": l, "velocity": 0.75 }))
+            .collect()
+    };
+    call(
+        &a,
+        "add_notes",
+        json!({ "pattern": pat, "channel": ch, "notes": notes(&part) }),
+    );
+    call(
+        &a,
+        "add_clip",
+        json!({ "track": 0, "pattern": pat, "start": 0 }),
+    );
+    let args = |name: &str| json!({ "name": name, "format": "wav", "bit_depth": 32 });
+    let scripted = read_render(&call(&a, "render", args("scripted")));
+
+    // the oracle: no script, the chord written out (third, fifth and octave, 40 ticks apart)
+    call(
+        &a,
+        "run",
+        json!({ "id": "sampler.script_set", "params": { "instrument": inst, "remove": true } }),
+    );
+    let chord: Vec<(u64, u64, u64)> = part
+        .iter()
+        .flat_map(|&(k, t, l)| {
+            [4u64, 7, 12].into_iter().enumerate().map(move |(i, step)| {
+                let at = 40 * (i as u64 + 1);
+                (k + step, t + at, l - at)
+            })
+        })
+        .collect();
+    let roots_only = read_render(&call(&a, "render", args("roots")));
+    call(
+        &a,
+        "add_notes",
+        json!({ "pattern": pat, "channel": ch, "notes": notes(&chord) }),
+    );
+    let oracle = read_render(&call(&a, "render", args("oracle")));
+
+    assert_eq!(scripted[0].len(), oracle[0].len());
+    assert!(scripted[0].len() >= 16 * 2 * 48_000, "16 bars at 120 BPM");
+    let diff = scripted
+        .iter()
+        .zip(&oracle)
+        .flat_map(|(x, y)| x.iter().zip(y).map(|(a, b)| (a - b).abs()))
+        .fold(0f32, f32::max);
+    assert!(
+        diff < 1e-5,
+        "the scripted render differs from the oracle by {diff}"
+    );
+    // and the script's notes are what makes it: without them it is another render
+    let missing = scripted[0]
+        .iter()
+        .zip(&roots_only[0])
+        .map(|(a, b)| (a - b).abs())
+        .fold(0f32, f32::max);
+    assert!(missing > 0.05, "{missing}");
+}
+
+/// The three example instruments load and run without a script error, render the same
+/// twice (humanize draws from the seeded stream) and sound different from the same part
+/// played unscripted.
+#[test]
+fn the_example_instruments_run_and_render_deterministically() {
+    use ph_sampler_formats::build::examples::{Example, write_example};
+    for ex in Example::ALL {
+        let dir = tempfile::tempdir().unwrap();
+        let s = studio(dir.path());
+        let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
+        let folder = write_example(ex, &dir.path().join("lib")).unwrap();
+        call(&a, "set_tempo", json!({ "bpm": 120.0 }));
+        let r = call(
+            &a,
+            "run",
+            json!({ "id": "sampler.load", "params": { "path": folder.to_string_lossy() } }),
+        )
+        .value()
+        .unwrap()["results"][0]["result"]
+            .clone();
+        let pat = call(&a, "add_pattern", json!({ "name": "Part" }))
+            .value()
+            .unwrap()["results"][0]["result"]["pattern"]
+            .clone();
+        // overlapping notes (legato transitions) and short ones (humanize's early releases)
+        let notes: Vec<Value> = (0..16u64)
+            .map(|i| {
+                json!({ "key": 55 + (i * 5) % 12, "start": i * 480,
+                        "length": if i % 4 == 3 { 30 } else { 720 }, "velocity": 0.8 })
+            })
+            .collect();
+        call(
+            &a,
+            "add_notes",
+            json!({ "pattern": pat, "channel": r["channel"], "notes": notes }),
+        );
+        call(
+            &a,
+            "add_clip",
+            json!({ "track": 0, "pattern": pat, "start": 0 }),
+        );
+        let args = |name: &str| json!({ "name": name, "format": "wav", "bit_depth": 32 });
+        let one = read_render(&call(&a, "render", args("one")));
+        let two = read_render(&call(&a, "render", args("two")));
+        assert_eq!(one, two, "{}: deterministic", ex.name());
+        let l = call(
+            &a,
+            "run",
+            json!({ "id": "sampler.script_log", "params": { "instrument": r["instrument"] } }),
+        )
+        .value()
+        .unwrap()["results"][0]["result"]
+            .clone();
+        assert!(!l.to_string().contains("error"), "{}: {l}", ex.name());
+        call(
+            &a,
+            "run",
+            json!({ "id": "sampler.script_set", "params": { "instrument": r["instrument"], "remove": true } }),
+        );
+        let plain = read_render(&call(&a, "render", args("plain")));
+        let d = one[0]
+            .iter()
+            .zip(&plain[0])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        assert!(
+            d > 0.01,
+            "{}: the script changes the sound ({d})",
+            ex.name()
+        );
+    }
+}

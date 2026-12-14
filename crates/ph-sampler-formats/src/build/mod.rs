@@ -2,6 +2,7 @@
 //! byte-level builders of the binary formats, written from our own specs, used by the
 //! fixture tests, the fuzz seeds and the command tests. Nothing here reads a real library.
 
+pub mod examples;
 pub mod exs;
 pub mod phtxt;
 pub mod sf2;
