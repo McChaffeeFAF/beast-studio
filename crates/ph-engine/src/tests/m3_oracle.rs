@@ -461,7 +461,7 @@ fn a_starved_sampler_stream_is_silence_and_never_allocates() {
     };
     let p = e.finish().0;
     let mut audio = crate::player::AudioCtx::new(crate::stream::StreamPolicy::Live);
-    let (mut node, w) =
+    let (mut node, w, _) =
         crate::plan::create_instrument(&p, &spec, &SlowAssets, Some(&mut audio)).unwrap();
     assert!(w.is_empty(), "{w:?}");
     node.activate(&ph_node::ActivateInfo {

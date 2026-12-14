@@ -77,6 +77,9 @@ pub struct ScriptOut {
 #[derive(Default)]
 pub struct ScriptLog {
     inner: Mutex<LogInner>,
+    /// The script runs (false before it is made, when it could not be made, or after its
+    /// memory cap stopped it).
+    running: AtomicBool,
 }
 
 #[derive(Default)]
@@ -108,6 +111,11 @@ impl ScriptLog {
     pub fn snapshot(&self) -> (Vec<LogLine>, u64) {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         (g.lines.iter().cloned().collect(), g.total)
+    }
+
+    /// True while the script runs.
+    pub fn running(&self) -> bool {
+        self.running.load(Relaxed)
     }
 
     pub fn clear(&self) {
@@ -160,6 +168,7 @@ impl Worker {
             Err(why) => ScriptHost::failed(spec.config, &why),
         };
         self.log.push(host.take_log());
+        self.log.running.store(host.running(), Relaxed);
         self.covered.store(host.covered(), Release);
         Some(host)
     }
@@ -202,6 +211,7 @@ impl Worker {
         let log = host.take_log();
         if !log.is_empty() {
             self.log.push(log);
+            self.log.running.store(host.running(), Relaxed);
         }
     }
 }
@@ -370,24 +380,24 @@ pub struct ScriptPort {
     /// Actions stamped before this were played unscripted (an underrun) and are dropped.
     skip_below: SampleTime,
     live_latency: u64,
+    started: bool,
 }
 
-/// Creates the link for one script instance: the sampler's port and the engine's feed. The
-/// engine is made from `spec` on the script thread, which logs its init (or why it cannot
-/// run) to `log`. Control thread.
+/// Creates the link for one script instance: the sampler's port and the engine's feed.
+/// Nothing runs until [`ScriptPort::start`] hands over the [`ScriptSpec`] (at activation,
+/// when the sample rate and seed are known); the engine is then made on the script thread,
+/// which logs its init (or why it cannot run) to `log`. Control thread.
 pub fn link(
-    spec: ScriptSpec,
     thread: &ScriptThread,
     policy: ScriptPolicy,
     underruns: Arc<AtomicU64>,
     log: Arc<ScriptLog>,
 ) -> (ScriptPort, ScriptFeed) {
-    link_with(spec, thread, policy, underruns, log, LINK_CAPACITY)
+    link_with(thread, policy, underruns, log, LINK_CAPACITY)
 }
 
 /// [`link`] with a chosen out-ring capacity (tests squeeze it).
 fn link_with(
-    spec: ScriptSpec,
     thread: &ScriptThread,
     policy: ScriptPolicy,
     underruns: Arc<AtomicU64>,
@@ -398,7 +408,7 @@ fn link_with(
     let (out_tx, out_rx) = RingBuffer::new(out_capacity);
     let (feed_tx, feed_rx) = RingBuffer::new(LINK_CAPACITY);
     let worker = Arc::new(Worker {
-        spec: Mutex::new(Some(spec)),
+        spec: Mutex::new(None),
         io: Mutex::new(WorkerIo {
             rx: in_rx,
             tx: out_tx,
@@ -430,12 +440,24 @@ fn link_with(
             horizon: 0,
             skip_below: 0,
             live_latency: 256,
+            started: false,
         },
         ScriptFeed { tx: feed_tx },
     )
 }
 
 impl ScriptPort {
+    /// Hands the script to the script thread, which makes its engine there. Once; later
+    /// calls (a re-activation) are ignored, so an instance never gets two engines. Control
+    /// thread.
+    pub fn start(&mut self, spec: ScriptSpec) {
+        if !self.started {
+            self.started = true;
+            *self.worker.spec.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec);
+            self.thread.wake();
+        }
+    }
+
     /// The live-input latency in frames: one block (`max_frames`). Set at activation.
     pub fn set_live_latency(&mut self, frames: u64) {
         self.live_latency = frames;
@@ -663,13 +685,8 @@ mod tests {
         let thread = ScriptThread::new();
         let under = Arc::new(AtomicU64::new(0));
         let log = ScriptLog::new();
-        let (mut port, mut feed) = link(
-            host(),
-            &thread,
-            ScriptPolicy::Wait,
-            under.clone(),
-            log.clone(),
-        );
+        let (mut port, mut feed) = link(&thread, ScriptPolicy::Wait, under.clone(), log.clone());
+        port.start(host());
         feed.reset(0);
         feed.event(10, on(1, 60));
         feed.horizon(LOOKAHEAD_FRAMES + 256);
@@ -690,13 +707,13 @@ mod tests {
         for _ in 0..20 {
             let thread = ScriptThread::new();
             let (mut port, mut feed) = link_with(
-                host(),
                 &thread,
                 ScriptPolicy::Sync,
                 Arc::new(AtomicU64::new(0)),
                 ScriptLog::new(),
                 4,
             );
+            port.start(host());
             feed.reset(0);
             for k in 0..12u32 {
                 feed.event(k as u64, on(k + 1, 40 + k as u8));
@@ -717,12 +734,12 @@ mod tests {
         let mut spec = host();
         spec.factory = Arc::new(|_: &str, _: &str| Err("no luau yet".to_string()));
         let (mut port, mut feed) = link(
-            spec,
             &thread,
             ScriptPolicy::Sync,
             Arc::new(AtomicU64::new(0)),
             log.clone(),
         );
+        port.start(spec);
         feed.reset(0);
         feed.event(10, on(1, 60));
         feed.horizon(LOOKAHEAD_FRAMES + 256);
@@ -740,13 +757,9 @@ mod tests {
         let thread = ScriptThread::new();
         thread.set_paused(true);
         let under = Arc::new(AtomicU64::new(0));
-        let (mut port, mut feed) = link(
-            host(),
-            &thread,
-            ScriptPolicy::Live,
-            under.clone(),
-            ScriptLog::new(),
-        );
+        let (mut port, mut feed) =
+            link(&thread, ScriptPolicy::Live, under.clone(), ScriptLog::new());
+        port.start(host());
         feed.reset(0);
         feed.event(10, on(1, 60));
         feed.horizon(LOOKAHEAD_FRAMES + 256);

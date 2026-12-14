@@ -47,6 +47,8 @@ pub struct Controls {
     pub volume: f32,
     pub pan: f32,
     pub sample_rate: f64,
+    /// Per group, the linear gain instrument controls set (M3b; empty = 1 everywhere).
+    pub group_gain: Box<[f32]>,
 }
 
 impl Default for Controls {
@@ -58,6 +60,7 @@ impl Default for Controls {
             volume: 1.0,
             pan: 0.0,
             sample_rate: 48_000.0,
+            group_gain: Box::new([]),
         }
     }
 }
@@ -297,6 +300,9 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     }
     // gain: levels, the volume parameter, crossfades, modulation; then pan
     let mut vol = v.level * ctl.volume * v.vel_xfade;
+    if let Some(g) = ctl.group_gain.get(v.group) {
+        vol *= *g;
+    }
     if z.cc_crossfade {
         vol *= crossfade_gain(&z.crossfades, v.velocity, &ctl.cc, Some(false));
     }

@@ -161,6 +161,9 @@ pub(crate) struct ChannelState {
     /// Voice-limit parameter and its value before overload shedding lowered it.
     pub poly: Option<ParamId>,
     pub poly_saved: Option<f64>,
+    /// A scripted instrument's lead (M3b): its sequenced notes go to the script, not to
+    /// `events`. `None` for every unscripted channel.
+    pub lead: Option<Box<crate::script::Lead>>,
 }
 
 /// One extra output port of a multi-out channel instrument.
@@ -566,7 +569,20 @@ fn instrument_identity(spec: &InstrumentSpec, project: &Project) -> Option<Strin
             use std::hash::{Hash, Hasher};
             let inst = project.instruments.get(id)?;
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            serde_json::to_string(inst).ok()?.hash(&mut h);
+            // a control's value is a parameter (`ctl.<id>`) and a script's persistent values
+            // are its own state: moving either must not rebuild the node
+            if inst.controls.is_empty() && inst.script.is_none() {
+                serde_json::to_string(inst).ok()?.hash(&mut h);
+            } else {
+                let mut x = inst.clone();
+                for c in x.controls.values_mut() {
+                    c.value = 0.0;
+                }
+                if let Some(s) = &mut x.script {
+                    s.persistent.clear();
+                }
+                serde_json::to_string(&x).ok()?.hash(&mut h);
+            }
             for z in inst.zones.values() {
                 inst.sample_reference(project, &z.sample).hash(&mut h);
             }
@@ -584,24 +600,58 @@ fn instrument_identity(spec: &InstrumentSpec, project: &Project) -> Option<Strin
 /// only) it reads just the heads and plays nothing past them. Its groups' effect chains are
 /// built here from the built-in effects (`ph-sampler` cannot depend on `ph-effects`: see
 /// `ph_sampler::effects`).
+///
+/// A scripted instrument (M3b) whose language runs is linked to the script thread when
+/// `audio` is given: the returned [`crate::script::Lead`] feeds it. Otherwise it plays
+/// unscripted, with a warning.
 pub(crate) fn create_instrument(
     project: &Project,
     spec: &InstrumentSpec,
     assets: &dyn AssetResolver,
     audio: Option<&mut AudioCtx>,
-) -> Result<(Box<dyn ph_node::Processor>, Vec<String>), String> {
+) -> Result<
+    (
+        Box<dyn ph_node::Processor>,
+        Vec<String>,
+        Option<Box<crate::script::Lead>>,
+    ),
+    String,
+> {
     match spec {
         InstrumentSpec::MultiSampler {
             instrument: Some(id),
             params,
             ..
         } => {
-            let (mut p, mut warnings) = match audio {
+            let mut audio = audio;
+            let (mut p, mut warnings) = match audio.as_deref_mut() {
                 Some(a) => ph_sampler::create_streamed(project, *id, assets, &mut |s, v| {
                     Some(a.sampler_cache(s, v) as Arc<dyn ph_sampler::StreamSource>)
                 })?,
                 None => ph_sampler::create_streamed(project, *id, assets, &mut |_, _| None)?,
             };
+            let mut lead = None;
+            if let Some(sc) = project.instruments.get(id).and_then(|i| i.script.as_ref()) {
+                let lang = sc.language.name();
+                let ctx = audio.as_deref().map(|a| &a.script);
+                match ctx.and_then(|c| c.factory_for(lang).map(|f| (c, f))) {
+                    Some((c, factory)) => {
+                        let log = ph_sampler::script::link::ScriptLog::new();
+                        let (port, feed) = ph_sampler::script::link::link(
+                            &c.thread,
+                            c.policy,
+                            c.underruns.clone(),
+                            log.clone(),
+                        );
+                        p.attach_script(port, factory, lang, &sc.source);
+                        lead = Some(Box::new(crate::script::Lead::new(feed, log)));
+                    }
+                    None if ctx.is_none() && ph_sampler::script::runs(lang) => {}
+                    None => warnings.push(format!(
+                        "its {lang} script does not run in this build yet; it plays unscripted"
+                    )),
+                }
+            }
             let chains: Vec<(usize, Vec<ph_core::GroupEffect>)> = p
                 .plan()
                 .groups
@@ -633,16 +683,16 @@ pub(crate) fn create_instrument(
                     .ok_or_else(|| format!("{} has no parameter `{key}`", ph_sampler::ID))?;
                 ph_node::Processor::set_param(&mut p, pid, *value);
             }
-            Ok((Box::new(p), warnings))
+            Ok((Box::new(p), warnings, lead))
         }
         InstrumentSpec::MultiSampler { .. } => {
             Err("this Beast Sampler channel has no instrument (load or import one)".into())
         }
-        other => ph_instruments::create(other, assets).map(|p| (p, Vec::new())),
+        other => ph_instruments::create(other, assets).map(|p| (p, Vec::new(), None)),
     }
 }
 
-fn instrument_params(spec: &InstrumentSpec) -> BTreeMap<String, f64> {
+fn instrument_params(spec: &InstrumentSpec, project: &Project) -> BTreeMap<String, f64> {
     match spec {
         InstrumentSpec::Sampler {
             root_key, params, ..
@@ -652,7 +702,19 @@ fn instrument_params(spec: &InstrumentSpec) -> BTreeMap<String, f64> {
             p
         }
         InstrumentSpec::Synth { params, .. } => params.clone(),
-        InstrumentSpec::MultiSampler { params, .. } => params.clone(),
+        InstrumentSpec::MultiSampler {
+            params, instrument, ..
+        } => {
+            // control values (M3b) are parameters `ctl.<id>`; a channel's own value wins
+            let mut p = params.clone();
+            if let Some(inst) = instrument.and_then(|i| project.instruments.get(&i)) {
+                for c in inst.controls.values() {
+                    p.entry(ph_core::control_param_id(c.id))
+                        .or_insert(c.value as f64);
+                }
+            }
+            p
+        }
         InstrumentSpec::Plugin { params, .. } => params.clone(),
     }
 }
@@ -787,6 +849,7 @@ fn new_channel_state(proc: Option<Box<dyn Processor>>, n: usize, gain: [f32; 2])
         micros: 0.0,
         poly,
         poly_saved: None,
+        lead: None,
     }
 }
 
@@ -1009,7 +1072,7 @@ pub(crate) fn compile(
             Key::Channel(ci) => {
                 let ch = chans[*ci];
                 let identity = instrument_identity(&ch.instrument, project);
-                let ps = instrument_params(&ch.instrument);
+                let ps = instrument_params(&ch.instrument, project);
                 let muted = ch.muted || (!solo.is_empty() && !solo.contains(&ch.id));
                 let gain = channel_gain(ch.volume, ch.pan, muted);
                 let choke = match &ch.instrument {
@@ -1042,6 +1105,7 @@ pub(crate) fn compile(
                     }
                     (None, Some(desc))
                 } else {
+                    let mut lead = None;
                     let proc = match instrument_plugin(&ch.instrument) {
                         Some((format, id, state_ref)) => {
                             let slot = PluginSlot::Channel(ch.id);
@@ -1064,14 +1128,20 @@ pub(crate) fn compile(
                         None => {
                             create_instrument(project, &ch.instrument, assets, Some(&mut *audio))
                                 .ok()
-                                .map(|(mut p, _)| {
+                                .map(|(mut p, _, l)| {
                                     p.activate(&info(seed(1, ch.id.0 as u64, 0)));
+                                    lead = l;
                                     p
                                 })
                         }
                     };
                     let desc = proc.as_ref().map(|p| Arc::new(p.descriptor().clone()));
-                    (Some(Box::new(new_channel_state(proc, n, gain))), desc)
+                    let mut state = new_channel_state(proc, n, gain);
+                    if let Some(l) = lead.take() {
+                        audio.script.register(ch.id, l.log.clone());
+                        state.lead = Some(l);
+                    }
+                    (Some(Box::new(state)), desc)
                 };
                 let extra_ports = desc.as_ref().filter(|d| d.id == ph_sampler::ID).map(|d| {
                     d.audio_outputs

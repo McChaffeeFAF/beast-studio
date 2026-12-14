@@ -1049,3 +1049,63 @@ mod tests {
         );
     }
 }
+
+/// `get_state { view: controls }` (M3b): each Beast Sampler instrument's controls (the
+/// automation param of each is `ctl.<id>` on the channels that play it) and its script, with
+/// the live-input latency a scripted instrument adds and the engine's script underruns.
+pub fn controls_view(
+    p: &Project,
+    args: &Value,
+    script_underruns: u64,
+    block_frames: u32,
+) -> Result<Value, String> {
+    let only = match args.get("instrument") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(InstrumentId(
+            v.as_u64()
+                .ok_or("args.instrument is an instrument id (a number)")? as u32,
+        )),
+    };
+    if let Some(i) = only {
+        p.instrument(i).map_err(|e| e.to_string())?;
+    }
+    let list: Vec<Value> = p
+        .instruments
+        .values()
+        .filter(|i| only.is_none_or(|o| o == i.id))
+        .map(|i| {
+            let controls: Vec<Value> = i
+                .controls
+                .values()
+                .map(|c| {
+                    json!({
+                        "id": c.id, "name": c.name, "label": c.label, "kind": c.kind,
+                        "min": c.min, "max": c.max, "default": c.default, "value": c.value,
+                        "unit": c.display.unit, "steps": c.display.steps,
+                        "labels": c.display.labels, "cc": c.cc, "bindings": c.bindings,
+                        "param": ph_core::control_param_id(c.id),
+                    })
+                })
+                .collect();
+            let channels: Vec<ChannelId> = p.channels_playing(i.id).map(|c| c.id).collect();
+            // a script adds one block of latency to live input, once a language runs
+            let runs = i
+                .script
+                .as_ref()
+                .is_some_and(|s| ph_engine::script_language_runs(s.language.name()));
+            json!({
+                "instrument": i.id,
+                "name": i.name,
+                "channels": channels,
+                "controls": controls,
+                "script": i.script.as_ref().map(|s| json!({
+                    "language": s.language, "file": s.file, "bytes": s.source.len(),
+                    "runs": runs,
+                })),
+                "ui_files": i.ui,
+                "latency_frames": if runs { block_frames } else { 0 },
+            })
+        })
+        .collect();
+    Ok(json!({ "instruments": list, "script_underruns": script_underruns }))
+}

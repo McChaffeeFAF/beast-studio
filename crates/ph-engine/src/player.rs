@@ -695,6 +695,8 @@ pub(crate) struct AudioCtx {
     pub underruns: Arc<AtomicU64>,
     sources: HashMap<String, Resolved>,
     onsets: HashMap<String, Arc<Vec<u64>>>,
+    /// Scripted instruments (M3b): the script thread and its counters.
+    pub script: crate::script::ScriptCtx,
 }
 
 impl AudioCtx {
@@ -705,6 +707,7 @@ impl AudioCtx {
             underruns: Arc::new(AtomicU64::new(0)),
             sources: HashMap::new(),
             onsets: HashMap::new(),
+            script: crate::script::ScriptCtx::new(policy),
         }
     }
 

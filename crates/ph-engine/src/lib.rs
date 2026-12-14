@@ -38,6 +38,7 @@ pub mod record;
 mod rt;
 mod runtime;
 mod sched;
+mod script;
 mod stats;
 mod stream;
 pub use stream::sim_wait_nanos;
@@ -178,6 +179,24 @@ pub struct EngineStats {
     /// Audio-clip disk reads that were not ready in time (silence was played), since the
     /// engine started (M2/T1). Stays 0 while streaming keeps up.
     pub underruns: u64,
+    /// Blocks a scripted instrument played unscripted because its script was not ready in
+    /// time (M3b), since the engine started. Stays 0 while the script thread keeps up.
+    pub script_underruns: u64,
+}
+
+/// True when scripts in `language` (`luau`, `ksp`) run in this build (M3b: none yet).
+pub fn script_language_runs(language: &str) -> bool {
+    ph_sampler::script::runs(language)
+}
+
+/// One scripted channel's script instance (M3b): its log and whether it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptInstance {
+    pub channel: ph_core::ChannelId,
+    pub running: bool,
+    /// Kept lines, oldest first, and how many were ever written.
+    pub lines: Vec<ph_sampler::script::LogLine>,
+    pub total: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -592,8 +611,40 @@ impl Engine {
             shedding: sh.shedding.load(Relaxed),
             warnings,
             underruns: g.ctl.audio.underruns.load(Relaxed),
+            script_underruns: g.ctl.audio.script.underruns.load(Relaxed),
         }
     }
+
+    /// The script instances of scripted channels (M3b), by channel.
+    pub fn script_instances(&self) -> Vec<ScriptInstance> {
+        let g = self.lock();
+        let logs = g
+            .ctl
+            .audio
+            .script
+            .logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        logs.iter()
+            .filter(|(_, l)| Arc::strong_count(l) > 1)
+            .map(|(c, l)| {
+                let (lines, total) = l.snapshot();
+                ScriptInstance {
+                    channel: *c,
+                    running: l.running(),
+                    lines,
+                    total,
+                }
+            })
+            .collect()
+    }
+
+    /// Frames live input to a scripted instrument is heard late (one block, M3b).
+    pub fn script_latency_frames(&self) -> u32 {
+        let g = self.lock();
+        ph_sampler::script::live_latency_frames(true, g.ctl.settings.max_frames as u32)
+    }
+
 
     /// Peak since the previous call and the latest RMS, per insert (index = insert number).
     pub fn meters(&self) -> Meters {
@@ -1035,7 +1086,7 @@ pub fn project_warnings_with(
                 "channel {:?} (id {}): {e}; it will play silence",
                 ch.name, ch.id.0
             )),
-            Ok((_, warnings)) => out.extend(
+            Ok((_, warnings, _)) => out.extend(
                 warnings
                     .into_iter()
                     .map(|w| format!("channel {:?} (id {}): {w}", ch.name, ch.id.0)),

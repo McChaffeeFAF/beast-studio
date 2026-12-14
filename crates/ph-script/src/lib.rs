@@ -91,6 +91,13 @@ pub(crate) fn splitmix64(state: &mut u64) -> u64 {
 /// language`). The test engine in [`testing`] is not one of them.
 pub const LANGUAGES: &[&str] = &["luau", "ksp"];
 
+/// True when scripts in `language` run in this build. **T0:** none do; a host then plays
+/// the instrument unscripted without linking it to the script thread at all.
+pub fn runs(language: &str) -> bool {
+    let _ = language;
+    false
+}
+
 /// The engine for a saved script, in this build. **T0:** no language runs yet (Luau is
 /// M3b/T3, KSP M3b/T5), so every script is reported and the instrument plays unscripted.
 pub fn create_engine(language: &str, _source: &str) -> Result<Box<dyn ScriptEngine>, String> {

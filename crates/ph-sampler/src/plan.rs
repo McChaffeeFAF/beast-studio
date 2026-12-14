@@ -108,6 +108,15 @@ impl PlanRoute {
     }
 }
 
+/// An instrument control as the sampler plays it (M3b/T0: its group `gain` bindings; the
+/// other binding kinds arrive with M3b/T2).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanControl {
+    pub control: ph_core::Control,
+    /// (group index, gain at the control's min, gain at its max).
+    pub group_gain: Vec<(usize, f32, f32)>,
+}
+
 /// An articulation switch.
 #[derive(Clone, Debug)]
 pub struct PlanArticulation {
@@ -117,6 +126,8 @@ pub struct PlanArticulation {
 /// The compiled instrument.
 #[derive(Clone, Debug)]
 pub struct Plan {
+    /// The instrument's controls (M3b): parameters `ctl.<id>` of the node.
+    pub controls: Vec<PlanControl>,
     pub zones: Vec<PlanZone>,
     pub groups: Vec<PlanGroup>,
     pub articulations: Vec<PlanArticulation>,
@@ -284,6 +295,27 @@ impl Plan {
                 keyswitch[key as usize] = Some(i as u8);
             }
         }
+        let controls: Vec<PlanControl> = inst
+            .controls
+            .values()
+            .map(|c| PlanControl {
+                control: c.clone(),
+                group_gain: c
+                    .bindings
+                    .iter()
+                    .filter_map(|b| match b.target {
+                        ph_core::BindingTarget::Group {
+                            group,
+                            param: ph_core::BindParam::Gain,
+                        } => groups
+                            .iter()
+                            .position(|g| g.id == group)
+                            .map(|gi| (gi, b.from, b.to)),
+                        _ => None,
+                    })
+                    .collect(),
+            })
+            .collect();
         let s = &inst.settings;
         Plan {
             zones,
@@ -324,6 +356,7 @@ impl Plan {
             release,
             lookup,
             keyswitch,
+            controls,
         }
     }
 

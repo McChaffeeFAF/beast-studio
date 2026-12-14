@@ -33,7 +33,7 @@
 use crate::engine::{Budget, Ctx, Current, Notes, Pending, ScriptEngine, ScriptError};
 use crate::types::*;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 /// What the host consumes. `Copy`: it crosses threads through a preallocated queue.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -76,6 +76,8 @@ pub struct ScriptHost {
     notes: Notes,
     pending: Pending,
     log: Vec<LogLine>,
+    /// Incoming notes the script ignored, so their releases are ignored too.
+    ignored_ons: HashSet<NoteId>,
     /// Actions the init callback made, delivered with the first input.
     init_out: Vec<Stamped<ScriptAction>>,
     overruns: u64,
@@ -99,6 +101,7 @@ impl ScriptHost {
             },
             pending: Pending::default(),
             log: Vec::new(),
+            ignored_ons: HashSet::new(),
             init_out: Vec::new(),
             overruns: 0,
         };
@@ -186,6 +189,7 @@ impl ScriptHost {
                 self.queue.clear();
                 self.timers.clear();
                 self.notes.sounding.clear();
+                self.ignored_ons.clear();
                 self.init_out.clear();
                 self.rng = self.cfg.seed;
                 self.next_note = 0;
@@ -374,7 +378,9 @@ impl ScriptHost {
                     volume: 0.0,
                     ignored: false,
                 });
-                if !c.ignored {
+                if c.ignored {
+                    self.ignored_ons.insert(id);
+                } else {
                     self.notes.sounding.insert(id, (key, None));
                     out.push(Stamped {
                         time,
@@ -389,9 +395,20 @@ impl ScriptHost {
                     });
                 }
             }
-            Some(ScriptEvent::NoteOff { id, key, .. }) if !current.is_some_and(|c| c.ignored) => {
-                let key = self.notes.sounding.get(&id).map_or(key, |s| s.0);
-                self.release(time, id, key, out);
+            Some(ScriptEvent::NoteOff { id, key, velocity })
+                if !current.is_some_and(|c| c.ignored) =>
+            {
+                if self.notes.sounding.contains_key(&id) {
+                    let key = self.notes.sounding[&id].0;
+                    self.release(time, id, key, out);
+                } else if !self.ignored_ons.remove(&id) {
+                    // a note the script never saw start (it began before a reset, such as a
+                    // held preview key when play starts): its release plays as it came
+                    out.push(Stamped {
+                        time,
+                        item: ScriptAction::NoteOff { id, key, velocity },
+                    });
+                }
             }
             _ => {}
         }

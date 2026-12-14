@@ -622,6 +622,8 @@ impl Runtime {
     // ------------------------------------------------------------------ events
 
     fn schedule_events(&mut self, a: i64, b: i64) {
+        // a scripted channel's lead wraps where the transport will (M3b)
+        let looping = self.loop_samples();
         let plan: &Plan = &self.plan;
         let nch = plan.n_channels;
         let playing = self.tr.playing;
@@ -650,6 +652,9 @@ impl Runtime {
             if st.all_off {
                 st.all_off = false;
                 push_event(st, 0, EventKind::AllNotesOff);
+                if let Some(l) = st.lead.as_deref_mut() {
+                    l.all_off();
+                }
             }
             if st.release_all {
                 st.release_all = false;
@@ -702,10 +707,13 @@ impl Runtime {
             }
             st.preview_mod.clear();
             let stream = stream_of(i);
-            if resync {
+            if let Some(l) = st.lead.as_deref_mut() {
+                // a scripted instrument: its sequenced notes go to the script, ahead
+                l.chunk(stream, a, (b - a) as u64, playing, resync, looping, end);
+            } else if resync {
                 st.cursor = stream.partition_point(|e| e.start < a);
             }
-            if playing {
+            if playing && st.lead.is_none() {
                 while st.cursor < stream.len() && stream[st.cursor].start < b {
                     let e = stream[st.cursor];
                     st.cursor += 1;
