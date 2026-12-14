@@ -1,0 +1,30 @@
+[package]
+name = "luau-spike"
+description = "M3b/T1a throwaway spike: can Beast Studio embed Luau through mlua? (never merged)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["luau"]
+# Off only to measure the binary size the dependency adds (`size-probe` built both ways).
+luau = ["dep:mlua"]
+
+[dependencies]
+# `luau` builds the vendored Luau VM and compiler (luau0-src) with the cc crate; no `send`.
+mlua = { version = "0.12.3", features = ["luau"], optional = true }
+
+[[bin]]
+name = "size-probe"
+path = "src/bin/size_probe.rs"
+
+[[bin]]
+name = "luau-cost"
+path = "src/bin/luau_cost.rs"
+required-features = ["luau"]
+
+[dev-dependencies]
+tempfile.workspace = true
