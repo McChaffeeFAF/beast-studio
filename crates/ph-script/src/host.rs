@@ -306,6 +306,7 @@ impl ScriptHost {
                 tune,
                 volume: 0.0,
                 ignored: false,
+                groups: ALL_GROUPS,
             }),
             Some(ScriptEvent::NoteOff { id, key, velocity }) => Some(Current {
                 id,
@@ -315,6 +316,7 @@ impl ScriptHost {
                 tune: 0.0,
                 volume: 0.0,
                 ignored: false,
+                groups: ALL_GROUPS,
             }),
             _ => None,
         };
@@ -410,20 +412,23 @@ impl ScriptHost {
                     tune,
                     volume: 0.0,
                     ignored: false,
+                    groups: ALL_GROUPS,
                 });
                 if c.ignored {
                     self.ignored_ons.insert(id);
                 } else {
-                    self.notes.sounding.insert(id, (key, None));
+                    // the key the callback left it on (KSP `change_note`)
+                    self.notes.sounding.insert(id, (c.key, None));
                     out.push(Stamped {
                         time,
                         item: ScriptAction::NoteOn {
                             id,
-                            key,
+                            key: c.key,
                             velocity: c.velocity,
                             tune: c.tune,
                             volume: c.volume,
                             pan: c.pan,
+                            groups: c.groups,
                         },
                     });
                 }

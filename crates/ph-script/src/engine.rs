@@ -121,6 +121,20 @@ pub trait ScriptEngine {
     fn stopped(&self) -> Option<String> {
         None
     }
+
+    /// The instrument the script runs in (M3b/T5), given by the host once, before **init**,
+    /// when the sampler supplied it. Default: ignored.
+    fn set_instrument(&mut self, info: &InstrumentInfo) {
+        let _ = info;
+    }
+
+    /// The script's persistent values when they changed since the last call (M3b/T5: KSP
+    /// `make_persistent`), checked by the host after every callback. The control side writes
+    /// them back into the instrument model (`InstrumentScript.persistent`); never the audio
+    /// thread. Default: none.
+    fn take_persistent(&mut self) -> Option<Vec<(String, PersistentValue)>> {
+        None
+    }
 }
 
 /// Makes the engine for a script: `(language, source)` to an engine, or the reason it cannot
@@ -140,6 +154,8 @@ pub(crate) struct Current {
     pub tune: f32,
     pub volume: f32,
     pub ignored: bool,
+    /// The groups that may play it ([`ALL_GROUPS`] unless the script narrowed them).
+    pub groups: u64,
 }
 
 /// The note bookkeeping a callback reads (committed state of the host).
@@ -264,6 +280,7 @@ impl Ctx<'_> {
                 tune: 0.0,
                 volume: 0.0,
                 pan: 0.0,
+                groups: ALL_GROUPS,
             },
         });
         self.pending
@@ -329,6 +346,38 @@ impl Ctx<'_> {
             semitones,
             relative,
         });
+    }
+
+    /// Changes the key of the note being handled, before it plays (KSP `change_note`). False
+    /// (and nothing changes) when `id` is not that note.
+    pub fn change_note(&mut self, id: NoteId, key: u8) -> bool {
+        match self.current.as_deref_mut() {
+            Some(c) if c.id == id => {
+                c.key = key.min(127);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Changes the velocity (0..=1) of the note being handled, before it plays (KSP
+    /// `change_velo`). False when `id` is not that note.
+    pub fn change_velocity(&mut self, id: NoteId, velocity: f32) -> bool {
+        match self.current.as_deref_mut() {
+            Some(c) if c.id == id => {
+                c.velocity = velocity.clamp(0.0, 1.0);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sets which groups may play the note being handled ([`ScriptAction::NoteOn::groups`];
+    /// KSP `allow_group`/`disallow_group`). No effect outside a note callback.
+    pub fn set_groups(&mut self, groups: u64) {
+        if let Some(c) = self.current.as_deref_mut() {
+            c.groups = groups;
+        }
     }
 
     /// Changes a note's volume (dB), as [`Ctx::change_tune`].

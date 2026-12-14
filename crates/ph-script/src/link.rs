@@ -668,6 +668,7 @@ impl ScriptPort {
                         tune,
                         volume: 0.0,
                         pan,
+                        groups: ALL_GROUPS,
                     },
                     ScriptEvent::NoteOff { id, key, velocity } => {
                         ScriptAction::NoteOff { id, key, velocity }
