@@ -462,7 +462,7 @@ pub struct Zone {
     /// A controller-triggered zone (M3b; SFZ `on_loccN`/`on_hiccN`, DecentSampler
     /// `onLoCCN`/`onHiCCN`): the zone starts when the controller moves into `lo..=hi`, not on
     /// a note; it plays at its root key with the last note velocity (or full velocity when no
-    /// note was played). **Engine: M3b/T3** (until then such a zone never sounds).
+    /// note was played). Played since M3b/T3, as a one-shot that ignores the zone's loop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cc_trigger: Option<CcTrigger>,
 }
@@ -495,11 +495,11 @@ pub enum ZoneTrigger {
     Attack,
     /// On note-off (release samples), with the note's velocity.
     Release,
-    /// On note-on, only when no other key is held (M3b; SFZ `trig=first`).
-    /// **Engine: M3b/T3** (until then it plays like `attack`).
+    /// On note-on, only when no other key is held (M3b; SFZ `trig=first`; played since
+    /// M3b/T3).
     First,
-    /// On note-on, only while another key is held (M3b; SFZ `trig=legato`).
-    /// **Engine: M3b/T3** (until then it plays like `attack`).
+    /// On note-on, only while another key is held (M3b; SFZ `trig=legato`; played since
+    /// M3b/T3).
     Legato,
 }
 

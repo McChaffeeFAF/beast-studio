@@ -42,6 +42,11 @@ pub struct PlanZone {
     pub crossfades: Vec<Crossfade>,
     /// True when a crossfade follows a controller (its gain moves while the note plays).
     pub cc_crossfade: bool,
+    /// The zone's trigger: `attack`, `release`, or the note conditions `first` (no other key
+    /// held) and `legato` (another key held), M3b/T3.
+    pub trigger: ZoneTrigger,
+    /// Started by a controller instead of a note (M3b/T3; see [`Plan::cc_zones`]).
+    pub cc_trigger: Option<ph_core::CcTrigger>,
 }
 
 /// A zone loop, clamped to the zone: `start..end` inside `zone.start..zone.end`, at least two
@@ -148,6 +153,8 @@ pub struct Plan {
     /// True when a route reads [`ModSource::Random`] or an LFO is random (a note then draws
     /// one value from the node's RNG).
     pub uses_random: bool,
+    /// Zones a controller starts (M3b/T3): indices into [`Plan::zones`].
+    pub cc_zones: Vec<u32>,
     /// `attack[key]` / `release[key]`: a range of `lookup` holding zone indices.
     attack: Vec<Range<u32>>,
     release: Vec<Range<u32>>,
@@ -208,6 +215,8 @@ impl Plan {
                         .crossfades
                         .iter()
                         .any(|c| matches!(c.source, CrossfadeSource::Cc { .. })),
+                    trigger: z.trigger,
+                    cc_trigger: z.cc_trigger.clone(),
                 })
             })
             .collect();
@@ -267,8 +276,8 @@ impl Plan {
                 .map(|key| {
                     let from = lookup.len() as u32;
                     for z in inst.zones.values() {
-                        // `first` and `legato` play like `attack` until M3b/T3;
-                        // controller-triggered zones never start on a note
+                        // `first` and `legato` are attack zones with a condition (checked when
+                        // the note starts); controller-triggered zones never start on a note
                         let t = match z.trigger {
                             ZoneTrigger::First | ZoneTrigger::Legato => ZoneTrigger::Attack,
                             t => t,
@@ -316,6 +325,12 @@ impl Plan {
                     .collect(),
             })
             .collect();
+        let cc_zones = zones
+            .iter()
+            .enumerate()
+            .filter(|(_, z)| z.cc_trigger.is_some())
+            .map(|(i, _)| i as u32)
+            .collect();
         let s = &inst.settings;
         Plan {
             zones,
@@ -352,6 +367,7 @@ impl Plan {
                     .groups
                     .values()
                     .any(|g| g.lfos.iter().any(|l| l.shape == ph_core::LfoShape::Random)),
+            cc_zones,
             attack,
             release,
             lookup,
@@ -389,9 +405,8 @@ impl Plan {
 }
 
 /// Warnings for model fields the engine does not play yet (M3b/T0 interim behaviour): the
-/// `amplitude` route (M3b/T2), the `first`/`legato` triggers (play as `attack` until M3b/T3),
-/// controller-triggered zones (silent until M3b/T3), and control bindings other than a group
-/// `gain` (M3b/T2).
+/// `amplitude` route (M3b/T2) and control bindings other than a group `gain` (M3b/T2). The
+/// `first`/`legato` triggers and controller-triggered zones play since M3b/T3.
 pub fn interim_warnings(inst: &HausInstrument) -> Vec<String> {
     let mut w = Vec::new();
     let amp = inst
@@ -402,26 +417,6 @@ pub fn interim_warnings(inst: &HausInstrument) -> Vec<String> {
     if amp > 0 {
         w.push(format!(
             "Beast Sampler: {amp} amplitude route(s) are not played yet (M3b/T2)"
-        ));
-    }
-    let legato = inst
-        .zones
-        .values()
-        .filter(|z| matches!(z.trigger, ZoneTrigger::First | ZoneTrigger::Legato))
-        .count();
-    if legato > 0 {
-        w.push(format!(
-            "Beast Sampler: {legato} zone(s) with a first/legato trigger play as attack zones for now (M3b/T3)"
-        ));
-    }
-    let cc = inst
-        .zones
-        .values()
-        .filter(|z| z.cc_trigger.is_some())
-        .count();
-    if cc > 0 {
-        w.push(format!(
-            "Beast Sampler: {cc} controller-triggered zone(s) stay silent for now (M3b/T3)"
         ));
     }
     let other = inst

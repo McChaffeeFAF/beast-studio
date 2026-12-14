@@ -1322,10 +1322,8 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
             match lv.get("trigger").unwrap_or("attack") {
                 "release" => z.trigger = ZoneTrigger::Release,
                 "attack" | "continuous" => {}
-                t @ ("first" | "legato") => notes.approx(
-                    format!("trigger:{t}"),
-                    "played on every note-on (the sampler has no first/legato triggers yet)",
-                ),
+                "first" => z.trigger = ZoneTrigger::First,
+                "legato" => z.trigger = ZoneTrigger::Legato,
                 t => notes.unknown(format!("trigger:{t}")),
             }
             if let Some(r) = lv.get("releaseTriggerDecay") {
@@ -1350,8 +1348,9 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
                     notes.skip(format!("sample:{attr}"), "the sampler has no conditions on the previous note yet; the sample plays without it");
                 }
             }
-            // controller conditions: loCCN/hiCCN; onLoCCN/onHiCCN (CC-triggered) skipped
+            // controller conditions: loCCN/hiCCN; triggers: onLoCCN/onHiCCN (M3b/T3)
             let mut cc_ns = BTreeSet::new();
+            let mut on_ns = BTreeSet::new();
             for e in [groups_el, *g, s] {
                 for (k, _) in &e.attrs {
                     for p in ["loCC", "hiCC"] {
@@ -1363,12 +1362,39 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
                             cc_ns.insert(n);
                         }
                     }
-                    if k.starts_with("onLoCC") || k.starts_with("onHiCC") {
-                        notes.skip(
+                    for p in ["onLoCC", "onHiCC"] {
+                        if let Some(n) = k.strip_prefix(p).and_then(|n| n.parse::<u32>().ok()) {
+                            on_ns.insert(n);
+                        }
+                    }
+                }
+            }
+            if let Some(&n) = on_ns.first() {
+                if n > 127 {
+                    notes.skip(
+                        "sample:onLoCC",
+                        "a trigger on a controller above 127 is not supported; the sample plays on notes",
+                    );
+                } else {
+                    let lo = lv
+                        .num(&format!("onLoCC{n}"))
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 127.0);
+                    let hi = lv
+                        .num(&format!("onHiCC{n}"))
+                        .unwrap_or(127.0)
+                        .clamp(0.0, 127.0);
+                    if on_ns.len() > 1 {
+                        notes.approx(
                             "sample:onLoCC",
-                            "controller-triggered samples are not supported yet",
+                            "a sample triggered by several controllers is triggered by the first only",
                         );
                     }
+                    z.cc_trigger = Some(CcTrigger {
+                        controller: n as u8,
+                        lo: (lo.min(hi) / 127.0) as f32,
+                        hi: (hi.max(lo) / 127.0) as f32,
+                    });
                 }
             }
             for n in cc_ns {

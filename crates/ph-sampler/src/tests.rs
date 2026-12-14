@@ -1371,3 +1371,139 @@ fn mono_and_legato_return_to_the_held_key() {
         .collect();
     assert_eq!(keys, vec![72]);
 }
+
+/// `first` zones play only when no other key is held, `legato` zones only when one is
+/// (M3b/T3, SFZ §4.2 / DecentSampler §3.5); `attack` zones always.
+#[test]
+fn first_and_legato_zones_follow_the_held_keys() {
+    let mut att = zone(0, (0, 127), 60);
+    att.one_shot = false;
+    let mut first = att.clone();
+    first.trigger = ZoneTrigger::First;
+    let mut leg = att.clone();
+    leg.trigger = ZoneTrigger::Legato;
+    let mut s = build(
+        vec![Group::new("g")],
+        vec![
+            (att, data(48_000, 0.125)),
+            (first, data(48_000, 0.25)),
+            (leg, data(48_000, 0.5)),
+        ],
+        |_| {},
+    );
+    // 60 alone; 62 while 60 is held; 60 released, 62 still held, 64; all released, 65
+    let ev = [
+        on(0, 1, 60, 1.0),
+        on(1000, 2, 60, 1.0), // the same key again: not "another key"
+        on(2000, 3, 62, 1.0),
+        off(3000, 1, 60),
+        off(3000, 2, 60),
+        on(4000, 4, 64, 1.0),
+        off(5000, 3, 62),
+        off(5000, 4, 64),
+        on(10_000, 5, 65, 1.0),
+    ];
+    let out = render(&mut s, &ev, 12_000, 256, 1);
+    let at = |f: usize| out[0][f];
+    assert_eq!(at(500), 0.125 + 0.25, "a first note: attack and first");
+    assert!(
+        (at(1500) - 2.0 * (0.125 + 0.25)).abs() < 1e-6,
+        "{}",
+        at(1500)
+    );
+    // 62 over 60: attack + legato on top of the two sounding notes
+    assert!(
+        (at(2500) - (2.0 * 0.375 + 0.125 + 0.5)).abs() < 1e-6,
+        "{}",
+        at(2500)
+    );
+    // 64 while 62 is held (60 released, its voices fading or gone): legato again
+    let s64 = at(4500) - at(3900);
+    assert!((s64 - (0.125 + 0.5)).abs() < 1e-3, "{s64}");
+    // later, alone: first again
+    let s65 = at(11_000);
+    assert!((s65 - (0.125 + 0.25)).abs() < 1e-3, "{s65}");
+}
+
+/// A controller-triggered zone starts when its controller moves into the range from
+/// outside it, plays once (no loop, no note releases it) and never starts from a note.
+#[test]
+fn controller_triggered_zones_start_on_entering_the_range() {
+    let mut note = zone(0, (60, 60), 60);
+    note.one_shot = false;
+    let mut pedal = zone(0, (0, 127), 60);
+    pedal.one_shot = false;
+    pedal.looping = Some(ZoneLoop {
+        mode: LoopMode::Forward,
+        start: 10,
+        end: 90,
+        crossfade: 0,
+        on_release: LoopRelease::Continue,
+    });
+    pedal.cc_trigger = Some(CcTrigger {
+        controller: 64,
+        lo: 0.5,
+        hi: 1.0,
+    });
+    let mut s = build(
+        vec![Group::new("g")],
+        vec![(note, data(48_000, 0.125)), (pedal, data(100, 0.5))],
+        |_| {},
+    );
+    let ev = [
+        on(0, 1, 60, 1.0), // the pedal plays at this note's velocity
+        cc(1000, 64, 0.7), // enters: plays
+        cc(1050, 64, 0.9), // stays inside: nothing
+        cc(2000, 64, 0.1), // leaves
+        cc(3000, 64, 0.6), // enters again: plays
+        cc(4000, 1, 0.9),  // another controller: nothing
+    ];
+    let out = render(&mut s, &ev, 5000, 128, 1);
+    assert_eq!(
+        out[0][500], 0.125,
+        "the note alone: the pedal zone is not on key 60"
+    );
+    assert_eq!(out[0][1020], 0.125 + 0.5);
+    assert_eq!(
+        out[0][1080],
+        0.125 + 0.5,
+        "one voice: moving inside does not restart"
+    );
+    assert_eq!(
+        out[0][1200], 0.125,
+        "it ends after its 100 frames, its loop ignored"
+    );
+    assert_eq!(out[0][3050], 0.125 + 0.5);
+    assert_eq!(out[0][4050], 0.125);
+    // a block-size-independent oracle: the same at 1 and 4096
+    let mut a = build(
+        vec![Group::new("g")],
+        vec![
+            (zone(0, (0, 0), 0), data(100, 0.0)),
+            (s_pedal(), data(100, 0.5)),
+        ],
+        |_| {},
+    );
+    let mut b = build(
+        vec![Group::new("g")],
+        vec![
+            (zone(0, (0, 0), 0), data(100, 0.0)),
+            (s_pedal(), data(100, 0.5)),
+        ],
+        |_| {},
+    );
+    assert_eq!(
+        render(&mut a, &ev, 5000, 1, 1),
+        render(&mut b, &ev, 5000, 4096, 1)
+    );
+}
+
+fn s_pedal() -> Zone {
+    let mut z = zone(0, (0, 127), 60);
+    z.cc_trigger = Some(CcTrigger {
+        controller: 64,
+        lo: 0.5,
+        hi: 1.0,
+    });
+    z
+}

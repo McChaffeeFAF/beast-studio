@@ -245,8 +245,10 @@ fn fixtures() -> Vec<Fixture> {
                     r2.release_decay_db
                 );
                 assert_eq!(zone_of(i, "cont.wav").trigger, ZoneTrigger::Attack);
-                has_note(i, "trigger:first");
-                has_note(i, "trigger:legato");
+                assert_eq!(zone_of(i, "first.wav").trigger, ZoneTrigger::First);
+                assert_eq!(zone_of(i, "leg.wav").trigger, ZoneTrigger::Legato);
+                lacks_note(i, "trigger:first");
+                lacks_note(i, "trigger:legato");
                 has_note(i, "sample:previousNotes");
                 has_note(i, "sample:legatoInterval");
             },
@@ -277,7 +279,13 @@ fn fixtures() -> Vec<Fixture> {
                     zone_of(i, "half.wav").cc_conditions.is_empty(),
                     "both ends must be set"
                 );
-                has_note(i, "sample:onLoCC");
+                let t = zone_of(i, "pedal.wav")
+                    .cc_trigger
+                    .clone()
+                    .expect("a CC trigger");
+                assert_eq!(t.controller, 64);
+                assert!(close(t.lo, 64.0 / 127.0) && close(t.hi, 1.0));
+                lacks_note(i, "sample:onLoCC");
             },
         },
         Fixture {

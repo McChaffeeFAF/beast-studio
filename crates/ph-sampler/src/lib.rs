@@ -44,6 +44,7 @@ pub mod plan;
 pub mod render;
 pub mod samples;
 pub mod scripted;
+mod triggers;
 pub mod voice;
 
 /// The script host (M3b): re-exported so the engine reaches it through the sampler.
@@ -221,6 +222,8 @@ pub struct HausSampler {
     /// Per key: (velocity, frame it started, note id) while held, for release triggers and
     /// for a mono or legato group's return to a key still down.
     held: [Option<(f32, u64, u32)>; 128],
+    /// The last note's velocity, for controller-triggered zones (M3b/T3; 1 before any note).
+    last_velocity: f32,
     /// Frames since the last reset.
     clock: u64,
     /// Per group, the round-robin position of the note being triggered (`u32::MAX` = not
@@ -297,6 +300,7 @@ impl HausSampler {
             sinc: None,
             ctl: Controls::default(),
             held: [None; 128],
+            last_velocity: 1.0,
             clock: 0,
             rr_pos: vec![u32::MAX; groups].into_boxed_slice(),
             cut: vec![false; groups].into_boxed_slice(),
@@ -584,6 +588,7 @@ impl HausSampler {
         self.rng.reset();
         self.reset_controllers();
         self.held = [None; 128];
+        self.last_velocity = 1.0;
         self.articulation = self.plan.default_articulation;
         self.clock = 0;
         self.chains.reset();
@@ -602,7 +607,44 @@ impl HausSampler {
         held_seconds: f64,
         mono_only: bool,
     ) {
+        if trigger == ZoneTrigger::Attack {
+            self.last_velocity = velocity;
+        }
+        self.start_zones(
+            None,
+            note_id,
+            key,
+            velocity,
+            pan,
+            fine,
+            trigger,
+            held_seconds,
+            mono_only,
+        );
+    }
+
+    /// [`Self::start_note`], or with `cc_zone` the one controller-triggered zone (M3b/T3).
+    /// Real-time.
+    #[allow(clippy::too_many_arguments)]
+    fn start_zones(
+        &mut self,
+        cc_zone: Option<u32>,
+        note_id: u32,
+        key: u8,
+        velocity: f32,
+        pan: f32,
+        fine: f32,
+        trigger: ZoneTrigger,
+        held_seconds: f64,
+        mono_only: bool,
+    ) {
         let vel7 = midi_velocity(velocity);
+        // the `first` and `legato` conditions (M3b/T3): is a key other than this one down?
+        let others_held = self
+            .held
+            .iter()
+            .enumerate()
+            .any(|(k, h)| k != key as usize && h.is_some());
         self.rr_pos.fill(u32::MAX);
         self.cut.fill(false);
         self.glided.fill(false);
@@ -614,9 +656,24 @@ impl HausSampler {
         } else {
             0.0
         };
-        for &zi in plan.zones_for(key, trigger) {
+        let one = cc_zone.map(|z| [z]);
+        let zones: &[u32] = match &one {
+            Some(z) => z,
+            None => plan.zones_for(key, trigger),
+        };
+        for &zi in zones {
             let z = &plan.zones[zi as usize];
             if vel7 < z.vel_lo || vel7 > z.vel_hi || !plan.group_plays(z.group, self.articulation) {
+                continue;
+            }
+            if cc_zone.is_none()
+                && trigger == ZoneTrigger::Attack
+                && match z.trigger {
+                    ZoneTrigger::First => others_held,
+                    ZoneTrigger::Legato => !others_held,
+                    _ => false,
+                }
+            {
                 continue;
             }
             if !z
@@ -872,7 +929,12 @@ impl HausSampler {
             EventKind::Param { id, value } => self.set_param(id, value),
             EventKind::Cc { controller, value } => {
                 let c = controller as usize & 127;
+                let before = self.ctl.cc[c];
                 self.ctl.cc[c] = value;
+                // controller-triggered zones (M3b/T3)
+                if !self.plan.cc_zones.is_empty() {
+                    self.cc_triggers(controller, before, value);
+                }
                 for i in 0..self.plan.controls.len() {
                     let k = &self.plan.controls[i].control;
                     if k.cc == Some(controller) {

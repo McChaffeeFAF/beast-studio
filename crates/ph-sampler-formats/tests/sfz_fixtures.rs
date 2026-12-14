@@ -304,8 +304,9 @@ fn fixtures() -> Vec<Fixture> {
                     (ZoneTrigger::Release, 10.0, true)
                 );
                 assert_eq!(zone(i, "att.wav").trigger, ZoneTrigger::Attack);
-                has_note(i, "opcode:trigger=first");
-                has_note(i, "opcode:trigger=legato");
+                assert_eq!(zone(i, "first.wav").trigger, ZoneTrigger::First);
+                assert_eq!(zone(i, "leg.wav").trigger, ZoneTrigger::Legato);
+                assert!(!notes(i).iter().any(|n| n.starts_with("opcode:trigger=")));
             },
         },
         Fixture {
@@ -753,6 +754,29 @@ fn fixtures() -> Vec<Fixture> {
                 assert_eq!(i.instrument.groups[&z(62).group].effects.len(), 1);
                 has_note(i, "effect:lofi");
                 has_note(i, "effect:reverb");
+            },
+        },
+        Fixture {
+            id: "F-SFZ-18",
+            sfz: "<region> sample=note.wav key=60
+                  <region> sample=pedal.wav lokey=-1 hikey=-1 pitch_keycenter=60 on_locc64=64 on_hicc64=127
+                  <region> sample=two.wav key=62 on_locc1=100 on_locc2=0 on_hicc2=10
+                  <region> sample=hd.wav lokey=-1 on_lohdcc64=0.5
+",
+            texts: vec![],
+            samples: vec![s("note.wav"), s("pedal.wav"), s("two.wav"), s("hd.wav")],
+            phrase: vec![(60, 0, 4, 0.8), (62, 6, 2, 0.8)],
+            check: |i| {
+                let t = zone(i, "pedal.wav").cc_trigger.clone().expect("a CC trigger");
+                assert_eq!(t.controller, 64);
+                assert!((t.lo - 64.0 / 127.0).abs() < 1e-6 && t.hi == 1.0);
+                assert_eq!(zone(i, "pedal.wav").keys, KeyRange::ALL);
+                let two = zone(i, "two.wav").cc_trigger.clone().expect("a CC trigger");
+                assert_eq!((two.controller, two.hi), (1, 1.0));
+                assert!(zone(i, "note.wav").cc_trigger.is_none());
+                assert_eq!(zones(i).len(), 3, "the high-definition trigger is skipped");
+                has_note(i, "opcode:on_loccN");
+                has_note(i, "opcode:on_lohdccN");
             },
         },
         Fixture {

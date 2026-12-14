@@ -716,7 +716,7 @@ which region played). Each fixture renders to a reference.
 | F-SFZ-02 hierarchy | `<global>` `<master>` `<group>` `<region>` with overrides at each level, two `<master>` blocks | inheritance and resets (3.2) |
 | F-SFZ-03 velocity | 3 velocity layers, `amp_veltrack`, `amp_velcurve_N`, `xfin_/xfout_lovel` | velocity mapping and crossfades |
 | F-SFZ-04 round robin | `seq_length=3` siblings; a second set using `lorand`/`hirand` | sequence counter, seeded random |
-| F-SFZ-05 triggers | attack + `trigger=release` with `rt_decay`, plus `first`/`legato` regions | triggers |
+| F-SFZ-05 triggers | attack + `trigger=release` with `rt_decay`, plus `first`/`legato` regions (played since M3b/T3) | triggers |
 | F-SFZ-06 keyswitch | two articulations via `sw_lokey`/`sw_hikey`/`sw_last`/`sw_default`/`sw_label`, one `sw_down`, one `sw_previous` | keyswitches (acceptance test articulations) |
 | F-SFZ-07 cc | `loccN`/`hiccN` layers; `xfin_loccN`/`xfout_loccN` on CC1 with `xf_cccurve=gain` and `power`; `set_cc1` | CC conditions and dynamics crossfade |
 | F-SFZ-08 loops | WAV with `smpl` loop and no `loop_mode`; explicit `loop_sustain`, `loop_continuous`, `loop_type=alternate`, `loop_crossfade`, `one_shot`, `direction=reverse` | loops |
@@ -729,3 +729,4 @@ which region played). Each fixture renders to a reference.
 | F-SFZ-15 syntax | CRLF, tabs, block comments, `sample` with spaces and backslashes, case-mismatched sample path, opcode alias names, unknown opcodes, out-of-range values | lexer, aliases, report |
 | F-SFZ-16 effects | `<effect>` reverb and delay, `effect1=` | kept as data, approximated |
 | F-SFZ-17 acceptance | velocity layers, round robins, release triggers, two keyswitched articulations (M3 criterion 1) | end-to-end |
+| F-SFZ-18 controller triggers | `on_locc64`/`on_hicc64` with `lokey=-1`, a region on two controllers (first only, reported), `on_lohdccN` (skipped) — M3b/T3 | controller triggers |
