@@ -1,0 +1,350 @@
+//! `sampler.control_*` and `sampler.script_*` (M3b/T0): instrument controls and the
+//! instrument script. Controls and the script are project objects
+//! (`instrument/<i>/control/<c>`, `instrument/<i>/script`), so every edit here is an
+//! ordinary undoable, author-attributed patch set. Scripts do not run before M3b/T3 (Luau)
+//! and M3b/T5 (KSP); `sampler.script_set` stores them and `sampler.script_log` reads what
+//! the engine's script host logged. See `docs/formats/script-host.md`.
+
+use super::util::*;
+use crate::*;
+use ph_core::*;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+pub fn register(r: &mut Registry) {
+    r.register(typed(
+        "sampler.control_add",
+        "Add a control (knob, slider, menu, button, switch or label) to a Beast Sampler instrument.",
+        Scope::Compose,
+        MUTATES,
+        control_add,
+    ));
+    r.register(typed(
+        "sampler.control_set",
+        "Move a sampler instrument control to a value, or change how it is defined.",
+        Scope::Compose,
+        MUTATES,
+        control_set,
+    ));
+    r.register(typed(
+        "sampler.control_bind",
+        "Bind a sampler instrument control to group, zone or instrument parameters or script variables.",
+        Scope::Compose,
+        MUTATES,
+        control_bind,
+    ));
+    r.register(typed(
+        "sampler.control_remove",
+        "Remove a control from a Beast Sampler instrument.",
+        Scope::Compose,
+        MUTATES,
+        control_remove,
+    ));
+    r.register(typed(
+        "sampler.script_set",
+        "Set or remove a Beast Sampler instrument's script (Luau or KSP text), as one undo step.",
+        Scope::Compose,
+        MUTATES,
+        script_set,
+    ));
+    r.register(typed(
+        "sampler.script_log",
+        "Read a sampler instrument's script: language, file, and the errors and log lines its instances wrote.",
+        Scope::Read,
+        READ,
+        script_log,
+    ));
+}
+
+/// Control fields `control_set` accepts in `set`.
+const CONTROL_FIELDS: &[&str] = &[
+    "name", "label", "kind", "min", "max", "default", "display", "cc",
+];
+
+fn control_name(p: &Project, i: InstrumentId, c: ControlId) -> CmdResult<String> {
+    Ok(p.instrument(i)?.control(c)?.name.clone())
+}
+
+// ------------------------------------------------------------------------- control_add
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ControlAdd {
+    /// Instrument id.
+    instrument: InstrumentId,
+    /// The name scripts and skins use: letters, digits and _, not starting with a digit,
+    /// unique in the instrument.
+    name: String,
+    /// knob | slider | menu | button | switch | label.
+    kind: ControlKind,
+    /// Text on the panel (default: the name).
+    #[serde(default)]
+    label: Option<String>,
+    /// Range low end. Default 0.
+    #[serde(default)]
+    min: Option<f32>,
+    /// Range high end. Default 1 (menus: number of labels - 1; labels: 0).
+    #[serde(default)]
+    max: Option<f32>,
+    /// Starting value and reset value (default min); the control starts here.
+    #[serde(default)]
+    default: Option<f32>,
+    /// Shown unit: none | db | percent | seconds | milliseconds | hz | semitones | cents | pan.
+    #[serde(default)]
+    unit: Option<ControlUnit>,
+    /// Positions of a stepped knob or slider (at least 2).
+    #[serde(default)]
+    steps: Option<u32>,
+    /// Menu item names, in value order (menus need at least one).
+    #[serde(default)]
+    labels: Vec<String>,
+    /// MIDI controller (0..127) that moves it, live or from a controller lane.
+    #[serde(default)]
+    cc: Option<u8>,
+    /// What it moves (same shape as sampler.control_bind's add).
+    #[serde(default)]
+    bindings: Vec<ControlBinding>,
+}
+
+fn control_add(ctx: &mut CommandCtx<'_>, p: ControlAdd) -> CmdResult<CommandOutput> {
+    let inst_name = ctx.project.instrument(p.instrument)?.name.clone();
+    let (lo, hi) = match p.kind {
+        ControlKind::Menu => (0.0, p.labels.len().saturating_sub(1) as f32),
+        ControlKind::Label => (0.0, 0.0),
+        _ => (0.0, 1.0),
+    };
+    let mut c = Control::new(&p.name, p.kind, p.min.unwrap_or(lo), p.max.unwrap_or(hi));
+    c.label = p.label.unwrap_or_default();
+    c.default = p.default.unwrap_or(c.min);
+    c.value = c.default;
+    c.display = ControlDisplay {
+        unit: p.unit.unwrap_or_default(),
+        steps: p.steps,
+        labels: p.labels,
+    };
+    c.cc = p.cc;
+    c.bindings = p.bindings;
+    let mut ed = Edit::new(ctx.project);
+    let id = ed.add_control(p.instrument, c)?;
+    Ok(CommandOutput::from_edit(
+        ed,
+        json!({ "instrument": p.instrument, "control": id,
+                "param": control_param_id(id) }),
+        format!("added control {} to {inst_name}", p.name),
+    ))
+}
+
+// ------------------------------------------------------------------------- control_set
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ControlSet {
+    /// Instrument id.
+    instrument: InstrumentId,
+    /// Control id.
+    control: ControlId,
+    /// Move the control here (clamped to its range, snapped to its steps). This is the
+    /// model value; automation of channel param ctl.<id> overrides it while it plays.
+    #[serde(default)]
+    value: Option<f32>,
+    /// Definition fields to change: name, label, kind, min, max, default, display ({unit,
+    /// steps, labels}), cc (null clears). The value is clamped into a changed range.
+    #[serde(default)]
+    set: Map<String, Value>,
+}
+
+fn control_set(ctx: &mut CommandCtx<'_>, p: ControlSet) -> CmdResult<CommandOutput> {
+    let c = ctx.project.instrument(p.instrument)?.control(p.control)?;
+    if p.value.is_none() && p.set.is_empty() {
+        return invalid("give a value or fields to set");
+    }
+    let mut new = super::sampler::merged("control", c, &p.set, CONTROL_FIELDS)?;
+    new.value = new.snap(p.value.unwrap_or(new.value));
+    new.default = new.snap(new.default);
+    let value = new.value;
+    let mut ed = Edit::new(ctx.project);
+    ed.update_control(p.instrument, p.control, |c| *c = new)?;
+    let name = control_name(ed.project(), p.instrument, p.control)?;
+    Ok(CommandOutput::from_edit(
+        ed,
+        json!({ "control": p.control, "value": value }),
+        if p.set.is_empty() {
+            format!("moved {name} to {value}")
+        } else {
+            format!("changed control {name}")
+        },
+    ))
+}
+
+// ------------------------------------------------------------------------- control_bind
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ControlBind {
+    /// Instrument id.
+    instrument: InstrumentId,
+    /// Control id.
+    control: ControlId,
+    /// Drop the control's current bindings first.
+    #[serde(default)]
+    clear: bool,
+    /// Bindings to add. Each: target ({"kind": "instrument", "param"} | {"kind": "group",
+    /// "group", "param"} | {"kind": "zone", "zone", "param"} | {"kind": "script",
+    /// "variable"}), from (target value at the control's min), to (at its max). param:
+    /// gain (linear factor, 1 = unchanged) | volume (dB) | pan (-1..1) | tune (semitones) |
+    /// cutoff (Hz) | resonance (dB) | attack | release (seconds). Group gain plays now;
+    /// the others play from M3b/T2, script variables from M3b/T3.
+    #[serde(default)]
+    add: Vec<ControlBinding>,
+}
+
+fn control_bind(ctx: &mut CommandCtx<'_>, p: ControlBind) -> CmdResult<CommandOutput> {
+    ctx.project.instrument(p.instrument)?.control(p.control)?;
+    if !p.clear && p.add.is_empty() {
+        return invalid("give bindings to add, or clear: true");
+    }
+    let n = p.add.len();
+    let mut ed = Edit::new(ctx.project);
+    ed.update_control(p.instrument, p.control, |c| {
+        if p.clear {
+            c.bindings.clear();
+        }
+        c.bindings.extend(p.add);
+    })?;
+    let c = ed.project().instrument(p.instrument)?.control(p.control)?;
+    let (name, total) = (c.name.clone(), c.bindings.len());
+    Ok(CommandOutput::from_edit(
+        ed,
+        json!({ "control": p.control, "bindings": total }),
+        format!(
+            "{} {name}{}",
+            if n == 0 {
+                "unbound".to_string()
+            } else {
+                format!("bound {} to", plural(n, "target", "targets"))
+            },
+            if p.clear && n > 0 {
+                " (replacing its old ones)"
+            } else {
+                ""
+            }
+        ),
+    ))
+}
+
+// ------------------------------------------------------------------------- control_remove
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ControlRemove {
+    /// Instrument id.
+    instrument: InstrumentId,
+    /// Control id.
+    control: ControlId,
+}
+
+fn control_remove(ctx: &mut CommandCtx<'_>, p: ControlRemove) -> CmdResult<CommandOutput> {
+    let name = control_name(ctx.project, p.instrument, p.control)?;
+    let mut ed = Edit::new(ctx.project);
+    ed.remove_control(p.instrument, p.control)?;
+    Ok(CommandOutput::from_edit(
+        ed,
+        json!({ "control": p.control }),
+        format!("removed control {name}"),
+    ))
+}
+
+// ------------------------------------------------------------------------- script_set
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScriptSet {
+    /// Instrument id.
+    instrument: InstrumentId,
+    /// The script text (UTF-8, at most 1 MiB). Omit with remove: true.
+    #[serde(default)]
+    source: Option<String>,
+    /// luau | ksp. Default: the current script's language, else luau.
+    #[serde(default)]
+    language: Option<ScriptLanguage>,
+    /// File it is saved as in the instrument folder, under scripts/. Default: the current
+    /// file, else scripts/main.luau or scripts/main.ksp.
+    #[serde(default)]
+    file: Option<String>,
+    /// Remove the script.
+    #[serde(default)]
+    remove: bool,
+}
+
+fn runs_from(l: ScriptLanguage) -> &'static str {
+    match l {
+        ScriptLanguage::Luau => "Luau scripts run from M3b/T3",
+        ScriptLanguage::Ksp => "KSP scripts run from M3b/T5",
+    }
+}
+
+fn script_set(ctx: &mut CommandCtx<'_>, p: ScriptSet) -> CmdResult<CommandOutput> {
+    let inst = ctx.project.instrument(p.instrument)?;
+    let name = inst.name.clone();
+    let mut ed = Edit::new(ctx.project);
+    if p.remove {
+        if p.source.is_some() || p.language.is_some() || p.file.is_some() {
+            return invalid("remove: true takes no source, language or file");
+        }
+        if inst.script.is_none() {
+            return invalid(format!("{name} has no script"));
+        }
+        ed.set_script(p.instrument, None)?;
+        return Ok(CommandOutput::from_edit(
+            ed,
+            json!({ "instrument": p.instrument, "script": Value::Null }),
+            format!("removed the script of {name}"),
+        ));
+    }
+    let Some(source) = p.source else {
+        return invalid("give the script text as source (or remove: true)");
+    };
+    let old = inst.script.as_ref();
+    let language = p
+        .language
+        .or(old.map(|s| s.language))
+        .unwrap_or(ScriptLanguage::Luau);
+    let file = match (p.file, old) {
+        (Some(f), _) => f,
+        (None, Some(o)) if o.language == language => o.file.clone(),
+        _ => language.default_file().to_string(),
+    };
+    let script = InstrumentScript {
+        language,
+        file: file.clone(),
+        source,
+        persistent: old.map(|s| s.persistent.clone()).unwrap_or_default(),
+    };
+    let bytes = script.source.len();
+    ed.set_script(p.instrument, Some(script))?;
+    Ok(CommandOutput::from_edit(
+        ed,
+        json!({ "instrument": p.instrument, "language": language, "file": file,
+                "bytes": bytes, "note": runs_from(language) }),
+        format!("set the {} script of {name} ({file})", language.name()),
+    ))
+}
+
+// ------------------------------------------------------------------------- script_log
+
+fn script_log(ctx: &mut CommandCtx<'_>, p: InstrumentOnly) -> CmdResult<CommandOutput> {
+    let inst = ctx.project.instrument(p.instrument)?;
+    let status = ctx.host.script_status(ctx.project, p.instrument)?;
+    let script = inst.script.as_ref().map(|s| {
+        json!({ "language": s.language, "file": s.file, "bytes": s.source.len(),
+                "note": runs_from(s.language) })
+    });
+    Ok(CommandOutput::value(json!({
+        "instrument": p.instrument,
+        "script": script,
+        "instances": status.instances,
+    })))
+}
+
+use super::sampler::InstrumentOnly;

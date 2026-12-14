@@ -1641,6 +1641,7 @@ fn every_command_has_a_behaviour_test() {
         include_str!("sampler_behaviour.rs"),
         include_str!("catalogue_behaviour.rs"),
         include_str!("cc_behaviour.rs"),
+        include_str!("sampler_controls_behaviour.rs"),
     ]
     .join("\n");
     let untested: Vec<_> = Registry::with_builtins()

@@ -146,6 +146,9 @@ struct WorkerIo {
     epoch: u32,
     /// The last input's outputs are not all in `tx` yet.
     owed: bool,
+    /// [`ScriptHost::covered`] after the last input, published with `consumed` once its
+    /// outputs are all in `tx` (never before: the audio side would take an empty block).
+    covered: u64,
 }
 
 impl Worker {
@@ -177,6 +180,7 @@ impl Worker {
             }
             if st.owed {
                 st.owed = false;
+                self.covered.store(st.covered, Release);
                 self.consumed.fetch_add(1, Release);
             }
             let Ok(input) = st.rx.pop() else {
@@ -192,7 +196,7 @@ impl Worker {
                     action: a,
                 });
             }
-            self.covered.store(host.covered(), Release);
+            st.covered = host.covered();
             st.owed = true;
         }
         let log = host.take_log();
@@ -378,8 +382,20 @@ pub fn link(
     underruns: Arc<AtomicU64>,
     log: Arc<ScriptLog>,
 ) -> (ScriptPort, ScriptFeed) {
+    link_with(spec, thread, policy, underruns, log, LINK_CAPACITY)
+}
+
+/// [`link`] with a chosen out-ring capacity (tests squeeze it).
+fn link_with(
+    spec: ScriptSpec,
+    thread: &ScriptThread,
+    policy: ScriptPolicy,
+    underruns: Arc<AtomicU64>,
+    log: Arc<ScriptLog>,
+    out_capacity: usize,
+) -> (ScriptPort, ScriptFeed) {
     let (in_tx, in_rx) = RingBuffer::new(LINK_CAPACITY);
-    let (out_tx, out_rx) = RingBuffer::new(LINK_CAPACITY);
+    let (out_tx, out_rx) = RingBuffer::new(out_capacity);
     let (feed_tx, feed_rx) = RingBuffer::new(LINK_CAPACITY);
     let worker = Arc::new(Worker {
         spec: Mutex::new(Some(spec)),
@@ -390,6 +406,7 @@ pub fn link(
             out: Vec::with_capacity(256),
             epoch: 0,
             owed: false,
+            covered: 0,
         }),
         consumed: AtomicU64::new(0),
         covered: AtomicU64::new(0),
@@ -498,6 +515,7 @@ impl ScriptPort {
     }
 
     fn ready(&self, end: SampleTime) -> bool {
+        // `consumed` first: `covered` is stored before it, for the same input
         let need = self
             .pending
             .iter()
@@ -538,6 +556,8 @@ impl ScriptPort {
         out: &mut Vec<Stamped<ScriptAction>>,
     ) -> Taken {
         let _ = start;
+        // drain first (and while waiting): the worker may be blocked on a full out ring
+        self.drain();
         let mut ready = self.ready(end);
         if !ready && self.policy != ScriptPolicy::Live {
             let limit = if self.policy == ScriptPolicy::Wait {
@@ -549,6 +569,7 @@ impl ScriptPort {
             while !ready && t0.elapsed() < limit {
                 self.thread.wake();
                 std::thread::yield_now();
+                self.drain();
                 ready = self.ready(end);
             }
             if self.policy == ScriptPolicy::Wait {
@@ -660,6 +681,33 @@ mod tests {
         assert_eq!(out[1].time, 110);
         assert_eq!(under.load(Relaxed), 0);
         assert!(log.snapshot().0[0].message.contains("harmony"));
+    }
+
+    /// More actions than the out ring holds in one go: `covered` must not run ahead of the
+    /// actions it promises, or a block is taken empty.
+    #[test]
+    fn covered_never_runs_ahead_of_the_actions_in_the_ring() {
+        for _ in 0..20 {
+            let thread = ScriptThread::new();
+            let (mut port, mut feed) = link_with(
+                host(),
+                &thread,
+                ScriptPolicy::Sync,
+                Arc::new(AtomicU64::new(0)),
+                ScriptLog::new(),
+                4,
+            );
+            feed.reset(0);
+            for k in 0..12u32 {
+                feed.event(k as u64, on(k + 1, 40 + k as u8));
+            }
+            feed.horizon(LOOKAHEAD_FRAMES + 256);
+            port.begin();
+            port.end_inputs(256);
+            let mut out = Vec::with_capacity(64);
+            assert_eq!(port.take(0, 256, &mut out), Taken::Scripted);
+            assert_eq!(out.len(), 24, "12 notes and 12 harmonies: {out:?}");
+        }
     }
 
     #[test]
