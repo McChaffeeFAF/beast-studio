@@ -1,11 +1,12 @@
 { fixture 02: integer operators and commands
   input: none
+  (B) throughout: the operator precedence of ksp.md 1.3 (`&` loosest of these)
   expect:
     log "17 3 42 2 1"               (+, -, *, / and mod)
     log "-2 -2"                     (B: / truncates toward zero, mod keeps the left sign)
     log "12 14 2 -6"                (.and. .or. .xor. .not.)
     log "40 2 5 -1 1 0"             (sh_left, sh_right, abs, sgn, signbit of -5, signbit of 5)
-    log "11 9"                      (inc, dec)
+    log "11" then log "9"           (inc once, dec twice)
     log "0" and a logged runtime error on the division line (B: divide by zero)
 }
 on init
@@ -19,6 +20,9 @@ on init
     message(12 .and. 14 & " " & 6 .or. 8 & " " & 7 .xor. 5 & " " & .not. 5)
     message(sh_left(5, 3) & " " & sh_right(10, 2) & " " & abs(-5) & " " & sgn($n) & " " & signbit(-5) & " " & signbit(5))
     inc($c)
-    message($c & " " & $c - 2)
+    message($c)
+    dec($c)
+    dec($c)
+    message($c)
     message($a / $z)
 end on

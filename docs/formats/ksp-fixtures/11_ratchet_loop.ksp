@@ -1,0 +1,22 @@
+{ fixture 11: a counter loop plays a three-hit ratchet that fades, skipping even passes
+  input:  on 72/110 @0, off 72 @50
+  expect: the original note is ignored; passes 2, 4 and 6 are skipped by continue (no wait);
+          voice 72 vel 100 @0, vel 80 @60, vel 60 @120, each 40 ms long;
+          the key-up @50 does not stop the loop (the loop counts, it does not test the key)
+          (B: wait in sample time)
+}
+on init
+    declare polyphonic $step
+end on
+on note
+    ignore_event($EVENT_ID)
+    $step := 0
+    while ($step < 6)
+        inc($step)
+        if ($step mod 2 = 0)
+            continue
+        end if
+        play_note($EVENT_NOTE, $EVENT_VELOCITY - $step * 10, 0, 40000)
+        wait(60000)
+    end while
+end on

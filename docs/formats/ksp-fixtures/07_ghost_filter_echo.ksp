@@ -1,0 +1,18 @@
+{ fixture 07: soft "ghost" notes are dropped; others get an echo an octave down
+  input:  on 60/12 @0, off 60 @50, on 62/100 @200, off 62 @600
+  expect: no voice for the velocity-12 note (ignored, then exit);
+          voice 62 vel 100 @200 (untouched), and voice 50 vel 50 @280 lasting 120 ms
+          (release 50 @400) (B: wait and durations in sample time)
+}
+on init
+    declare polyphonic $soft_vel
+end on
+on note
+    if ($EVENT_VELOCITY < 20)
+        ignore_event($EVENT_ID)
+        exit
+    end if
+    $soft_vel := $EVENT_VELOCITY / 2
+    wait(80000)
+    play_note($EVENT_NOTE - 12, $soft_vel, 0, 120000)
+end on

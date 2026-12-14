@@ -74,6 +74,10 @@ are listed as "proposed" in the parity table for the orchestrator to accept or r
 `set_text()` (p. 254), `set_knob_label()`/`set_knob_unit()`/`set_knob_defval()` (pp. 245–247),
 `fade_in()`/`fade_out()` (pp. 118–119), and the built-in variables of §2.4.
 
+Only some proposals have semantics in this document (the parity table says which). A proposal
+the orchestrator accepts that has none yet needs its section written by a spec role before T5
+implements it.
+
 ---
 
 ## Part 1. The language
@@ -213,8 +217,9 @@ All [D ch. 5]:
   [p. 38].
 - **Integers only:** `inc(x)`, `dec(x)` (statements that add or subtract 1) [p. 39];
   `sh_left(x, n)`, `sh_right(x, n)` (shift by n bits) [p. 43]; `random(min, max)`, an integer
-  between min and max **inclusive** [p. 44]; `msb(x)`, `lsb(x)`, the upper and lower 7-bit
-  halves of a 14-bit value [pp. 47–48].
+  between min and max **inclusive** [p. 44]; `msb(x)`, `lsb(x)`, the most and least significant
+  "byte portion" of a 14-bit value [pp. 47–48] (read as the upper and lower 7-bit halves,
+  0…127 each [I]).
 - **Reals only:** `exp`, `exp2`, `log` (base e), `log2`, `log10`, `pow(x, y)`, `sqrt`, `cbrt`
   [p. 40]; `ceil`, `floor`, `round` (the result is still a real: `ceil(2.3)` is `3.0`)
   [p. 41]; `cos`, `sin`, `tan`, `acos`, `asin`, `atan` [p. 42].
@@ -335,7 +340,7 @@ M3b supports the first six plus `on ui_controls` as a proposal; the rest are uns
 - Five script slots process events left to right [D p. 355 "the usual left-to-right
   processing order"; p. 278 `$EVENT_PAR_SOURCE` 0…4]. M3b runs one script per instrument.
 
-> **Beast decision (schedule).** M3b contract 1 fixes one order: events are processed in
+> **Beast decision (schedule; provisional, owned by T0 contract 1).** M3b contract 1 fixes one order: events are processed in
 > timestamp order; at equal timestamps, Note Offs before Note Ons, controllers before notes,
 > then arrival order. Each callback runs until it ends, exits or reaches a `wait()`; then the
 > next due callback runs. `on init` and `on persistence_changed` run before any MIDI event.
@@ -455,10 +460,17 @@ delays it and overrides a `play_note()` duration [D].
 - Mode 2 exists since Kontakt 7.1 [D p. 368]. The p. 112 text for `change_pan` mode 2 speaks of
   "zone volume" where pan is meant (the 7.1 history says "pan/volume") [D p. 368; I].
 
-> **Beast decision.** Tune, volume and pan are kept per event as offsets on top of the
-> zone's own values (mode 2 and mode 1 add to them; mode 0 replaces the event value *and*
-> ignores the zone's own volume or pan). `change_pan` results are clamped to ±1000. A change
-> to an event whose voice is already sounding is applied at the change's sample time.
+> **Beast decision (event model).** Each event carries `tune` (millicents), `vol`
+> (millidecibels) and `pan` (−1000…1000), all starting at 0, and two flags, `vol_zone` and
+> `pan_zone`, starting **true** (the zone's own volume/pan applies).
+> - mode 0: `value := amount`, and the flag becomes **false** (zone value ignored);
+> - mode 1: `value := value + amount`; the flag is unchanged;
+> - mode 2: `value := amount`, and the flag becomes **true**.
+> - `change_tune` has modes 0 and 1 only and no flag (the zone's tuning always applies).
+>
+> The voice plays at zone value (if the flag is true) + event value. `pan` is clamped to
+> ±1000 after each change. A change to a sounding voice takes effect at the change's sample
+> time. Fixture 09 walks through all three modes.
 
 ### 3.5 Event parameters and marks
 
@@ -477,7 +489,11 @@ delays it and overrides a `play_note()` duration [D].
   `delete_event_mark(id, mark)` removes them [D p. 116]. `by_marks(mask)` stands for every
   event carrying any of the marks in the mask, wherever an ID is taken [D p. 110].
 
-> **Beast decision.** `get_event_par` of an unknown or finished event returns 0 and logs.
+> **Beast decision (event lifetime).** An event's parameters stay readable from its
+> creation until its Note Off has been processed **and** every callback started for it has
+> ended, whether or not it was ignored (the p. 126 example reads an ignored event after a
+> `wait()` [E]). After that, or for an ID that never existed, `get_event_par` returns 0 and
+> logs.
 > `$EVENT_PAR_PLAY_POS` and `$EVENT_PAR_ZONE_ID` are supported read-only. `by_marks()` with a
 > command that needs one ID (`change_note`, `change_velo`) is a runtime error, logged.
 
@@ -514,7 +530,7 @@ script log (`sampler.script_log`). `exit` ends the callback or the current funct
 | `declare ui_slider $s (min, max)` | integer min…max | automatable; default via `$CONTROL_PAR_DEFAULT_VALUE` | [D p. 65; p. 245] |
 | `declare ui_button $b` | 0 / 1 | callback on mouse up; **cannot** be MIDI-learned or automated | [D p. 56] |
 | `declare ui_switch $s` | 0 / 1 | callback on mouse down; can be MIDI-learned and automated | [D p. 66] |
-| `declare ui_menu $m` | the selected entry's **value** | entries by `add_menu_item($m, text, value)` in `on init` only | [D pp. 62, 219] |
+| `declare ui_menu $m` | the selected entry's **value** | entries by `add_menu_item($m, text, value)` in `on init` only | [D pp. 62, 219]; value = entry value [E p. 135] |
 | `declare ui_label $l (w, h)` | — (text only) | w 1…6, h 1…16 grid units | [D p. 59] |
 
 - A widget's variable reads and writes its value like an ordinary `$` variable [E pp. 56, 61].
@@ -535,7 +551,7 @@ script log (`sampler.script_log`). `exit` ends the callback or the current funct
 - `make_instr_persistent(var)`: saved with the instrument only, not snapshots [D p. 33]
   (proposed).
 
-> **Beast decision.** Persistent values are stored in the native instrument under
+> **Beast decision (provisional, owned by T0 contract 4).** Persistent values are stored in the native instrument under
 > `scripts/` state, keyed by variable name, and restored in this order: run `on init` →
 > restore → run `on persistence_changed`. A value outside a widget's declared range is
 > clamped on restore.
@@ -573,7 +589,7 @@ default, display unit/steps/labels, bindings):
 All other control parameters (pictures, fonts, colours, mouse behaviour, Z layer, key
 modifiers, the per-widget ones of ch. 22 for unsupported widgets) are **logged and ignored**.
 
-> **Beast decision (kinds).** knob → continuous control with integer steps over
+> **Beast decision (kinds; provisional, owned by T0 contract 2).** knob → continuous control with integer steps over
 > `min…max`, display divided by `ratio`; slider → same, no ratio; switch → toggle,
 > automatable; button → momentary-style toggle, **not** automatable (as in [K8]); menu →
 > stepped control whose steps are the entries in declaration order, value = the entry's
@@ -620,21 +636,29 @@ treats **500000 as "no modulation"** [D p. 332], and the Flex Envelope stage tim
 **1000000 = one second** [D p. 333]; neither is in the subset. A [K8] example gives a volume
 knob a default of 630000 next to a dB unit (p. 22) without saying what level that is [E].
 
-> **Beast decision (engine-parameter curves).** Provisional, no Kontakt-parity claim; to be
-> refined only from observation through the owner's private importer, never from other
-> sources:
+> **Beast decision (engine-parameter curves).** Provisional and **Beast-chosen**: these
+> numbers were picked to fit Beast Sampler's own parameter ranges, not from any belief about
+> Kontakt's curves, and make no parity claim. They may be refined only from observation
+> through the owner's private importer, never from other sources. (The one input from [K8]
+> is the 630000 default in an example.)
 > - **volume:** two straight lines in dB, meeting at 630000 = 0 dB (so the value the manual's
 >   example uses as a default is unity gain): for `v ≥ 630000`, dB = `12 × (v − 630000) /
 >   370000` (up to +12 dB at 1000000); for `0 < v < 630000`, dB = `60 × (v − 630000) /
->   630000` (down to −60 dB); `v = 0` is silence [I].
-> - **pan:** `(v − 500000) / 500000` → −1 (left) … +1 (right), centre at 500000 [I].
-> - **tune:** `(v − 500000) / 500000 × 36` semitones, centre 500000 = 0 [I].
-> - **cutoff:** exponential, 20 Hz at 0 to 20 kHz at 1000000 [I].
-> - **resonance:** linear 0…1 of the Beast filter's resonance range [I].
+>   630000` (down to −60 dB); `v = 0` is silence (Beast-chosen).
+> - **pan:** `(v − 500000) / 500000` → −1 (left) … +1 (right), centre at 500000 (Beast-chosen).
+> - **tune:** `(v − 500000) / 500000 × 36` semitones, centre 500000 = 0 (Beast-chosen).
+> - **cutoff:** exponential, 20 Hz at 0 to 20 kHz at 1000000 (Beast-chosen).
+> - **resonance:** linear 0…1 of the Beast filter's resonance range (Beast-chosen).
 > - **attack / release:** time in ms = `25000 ^ (v / 1000000) − 1`, i.e. 0 ms at 0 and about
->   25 s at 1000000 [I]; the `_UNIT` parameters are logged (tempo sync unsupported).
+>   25 s at 1000000 (Beast-chosen); the `_UNIT` parameters are logged (tempo sync unsupported).
 > - `slot`/`generic` must address an existing Beast filter or the group's volume envelope;
->   otherwise the call is logged and ignored. `get_engine_par` returns the last value set
+>   otherwise the call is logged and ignored.
+> - **Addressing (open, provisional):** a Beast group's filter slot index is the filter's
+>   position (zero-based) in that group's per-group effect list (M3); `get_mod_idx(group,
+>   name)` finds a Beast modulator by the name the native instrument gives it, and returns
+>   `$NI_NOT_FOUND` otherwise. How the native format names modulators (and whether imported
+>   instruments carry Kontakt-style names) is not settled; T0/T5 decide it with
+>   `haus-instrument.md`. `get_engine_par` returns the last value set
 >   (or the value the curve gives for the current Beast parameter).
 
 ---
@@ -649,6 +673,32 @@ Every name below compiles, so scripts using them still load.
 > nothing; one that returns a value returns 0, 0.0 or "". An unsupported callback never runs.
 > Unsupported widgets are declared as plain variables of their type, so the rest of the script
 > can still read and write them. `docs/parity/ksp.md` lists each name.
+
+**Parse rules that let unsupported code compile** (so T5 can load real scripts):
+
+- **Unsupported widget declarations** take these forms [D ch. 8]: `ui_table %a[N] (w, h,
+  range)`; `ui_xy ?a[N]`; `ui_value_edit $v (min, max, ratio)`; `ui_waveform $v (w, h)`;
+  `ui_text_edit @v`; `ui_file_selector $v`, `ui_level_meter $v`, `ui_mouse_area $v`,
+  `ui_panel $v`, `ui_wavetable $v`.
+- **Bare identifiers as arguments** (no type prefix) occur only as PGS key names, which are
+  "like a variable name": letters and digits, not starting with a digit, at most 64
+  characters [D p. 355], and as preprocessor condition symbols [D p. 353].
+- **Preprocessor:** `SET_CONDITION(sym)`, `RESET_CONDITION(sym)`, `USE_CODE_IF(sym)` …
+  `END_USE_CODE`, `USE_CODE_IF_NOT(sym)` … `END_USE_CODE`. The manual describes them as acting
+  before the script runs: code in a block whose condition fails is never passed on, and the
+  two `*_CONDITION` lines are not real commands (they cannot sit inside `if`) [D p. 354].
+  Symbols carry over to later script slots [D p. 354].
+
+> **Beast decision (parsing).**
+> - A bare identifier is accepted as an argument only to `pgs_*` commands and preprocessor
+>   lines; it is kept as text. Anywhere else it is a compile error.
+> - The preprocessor runs as a text pass in source order before compiling, with symbols set
+>   only by `SET_CONDITION` lines earlier in the same script (one slot, no system scripts).
+>   Blocks are kept or dropped as documented; each directive and each `NO_SYS_SCRIPT_*` symbol
+>   is logged once as approximated.
+> - A call to a name that is in [K8] but not supported compiles as an unsupported call
+>   (logged when reached). A name that is in neither [K8] nor `docs/parity/ksp.md` is a compile
+>   error ("unknown command"), so typos are not silently logged.
 
 - **Callbacks:** `on ui_update`, `on poly_at`, `on rpn`, `on nrpn`, `on listener`,
   `on note_controller`, `on async_complete`, `on pgs_changed`. (`on ui_controls` is proposed.)
@@ -695,6 +745,22 @@ them plainly ("this script is protected; it does not run", M3b.md hard boundary)
 
 ---
 
+## Part 7. Deliberate deviations from documented behaviour
+
+These Beast decisions do not fill a silence: they **change** something [K8] states. Their
+parity rows are marked "approximated" when T5 lands them.
+
+| Documented in [K8] | Beast Studio | Why |
+|---|---|---|
+| `note_off()` always runs `on release` [p. 79] | not for notes this script generated with `play_note()` (§3.1) | no feedback loops within one script slot |
+| a `while` without counter or wait stops after 10 million passes [p. 53] | every callback is stopped by the instruction budget instead (§1.5) | contract 1 determinism |
+| `$KSP_TIMER` follows the CPU clock [p. 282] | counts rendered time in µs (§1.7) | determinism; live and offline must match |
+| five script slots, processed left to right [pp. 278, 355] | one script per instrument; `$EVENT_PAR_SOURCE` is −1 or 0 | M3b scope |
+| `message()` shows the status line [p. 78] | writes to the script log | there is no status line |
+| `disable_logging()` hides messages [p. 75] | accepted, no effect: the log is always kept | agents read the log |
+
+---
+
 ## Appendix A. Fixture list
 
 Twenty-three small scripts in [`ksp-fixtures/`](ksp-fixtures/) (moved to
@@ -710,11 +776,11 @@ decision with **(B)**.
 | `04_transpose_change_note.ksp` | `change_note` before any wait |
 | `05_fixed_velocity.ksp` | `change_velo` |
 | `06_add_fifth_play_note.ksp` | `play_note` with duration −1 |
-| `07_ignore_and_delay.ksp` | `ignore_event`, `wait`, `play_note` with saved tune |
+| `07_ghost_filter_echo.ksp` | `ignore_event`, `exit`, `wait`, `play_note` with a fixed duration |
 | `08_tune_modes.ksp` | `change_tune` absolute then relative |
 | `09_vol_pan_modes.ksp` | `change_vol`, `change_pan`, modes 0/1/2 |
-| `10_release_note_off.ksp` | `on release`, `note_off` after `wait`, polyphonic variable |
-| `11_while_repeats.ksp` | `while`, `continue`, `wait`, `$NOTE_HELD` |
+| `10_octave_double_release.ksp` | `on release`, `note_off`, polyphonic variable, `%NOTE_DURATION` |
+| `11_ratchet_loop.ksp` | `while`, `continue`, `wait`, counter loop |
 | `12_select_layers.ksp` | `select`/`case … to …`, `allow_group`, `disallow_group` |
 | `13_functions.ksp` | `function`, `call`, `exit` inside a function |
 | `14_event_pars.ksp` | `set_event_par`/`get_event_par`, free parameters |

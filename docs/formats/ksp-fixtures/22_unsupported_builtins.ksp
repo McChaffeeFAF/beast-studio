@@ -2,10 +2,10 @@
   input:  on 60/100 @0, off 60 @200
   expect: the script compiles and on init runs to the end;
           at load, one report line lists every unsupported name with its line:
-          ui_table 13, ui_xy 14, load_array 15, set_controller 19, on pgs_changed 21,
-          pgs_set_key_val 22 (B);
-          at run time: logged unsupported ui_table line 13, ui_xy line 14, load_array line 15
-          (on init), set_controller line 19 (on note @0); pgs_set_key_val is never reached
+          ui_table 15, ui_xy 16, load_array 17, set_controller 21, on pgs_changed 23,
+          pgs_set_key_val 24 (B);
+          at run time: logged unsupported ui_table line 15, ui_xy line 16, load_array line 17
+          (on init), set_controller line 21 (on note @0); pgs_set_key_val is never reached
           because the callback never runs, so it has no run-time line (B);
           log "after" from on init; voice 60 @0 plays normally
 }

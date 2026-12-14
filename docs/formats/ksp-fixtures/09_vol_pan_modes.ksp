@@ -3,7 +3,7 @@
   expect: @0   vol -6 dB ignoring the zone volume (mode 0), pan 300 ignoring the zone pan;
           @100 vol -6 + 2 = -4 dB (mode 1), pan 300 - 100 = 200;
           @200 vol -6 dB on top of the zone's -3 dB = -9 dB (mode 2), pan 300 + (-200) = 100
-          (B: mode 2 keeps the zone value and adds the event value)
+          (B: the event model of ksp.md 3.4)
 }
 on note
     change_vol($EVENT_ID, -6000, 0)

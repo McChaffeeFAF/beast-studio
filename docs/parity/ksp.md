@@ -9,10 +9,13 @@ are one row per family. The language and the semantics are in
 Written by M3b/T1b (2026-12-14). **T5 fills the last two columns** when a row lands:
 
 - **M3b status:** **planned** = in the M3b named subset; **proposed** = not in the M3b.md
-  list, but the subset implies it or a real script needs it (the orchestrator accepts or
-  rejects each; until then T5 treats it as planned); **planned (deprecated alias)** = an old
-  name accepted with a deprecation note; **unsupported** = compiles, and is logged by name
-  with its line when used (ksp.md Part 6).
+  list, but the subset implies it or a real script needs it, and `ksp.md` gives its
+  semantics; **proposed (no spec yet)** = the same, but `ksp.md` does not yet describe it.
+  **Proposed rows are out of scope until the orchestrator accepts them**; until then T5
+  compiles them as unsupported (logged). An accepted "no spec yet" row needs its section
+  written by a spec role first. **planned (deprecated alias)** = an old name accepted with a
+  deprecation note; **unsupported** = compiles, and is logged by name with its line when
+  used (ksp.md Part 6). Rows noting a "deviation" (ksp.md Part 7) land as "approximated".
 - **T5 result:** supported (date) / approximated (how) / logged.
 - **Test:** the fixture(s) in [`docs/formats/ksp-fixtures/`](../formats/ksp-fixtures/) or the
   test name.
@@ -113,7 +116,7 @@ unsupported row is logged with its line.
 | `and or xor not` | operator | 49 | planned |  |  |  |
 | `if ... else ... end if` | statement | 51 | planned |  |  |  |
 | `select ... case ... end select` | statement | 52 | planned | case x to y |  |  |
-| `while ... end while` | statement | 53 | planned |  |  |  |
+| `while ... end while` | statement | 53 | planned | deviation: budget replaces the 10-million-pass stop (Part 7) |  |  |
 | `continue` | statement | 50 | proposed | inside while only |  |  |
 | `function ... end function` | statement | 54 | planned | no arguments, no return |  |  |
 | `call` | statement | 54 | planned |  |  |  |
@@ -144,10 +147,10 @@ unsupported row is logged with its line.
 
 | Name | Kind | [K8] page | M3b status | Notes | T5 result | Test |
 |---|---|---|---|---|---|---|
-| `disable_logging()` | command | 75 | unsupported | accepted, no effect |  |  |
+| `disable_logging()` | command | 75 | unsupported | accepted, no effect (Part 7) |  |  |
 | `ignore_controller` | command | 77 | unsupported |  |  |  |
-| `message()` | command | 78 | proposed | writes to the script log |  |  |
-| `note_off()` | command | 79 | planned | optional µs offset (K8) |  |  |
+| `message()` | command | 78 | proposed | deviation: writes to the script log (Part 7) |  |  |
+| `note_off()` | command | 79 | planned | optional µs offset (K8); deviation: generated notes skip on release (Part 7) |  |  |
 | `play_note()` | command | 81 | planned |  |  |  |
 | `set_controller()` | command | 82 | unsupported |  |  |  |
 | `set_note_controller()` | command | 83 | unsupported |  |  |  |
@@ -160,10 +163,10 @@ unsupported row is logged with its line.
 
 | Name | Kind | [K8] page | M3b status | Notes | T5 result | Test |
 |---|---|---|---|---|---|---|
-| `array_equal()` | command | 90 | proposed |  |  |  |
-| `num_elements()` | command | 91 | proposed |  |  |  |
-| `search()` | command | 92 | proposed |  |  |  |
-| `sort()` | command | 94 | proposed |  |  |  |
+| `array_equal()` | command | 90 | proposed (no spec yet) |  |  |  |
+| `num_elements()` | command | 91 | proposed (no spec yet) |  |  |  |
+| `search()` | command | 92 | proposed (no spec yet) |  |  |  |
+| `sort()` | command | 94 | proposed (no spec yet) |  |  |  |
 
 ## Engine parameter commands (ch. 11)
 
@@ -192,11 +195,11 @@ unsupported row is logged with its line.
 | `change_velo()` | command | 114 | planned | on note, before first wait |  |  |
 | `change_vol()` | command | 115 | planned | millidecibels, modes 0/1/2 |  |  |
 | `delete_event_mark()` | command | 116 | proposed | companion of by_marks |  |  |
-| `event_status()` | command | 117 | proposed |  |  |  |
-| `fade_in()` | command | 118 | proposed |  |  |  |
-| `fade_out()` | command | 119 | proposed |  |  |  |
-| `get_event_ids()` | command | 120 | proposed |  |  |  |
-| `get_event_mark()` | command | 121 | proposed |  |  |  |
+| `event_status()` | command | 117 | proposed (no spec yet) |  |  |  |
+| `fade_in()` | command | 118 | proposed (no spec yet) |  |  |  |
+| `fade_out()` | command | 119 | proposed (no spec yet) |  |  |  |
+| `get_event_ids()` | command | 120 | proposed (no spec yet) |  |  |  |
+| `get_event_mark()` | command | 121 | proposed (no spec yet) |  |  |  |
 | `get_event_par()` | command | 122 | planned |  |  |  |
 | `get_event_par_arr()` | command | 124 | unsupported |  |  |  |
 | `ignore_event()` | command | 126 | planned |  |  |  |
@@ -215,7 +218,7 @@ unsupported row is logged with its line.
 | `get_group_idx()` | command | 136 | planned | replaces find_group (M3b.md name) |  |  |
 | `find_group()` | command (deprecated 7.1) | K6.7 p. 103 | planned (deprecated alias) | returns 0 when not found |  |  |
 | `get_purge_state()` | command | 137 | unsupported |  |  |  |
-| `group_name()` | command | 138 | proposed |  |  |  |
+| `group_name()` | command | 138 | proposed (no spec yet) |  |  |  |
 | `purge_group()` | command | 139 | unsupported |  |  |  |
 
 ## Keyboard commands (ch. 14)
@@ -278,6 +281,7 @@ unsupported row is logged with its line.
 | `mf_set_export_area()` | command | 193 | unsupported |  |  |  |
 | `mf_set_mark()` | command | 195 | unsupported |  |  |  |
 | `mf_set_num_export_areas()` | command | 196 | unsupported |  |  |  |
+| `mf_get_channel(), mf_get_command(), mf_get_byte_one(), mf_get_byte_two(), mf_get_pos(), mf_get_track_idx(), mf_set_channel(), mf_set_command(), mf_set_byte_one(), mf_set_byte_two(), mf_set_pos() (named in the Kontakt 5 history only)` | command | 392 | unsupported |  |  |  |
 
 ## Music information retrieval (ch. 17)
 
@@ -312,7 +316,7 @@ unsupported row is logged with its line.
 | Name | Kind | [K8] page | M3b status | Notes | T5 result | Test |
 |---|---|---|---|---|---|---|
 | `add_menu_item()` | command | 219 | proposed | needed by ui_menu; on init only |  |  |
-| `add_text_line()` | command | 220 | proposed |  |  |  |
+| `add_text_line()` | command | 220 | proposed (no spec yet) |  |  |  |
 | `attach_level_meter()` | command | 221 | unsupported |  |  |  |
 | `attach_zone()` | command | 223 | unsupported |  |  |  |
 | `expose_controls` | command | 224 | unsupported | Komplete UI |  |  |
@@ -323,8 +327,8 @@ unsupported row is logged with its line.
 | `get_control_par_arr()` | command | 228 | unsupported |  |  |  |
 | `get_control_par_real_arr()` | command | 368 | unsupported | XY pad |  |  |
 | `get_font_id()` | command | 230 | unsupported |  |  |  |
-| `get_menu_item_str()` | command | 231 | proposed |  |  |  |
-| `get_menu_item_value()` | command | 232 | proposed |  |  |  |
+| `get_menu_item_str()` | command | 231 | proposed (no spec yet) |  |  |  |
+| `get_menu_item_value()` | command | 232 | proposed (no spec yet) |  |  |  |
 | `get_menu_item_visibility()` | command | 233 | unsupported |  |  |  |
 | `get_ui_id()` | command | 234 | proposed | needed by set_control_par |  |  |
 | `get_ui_wf_property()` | command | 235 | unsupported |  |  |  |
@@ -343,8 +347,8 @@ unsupported row is logged with its line.
 | `set_knob_defval()` | command | 245 | proposed |  |  |  |
 | `set_knob_label()` | command | 246 | proposed |  |  |  |
 | `set_knob_unit()` | command | 247 | proposed |  |  |  |
-| `set_menu_item_str()` | command | 248 | proposed |  |  |  |
-| `set_menu_item_value()` | command | 249 | proposed |  |  |  |
+| `set_menu_item_str()` | command | 248 | proposed (no spec yet) |  |  |  |
+| `set_menu_item_value()` | command | 249 | proposed (no spec yet) |  |  |  |
 | `set_menu_item_visibility()` | command | 250 | unsupported |  |  |  |
 | `set_table_steps_shown()` | command | 251 | unsupported |  |  |  |
 | `set_script_title()` | command | 252 | unsupported |  |  |  |
@@ -405,12 +409,12 @@ unsupported row is logged with its line.
 | `$EVENT_PAR_MIDI_COMMAND, _MIDI_BYTE_1, _MIDI_BYTE_2` | constant | 278 | unsupported | multi script |  |  |
 | `$EVENT_PAR_POS, _NOTE_LENGTH, _ID, _TRACK_NR` | constant | 278 | unsupported | MIDI objects |  |  |
 | `%EVENT_PAR[]` | variable | 278 | proposed |  |  |  |
-| `$EVENT_STATUS_INACTIVE, $EVENT_STATUS_NOTE_QUEUE` | constant | 278 | proposed |  |  |  |
+| `$EVENT_STATUS_INACTIVE, $EVENT_STATUS_NOTE_QUEUE` | constant | 278 | proposed (no spec yet) |  |  |  |
 | `$EVENT_STATUS_MIDI_QUEUE` | constant | 278 | unsupported | multi script |  |  |
 | `%GROUPS_AFFECTED[]` | variable | 279 | unsupported |  |  |  |
 | `$NOTE_HELD` | variable | 279 | proposed |  |  |  |
 | `%KEY_DOWN[]` | variable | 279 | proposed |  |  |  |
-| `%KEY_DOWN_OCT[]` | variable | 280 | proposed |  |  |  |
+| `%KEY_DOWN_OCT[]` | variable | 280 | proposed (no spec yet) |  |  |  |
 | `%POLY_AT[], $POLY_AT_NUM` | variable | 279 | unsupported |  |  |  |
 | `$RPN_ADDRESS, $RPN_VALUE` | variable | 279 | unsupported |  |  |  |
 | `$CURRENT_EVENT` | variable | 277 | unsupported | MIDI objects |  |  |
@@ -419,30 +423,30 @@ unsupported row is logged with its line.
 | `$NI_ASYNC_EXIT_STATUS, $NI_ASYNC_ID` | variable | 275 | unsupported |  |  |  |
 | `$NI_BUS_OFFSET` | constant | 275 | unsupported | buses |  |  |
 | `$NUM_GROUPS` | variable | 275 | proposed |  |  |  |
-| `$NUM_ZONES` | variable | 275 | proposed |  |  |  |
+| `$NUM_ZONES` | variable | 275 | proposed (no spec yet) |  |  |  |
 | `$NUM_OUTPUT_CHANNELS` | variable | 275 | unsupported |  |  |  |
-| `$PLAYED_VOICES_INST, $PLAYED_VOICES_TOTAL` | variable | 275 | proposed |  |  |  |
+| `$PLAYED_VOICES_INST, $PLAYED_VOICES_TOTAL` | variable | 275 | proposed (no spec yet) |  |  |  |
 | `$GET_FOLDER_* path constants` | constant | 276 | unsupported | file access |  |  |
 | `$NI_VL_TMPRO_*` | constant | 276 | unsupported |  |  |  |
 | `$NI_DATE_*, $NI_TIME_*` | variable | 281 | unsupported | wall clock (non-deterministic) |  |  |
-| `$DISTANCE_BAR_START` | variable | 281 | proposed |  |  |  |
+| `$DISTANCE_BAR_START` | variable | 281 | proposed (no spec yet) |  |  |  |
 | `$DURATION_BAR` | variable | 281 | proposed |  |  |  |
 | `$DURATION_QUARTER and the other $DURATION_*` | variable | 281 | proposed |  |  |  |
 | `$ENGINE_UPTIME` | variable | 281 | proposed | rendered time |  |  |
-| `$KSP_TIMER` | variable | 282 | proposed | rendered time |  |  |
-| `$NI_SONG_POSITION` | variable | 282 | proposed |  |  |  |
-| `$NI_TRANSPORT_RUNNING` | variable | 282 | proposed |  |  |  |
-| `$SIGNATURE_NUM, $SIGNATURE_DENOM` | variable | 282 | proposed |  |  |  |
+| `$KSP_TIMER` | variable | 282 | proposed | deviation: rendered time, not CPU clock (Part 7) |  |  |
+| `$NI_SONG_POSITION` | variable | 282 | proposed (no spec yet) |  |  |  |
+| `$NI_TRANSPORT_RUNNING` | variable | 282 | proposed (no spec yet) |  |  |  |
+| `$SIGNATURE_NUM, $SIGNATURE_DENOM` | variable | 282 | proposed (no spec yet) |  |  |  |
 | `$NI_SYNC_UNIT_*` | constant | 282 | unsupported | tempo-synced engine parameters |  |  |
 | `%NOTE_DURATION[]` | variable | 283 | proposed |  |  |  |
-| `$NI_BAR_START_POSITION` | variable | 283 | proposed |  |  |  |
+| `$NI_BAR_START_POSITION` | variable | 283 | proposed (no spec yet) |  |  |  |
 | `$NI_CALLBACK_ID` | variable | 284 | proposed |  |  |  |
 | `$NI_CALLBACK_TYPE and $NI_CB_TYPE_*` | variable | 284 | proposed |  |  |  |
 | `$KNOB_UNIT_*` | constant | 284 | proposed |  |  |  |
 | `$NI_UI_ID` | variable | 284 | proposed |  |  |  |
 | `$NI_SIGNAL_*` | constant | 285 | unsupported | listener |  |  |
-| `$NI_KONTAKT_IS_HEADLESS` | variable | 285 | proposed | 0 |  |  |
-| `$NI_KONTAKT_IS_STANDALONE` | variable | 285 | proposed | 0 |  |  |
+| `$NI_KONTAKT_IS_HEADLESS` | variable | 285 | proposed (no spec yet) | 0 |  |  |
+| `$NI_KONTAKT_IS_STANDALONE` | variable | 285 | proposed (no spec yet) | 0 |  |  |
 | `$NI_NOT_FOUND` | constant | 136 | planned |  |  |  |
 
 ## Control parameters (ch. 22)
@@ -508,10 +512,10 @@ unsupported row is logged with its line.
 
 | Name | Kind | [K8] page | M3b status | Notes | T5 result | Test |
 |---|---|---|---|---|---|---|
-| `SET_CONDITION()` | preprocessor | 353 | unsupported |  |  |  |
-| `RESET_CONDITION()` | preprocessor | 353 | unsupported |  |  |  |
-| `USE_CODE_IF() ... END_USE_CODE` | preprocessor | 353 | unsupported |  |  |  |
-| `USE_CODE_IF_NOT() ... END_USE_CODE` | preprocessor | 353 | unsupported |  |  |  |
+| `SET_CONDITION()` | preprocessor | 353 | proposed | text pass, one slot (ksp.md Part 6); approximated |  |  |
+| `RESET_CONDITION()` | preprocessor | 353 | proposed | text pass, one slot (ksp.md Part 6); approximated |  |  |
+| `USE_CODE_IF() ... END_USE_CODE` | preprocessor | 353 | proposed | text pass, one slot (ksp.md Part 6); approximated |  |  |
+| `USE_CODE_IF_NOT() ... END_USE_CODE` | preprocessor | 353 | proposed | text pass, one slot (ksp.md Part 6); approximated |  |  |
 | `NO_SYS_SCRIPT_GROUP_START, _PEDAL, _RLS_TRIG` | preprocessor symbol | 353 | unsupported |  |  |  |
 | `reset_rls_trig_counter()` | command | 353 | unsupported |  |  |  |
 | `will_never_terminate()` | command | 353 | unsupported |  |  |  |
@@ -528,4 +532,4 @@ unsupported row is logged with its line.
 
 ---
 
-Row count: 389 (90 planned, 94 proposed, 202 unsupported, 3 planned (deprecated alias)).
+Row count: 390 (90 planned, 72 proposed, 199 unsupported, 3 planned (deprecated alias), 26 proposed (no spec yet)).

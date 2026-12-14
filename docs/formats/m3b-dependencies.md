@@ -2,7 +2,7 @@
 
 Status: **M3b/T1a spike, 2026-12-14. CI on Linux and macOS: pending** (the orchestrator pushes
 the spike branch and records the result here). The spike lives on the throwaway branch
-`m3b/t1a-luau-spike` (commits `e702e58`, `e535339`), crate `tools/luau-spike`; it is never
+`m3b/t1a-luau-spike` (commits `e702e58`, `e535339`, `83d87cc`), crate `tools/luau-spike`; it is never
 merged. This page keeps its findings.
 
 The question: can Beast Studio embed Luau through `mlua` (feature `luau`) on all three CI
@@ -31,7 +31,7 @@ operating systems, within `deny.toml`, with the controls M3b contract 1 needs?
 
 ## Proofs (each is a test in `tools/luau-spike/tests/`)
 
-All pass on Windows in debug **and** release (`--test-threads 2`); 29 tests plus one
+All pass on Windows in debug **and** release (`--test-threads 2`); 31 tests plus one
 `compile_fail` doctest. Exact numbers are asserted, so the Linux and macOS CI runs must
 reproduce them; a mismatch there is a finding, not a test to loosen.
 
@@ -50,8 +50,18 @@ reproduce them; a mismatch there is a finding, not a test to loosen.
 | `collectgarbage` | sandboxed: only `"count"` works; removed (its number is not deterministic output) |
 | host files by any route | `io.open`, `os.remove`, `require`, `loadstring`, `dofile`, `loadfile`, `getfenv` all fail; the file is untouched |
 
+| `gcinfo` | returns the heap size in KB (not deterministic output); removed |
+| `print` | writes to the host process's stdout; removed (M3b gives scripts a log instead) |
+| `tostring` of a table or function | shows its address (`table: 0x…`), which differs between runs; kept, but such text must never reach the oracle (T3 may wrap `tostring` to print a stable name) |
+
 Removed before `sandbox(true)`: `require`, `loadstring`, `os`, `collectgarbage`, `getfenv`,
-`setfenv`; `math.randomseed` (see determinism).
+`setfenv`, `gcinfo`, `print`; `math.randomseed` (see determinism).
+
+**Global names after hardening** (`globals.rs` asserts this exact list, so a Luau upgrade that
+adds a global fails until the sandbox is reviewed): `_G _VERSION assert bit32 buffer
+coroutine debug error getmetatable ipairs math newproxy next pairs pcall rawequal rawget rawlen
+rawset select setmetatable string table tonumber tostring type typeof unpack utf8 vector
+xpcall`, plus the spike's host function `emit`.
 
 ### Deterministic budget (`budget.rs`)
 
@@ -88,8 +98,9 @@ loop iterations, not instructions.** Measured:
 - `pcall` cannot swallow the budget: once over, every later interrupt raises again, so the
   enclosing loop stops outside the `pcall` (tested with plain Luau `pcall`).
 - **The budget bounds work only together with the memory cap.** One interrupt can cover an
-  arbitrarily large builtin call (`string.rep`, `table.concat`, `table.sort` without a
-  comparator); `string.rep` of 64 MB is one interrupt. The memory cap is what stops it.
+  arbitrarily large builtin call; measured for `string.rep` (64 MB is one interrupt). Other
+  builtins that loop in C (`table.concat`, `table.sort` without a comparator) were not
+  measured; T3 should check them. The memory cap is what stops a huge `string.rep`.
 
 **Consequence for M3b contract 1:** it says the budget is "counted in Luau instructions".
 It is counted in **interrupt points** (calls, returns, back-edges, pattern steps). That is
@@ -162,7 +173,7 @@ step must keep working under Miri's target configuration. Keeping the Luau depen
 ## CI
 
 Pending: the orchestrator pushes `m3b/t1a-luau-spike` to a draft PR so Windows, Linux and macOS
-build Luau and run the 29 tests. Expected red regardless: the licences job (advisories,
+build Luau and run the 31 tests. Expected red regardless: the licences job (advisories,
 above).
 
 ## Recommendation
@@ -171,7 +182,7 @@ above).
 
 1. `mlua = { version = "0.12", features = ["luau"] }`, no `send`; the Lua state lives on the
    script thread.
-2. Before `sandbox(true)`: remove `require`, `loadstring`, `os`, `collectgarbage`, `getfenv`,
+2. Before `sandbox(true)`: remove `require`, `loadstring`, `os`, `collectgarbage`, `gcinfo`, `print`, `getfenv`,
    `setfenv`, `math.randomseed`; install the seeded `math.random`.
 3. Load every script with `ChunkMode::Text`.
 4. Budget by `set_interrupt`, counting interrupt points with a sticky "over budget" error;

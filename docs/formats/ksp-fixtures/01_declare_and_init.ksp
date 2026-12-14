@@ -1,5 +1,6 @@
 { fixture 01: every subset variable kind, the array fill rule and constants
   input: none (on init only)
+  (B) throughout: `&` binds looser than arithmetic, and reals print as in ksp.md 1.3
   expect:
     log "7 -3 0.25 harp"            (int, int array cell, real, string)
     log "4 4 4 9"                   (%steps filled with its last initializer from index 2 on; %ones all 9)
