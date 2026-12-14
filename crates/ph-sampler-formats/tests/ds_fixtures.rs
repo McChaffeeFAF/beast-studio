@@ -572,14 +572,69 @@ fn fixtures() -> Vec<Fixture> {
                 has_note(i, "element:ui");
                 let ui = &i.instrument.extra["dspreset.ui"];
                 assert!(ui.contains("translationTable") && ui.contains("Mystery"));
+                // M3b/T2: the UI's knobs, menu and button are controls
+                let c = |n: &str| {
+                    i.instrument
+                        .control_named(n)
+                        .unwrap_or_else(|| panic!("control {n}"))
+                };
+                let vol = c("Volume");
+                assert_eq!(
+                    (vol.kind, vol.value, vol.min, vol.max),
+                    (ControlKind::Knob, 0.8, 0.0, 1.0)
+                );
+                assert_eq!(
+                    vol.bindings,
+                    vec![ControlBinding::new(
+                        BindingTarget::Instrument {
+                            param: BindParam::Gain
+                        },
+                        0.0,
+                        1.0
+                    )]
+                );
+                let tone = c("Tone");
+                assert_eq!(tone.value, 0.5);
+                let g = zone_of(i, "a.wav").group;
+                assert_eq!(
+                    tone.bindings[0].target,
+                    BindingTarget::Effect {
+                        group: g,
+                        slot: 0,
+                        param: "cutoff".into()
+                    }
+                );
+                assert_eq!(
+                    tone.bindings[0].points,
+                    vec![[0.0, 60.0], [0.5, 1000.0], [1.0, 20_000.0]]
+                );
+                // CC 74 moves the same filter: it is the Tone knob's controller, not a route
+                assert_eq!(tone.cc, Some(74));
                 let r = routes(i, zone_of(i, "a.wav"));
-                let cc = r
-                    .iter()
-                    .find(|r| r.source == ModSource::Cc { controller: 74 })
-                    .unwrap();
-                assert_eq!(cc.target, ModTarget::Cutoff);
-                assert!(close(cc.depth, 4800.0), "200 → 3200 Hz = 4 octaves");
+                assert!(
+                    !r.iter()
+                        .any(|r| r.source == ModSource::Cc { controller: 74 }),
+                    "no route as well: {r:?}"
+                );
                 has_note(i, "midi:cc");
+                let menu = c("menu");
+                assert_eq!(
+                    (menu.kind, menu.value, &menu.display.labels[..]),
+                    (ControlKind::Menu, 0.0, &["A".to_string()][..])
+                );
+                assert_eq!(
+                    menu.bindings[0].target,
+                    BindingTarget::Group {
+                        group: g,
+                        param: BindParam::Gain
+                    }
+                );
+                let button = c("button");
+                assert_eq!((button.kind, button.value), (ControlKind::Switch, 0.0));
+                assert!(c("Mystery").bindings.is_empty());
+                // bindings with no target are listed; CC 7's route-less binding stays kept
+                has_note(i, "ui:binding:SAMPLE_START");
+                has_note(i, "ui:binding:TEXT");
                 has_note(i, "binding:SAMPLE_START");
             },
         },
@@ -675,6 +730,114 @@ fn fixtures() -> Vec<Fixture> {
                         .contains_key("dspreset.group1.oscillators")
                 );
                 assert!(i.report.unknown.iter().any(|(w, _)| w == "element:mystery"));
+            },
+        },
+        Fixture {
+            id: "F-DS-15",
+            preset: r#"<DecentSampler>
+  <ui width="600" height="300"><tab name="main">
+    <labeled-knob x="10" y="10" label="Tone" minValue="0" maxValue="10" value="5" valueType="integer"><binding type="amp" level="group" groupIndex="0" parameter="GROUP_TUNING" translationOutputMin="-12" translationOutputMax="12"/></labeled-knob>
+    <labeled-knob x="90" y="10" label="Tone" style="linear_vertical" minValue="0" maxValue="1" value="0.25"><binding type="amp" level="instrument" parameter="ENV_ATTACK" translationOutputMin="0.001" translationOutputMax="2"/><binding type="effect" level="group" groupIndex="1" position="0" parameter="FX_FILTER_RESONANCE" translationOutputMin="0" translationOutputMax="5" translationReversed="true"/></labeled-knob>
+    <menu x="10" y="100" value="2"><option name="Soft"><binding type="amp" level="group" groupIndex="1" parameter="AMP_VOLUME" translation="fixed_value" translationValue="0.25"/></option><option name="Mid"><binding type="amp" level="group" groupIndex="1" parameter="AMP_VOLUME" translation="fixed_value" translationValue="0.5"/></option><option name="Loud"><binding type="amp" level="group" groupIndex="1" parameter="AMP_VOLUME" translation="fixed_value" translationValue="1"/></option></menu>
+    <button x="10" y="150" value="1"><state name="Left"><binding type="amp" level="instrument" parameter="PAN" translation="fixed_value" translationValue="-100"/></state><state name="Right"><binding type="amp" level="instrument" parameter="PAN" translation="fixed_value" translationValue="100"/></state></button>
+  </tab></ui>
+  <groups>
+    <group name="A" volume="0.5"><sample path="a.wav" rootNote="60" loNote="48" hiNote="60"/></group>
+    <group name="B"><effects><effect type="lowpass" frequency="4000" resonance="1"/></effects><sample path="b.wav" rootNote="72" loNote="61" hiNote="84"/></group>
+  </groups>
+  <midi><cc number="1"><binding type="amp" level="group" groupIndex="0" parameter="GROUP_TUNING" translationOutputMin="-2" translationOutputMax="2"/></cc></midi>
+</DecentSampler>"#,
+            samples: vec![s("a.wav"), s("b.wav")],
+            phrase: vec![(55, 0, 4, 0.8), (72, 4, 4, 0.8)],
+            check: |i| {
+                let c = |n: &str| {
+                    i.instrument
+                        .control_named(n)
+                        .unwrap_or_else(|| panic!("control {n}"))
+                };
+                let (a, b) = (zone_of(i, "a.wav").group, zone_of(i, "b.wav").group);
+                // an integer knob: stepped; group tuning over the saved 0
+                let tone = c("Tone");
+                assert_eq!(
+                    (tone.kind, tone.value, tone.display.steps),
+                    (ControlKind::Knob, 5.0, Some(11))
+                );
+                assert_eq!(
+                    tone.bindings,
+                    vec![ControlBinding::new(
+                        BindingTarget::Group {
+                            group: a,
+                            param: BindParam::Tune
+                        },
+                        -12.0,
+                        12.0
+                    )]
+                );
+                // CC 1 moves the same group tuning: the knob's controller
+                assert_eq!(tone.cc, Some(1));
+                assert!(
+                    i.instrument
+                        .modulation
+                        .iter()
+                        .all(|r| r.source != ModSource::Cc { controller: 1 })
+                );
+                // a duplicate label gets a unique name and keeps its label; a linear style is a slider
+                let s2 = c("Tone_2");
+                assert_eq!((s2.kind, s2.label.as_str()), (ControlKind::Slider, "Tone"));
+                assert_eq!(
+                    s2.bindings[0],
+                    ControlBinding::new(
+                        BindingTarget::Instrument {
+                            param: BindParam::Attack
+                        },
+                        0.001,
+                        2.0
+                    )
+                );
+                // reversed, resonance 0..5 → the filter effect's 0..1
+                assert_eq!(
+                    s2.bindings[1],
+                    ControlBinding::new(
+                        BindingTarget::Effect {
+                            group: b,
+                            slot: 0,
+                            param: "resonance".into()
+                        },
+                        1.0,
+                        0.0
+                    )
+                );
+                // a three-option menu: a table of group gains over the saved 1.0; value is 1-based
+                let m = c("menu");
+                assert_eq!((m.value, m.display.labels.len()), (1.0, 3));
+                assert_eq!(
+                    m.bindings[0].target,
+                    BindingTarget::Group {
+                        group: b,
+                        param: BindParam::Gain
+                    }
+                );
+                assert_eq!(
+                    m.bindings[0].points,
+                    vec![[0.0, 0.25], [0.5, 0.5], [1.0, 1.0]]
+                );
+                // a two-state button is a switch: instrument pan -1 → 1
+                let p = c("button");
+                assert_eq!((p.kind, p.value), (ControlKind::Switch, 1.0));
+                assert_eq!(
+                    p.bindings,
+                    vec![ControlBinding::new(
+                        BindingTarget::Instrument {
+                            param: BindParam::Pan
+                        },
+                        -1.0,
+                        1.0
+                    )]
+                );
+                // group A's 0.5 volume is the base its gain is a factor of
+                let ga = &i.instrument.groups[&a];
+                assert_eq!(ga.name, "A");
+                has_note(i, "midi:cc");
             },
         },
     ]
