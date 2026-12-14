@@ -34,6 +34,7 @@ pub mod plugin_ui;
 pub mod proposals;
 pub mod recorder;
 pub mod sampler_map;
+pub mod sampler_script;
 pub mod sampler_ui;
 pub mod settings;
 pub mod splash;

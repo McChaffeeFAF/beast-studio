@@ -685,3 +685,61 @@ fn address_sanitizer() {
     );
     assert_eq!(line_in("myscript:9: x"), None);
 }
+
+/// Every example in `docs/formats/luau-api.md` and the three shipped example scripts load,
+/// run their callbacks on a few notes, controllers, controls and timers, and log no error.
+#[test]
+fn the_documented_examples_run_without_an_error() {
+    let doc = include_str!("../../../../docs/formats/luau-api.md");
+    let mut blocks: Vec<String> = doc
+        .split("```lua\n")
+        .skip(1)
+        .map(|b| b.split("```").next().unwrap().to_string())
+        .collect();
+    blocks.push(
+        include_str!("../../../../crates/ph-sampler-formats/src/build/examples/legato.luau").into(),
+    );
+    blocks.push(
+        include_str!("../../../../crates/ph-sampler-formats/src/build/examples/humanize.luau")
+            .into(),
+    );
+    blocks.push(
+        include_str!("../../../../crates/ph-sampler-formats/src/build/examples/strum.luau").into(),
+    );
+    assert!(blocks.len() >= 10, "{}", blocks.len());
+    for src in &blocks {
+        let mut h = host(src);
+        assert!(h.running(), "{src}");
+        let ev = |time, item| Input::Event(Stamped { time, item });
+        let inputs = [
+            ev(
+                0,
+                ScriptEvent::Controller {
+                    controller: 1,
+                    value: 0.5,
+                },
+            ),
+            on(10, 1, 60),
+            on(2000, 2, 64), // over the held 60: a legato transition
+            off(2500, 1, 60),
+            ev(
+                3000,
+                ScriptEvent::Control {
+                    control: 0,
+                    value: 0.75,
+                },
+            ),
+            on(3010, 3, 67),
+            off(3015, 3, 67), // released at once: before a humanized start
+            off(9000, 2, 64),
+        ];
+        let (out, log) = run(&mut h, &inputs);
+        assert!(h.running(), "{src}\n{}", messages(&log));
+        assert!(
+            log.iter().all(|l| l.level != LogLevel::Error),
+            "{src}\n{}",
+            messages(&log)
+        );
+        assert!(!out.is_empty(), "{src}");
+    }
+}

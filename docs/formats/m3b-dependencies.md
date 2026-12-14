@@ -101,6 +101,11 @@ loop iterations, not instructions.** Measured:
   arbitrarily large builtin call; measured for `string.rep` (64 MB is one interrupt). Other
   builtins that loop in C (`table.concat`, `table.sort` without a comparator) were not
   measured; T3 should check them. The memory cap is what stops a huge `string.rep`.
+  **Measured in T3** (`ph-script` `c_loops_cost_one_point`, Luau 0.748, level 1):
+  `table.concat` of 1000 strings and a comparator-less `table.sort` of 1000 cost **1** point
+  each, `string.rep('x', 1e6)` 2; a `table.sort` with a Luau comparator costs over 10 000
+  (one call per comparison). So C loops are bounded by their input size, which the memory cap
+  bounds: the worst a callback can do inside the budget is sort or join what fits in 16 MiB.
 
 **Consequence for M3b contract 1:** it says the budget is "counted in Luau instructions".
 It is counted in **interrupt points** (calls, returns, back-edges, pattern steps). That is
@@ -119,7 +124,9 @@ level.
   so it is **not recommended**. Swallowing is harmless: the refused allocation never happens,
   the cap still holds, and the sticky budget still ends the callback. T3 should report "memory
   cap reached" from the error when it reaches the host, and otherwise rely on the cap and the
-  budget.
+  budget. **Done in T3:** a memory error that reaches the host stops the script for good
+  ("the script is stopped (…); the instrument plays unscripted"); one swallowed by `pcall`
+  leaves the cap in force (`runaway_memory_stops_the_script_for_good`).
 
 ### Threading (`threading.rs`)
 

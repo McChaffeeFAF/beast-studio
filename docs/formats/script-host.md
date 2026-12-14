@@ -6,10 +6,10 @@ touch. This is the contract the Luau host (M3b/T3) and the KSP layer (M3b/T5) im
 M3b/T0 defines it and proves it with a Rust test engine. Code: `crates/ph-script`
 (re-exported as `ph_sampler::script`), the engine side in `crates/ph-engine/src/script.rs`.
 
-**In this build no saved script runs.** A Luau or KSP script is stored, saved and loaded
-with its instrument, and the instrument plays unscripted with a warning
-("its luau script does not run in this build yet"). `sampler.script_log` says when each
-language runs.
+**Luau scripts run since M3b/T3** (the API for authors: [`luau-api.md`](luau-api.md)). A
+KSP script is stored, saved and loaded with its instrument, and the instrument plays
+unscripted with a warning until M3b/T5. `sampler.script_log` says when each language
+runs.
 
 ## 1. Time
 
@@ -68,7 +68,9 @@ actions are not ready is a **script underrun**: the block's incoming notes play 
 actions that arrive later for that block are dropped, and `EngineStats.script_underruns`
 (beside `underruns`, engine-wide, shown by `get_state { view: controls }`) goes up. The simulated device waits up to 5 s per block (as streaming does) and offline renders up to
 60 s, so oracle tests compare equal data and assert zero underruns. Past those limits the
-block counts as an underrun; T3 should make an offline timeout a render error instead.
+block counts as an underrun live; **offline, a script that did not answer in time is a
+render error** (`EngineError::Script`, "script error: …"), never a silent unscripted block
+(M3b/T3; tested: `an_offline_script_timeout_is_a_render_error`).
 
 ## 2. Callbacks (events)
 
@@ -81,8 +83,22 @@ block counts as an underrun; T3 should make an offline timeout a render error in
 | `control` | `Control` | `control` (control id), `value` in the control's range |
 | `timer` | `Timer` | `token` (u64, from `set_timer`) |
 
-In T0 the engine sends `note` and `release` only; controller lanes, automation and control
-moves still go straight to the sampler (T3 routes them through the script).
+Since T3 the engine also sends `controller` and `control`:
+
+- **Controller lanes** (a pattern's CC and pitch-bend lanes on a scripted channel) go
+  through the lead like notes: walked ahead, chased (the value at the position is re-sent)
+  at play start, after a resync and at every loop wrap, so `controller` callbacks from lanes
+  are **identical live and offline at any block size** (tested:
+  `controller_lanes_reach_the_script_identically_live_and_offline`). At one time, a
+  segment's events go note-offs, then controllers, then note-ons.
+- **Live controllers** (a hardware CC, the typing keyboard's mod wheel) take the one-block
+  path, like live notes.
+- **`control`**: a control moved by its parameter (a project edit, automation, a learned
+  CC) reaches the script at the start of the next block, on the one-block path. These are
+  deterministic for a given block size but **not across block sizes**. A control the script
+  moves itself (`set control`) does not call it back.
+- The sampler still applies controllers itself (crossfades, conditions, CC triggers): the
+  script hears them, it does not filter them.
 
 Note ids: the engine's sequenced notes use `0x4000_0000 | n`, preview/live notes count from
 0, and notes a script makes have `SCRIPT_NOTE_BIT = 0x8000_0000` set, so ids never collide.
@@ -103,11 +119,13 @@ Note ids: the engine's sequenced notes use `0x4000_0000 | n`, preview/live notes
 | set timer | a `timer` callback after *n* frames | frames |
 
 A child note without a duration is released with its parent. A child of a note that is not
-sounding does not start. In T0 the sampler plays note-on and note-off actions; per-note
-volume/pan/tune changes (other than the incoming note's tune and pan, which ride on its
-note-on),
-group and zone parameters and control moves are accepted but have no effect until M3b/T2
-(parameters) and T3 (controls).
+sounding does not start. Since T3 the sampler plays every action: per-note tune, volume and
+pan (applied from the next 32-frame control period; the incoming note's own changes ride on
+its note-on), group and zone `gain`, `volume`, `pan` and `tune` (offsets over the model's
+values, kept until the instance resets) and control moves. `cutoff`, `resonance`,
+`attack` and `release` are accepted and have no effect until M3b/T2 adds those parameter
+targets. What `init` does (group parameters, controls) survives the play-start reset: it is
+delivered with the first input after it (T0 dropped it).
 
 ## 4. Budget
 
