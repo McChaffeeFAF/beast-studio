@@ -258,3 +258,45 @@ fn an_agent_scripts_legato_humanize_and_harmony_and_the_export_matches_the_oracl
         "without the script no bar has its third: {plain:?}"
     );
 }
+
+/// M3b criterion 8 through MCP: every M3b command is listed by `list_commands` and describes
+/// itself (a summary, every parameter described, unknown parameters refused), and the server
+/// instructions tell agents about controls and scripts.
+#[test]
+fn every_m3b_command_is_listed_and_described_and_the_instructions_name_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = studio(dir.path());
+    let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
+    let listed = call(&a, "list_commands", json!({ "filter": "sampler" }));
+    let ids: Vec<&str> = listed["commands"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{listed}"))
+        .iter()
+        .map(|c| c.as_str().unwrap().split(' ').next().unwrap())
+        .collect();
+    for id in crate::coverage::M3B_COMMANDS {
+        assert!(ids.contains(id), "{id} is listed: {ids:?}");
+        let d = call(&a, "describe_command", json!({ "id": id }));
+        assert!(d["summary"].as_str().unwrap().len() > 20, "{id}: {d}");
+        assert_eq!(d["params"]["additionalProperties"], json!(false), "{id}");
+        let props = d["params"]["properties"].as_object().unwrap();
+        assert!(props.contains_key("instrument"), "{id}");
+        for (name, p) in props {
+            assert!(p["description"].is_string(), "{id}.{name}");
+        }
+    }
+    let text = include_str!("mcp.rs");
+    let at = text.find("const INSTRUCTIONS").unwrap();
+    let block = &text[at..text[at..].find("pub struct PatternhausServer").unwrap() + at];
+    for word in [
+        "view controls",
+        "sampler.control_set",
+        "sampler.script_set",
+        "sampler.script_log",
+        "luau-api.md",
+        "sampler.skin_set",
+        "snapshot kind skin",
+    ] {
+        assert!(block.contains(word), "the instructions mention {word}");
+    }
+}
