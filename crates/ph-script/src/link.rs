@@ -83,6 +83,9 @@ pub struct ScriptLog {
     /// The script thread has tried to make the script (whether or not it could): until then
     /// `running` is false only because the instance is new.
     made: AtomicBool,
+    /// The script's persistent values as it last reported them (M3b/T5), for the control
+    /// side to write back into the instrument model.
+    persistent: Mutex<Option<Vec<(String, PersistentValue)>>>,
 }
 
 #[derive(Default)]
@@ -127,6 +130,19 @@ impl ScriptLog {
         self.made.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    /// The persistent values the script last reported (`None` before it reported any).
+    pub fn persistent(&self) -> Option<Vec<(String, PersistentValue)>> {
+        self.persistent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Records the script's persistent values (script thread).
+    pub fn set_persistent(&self, values: Vec<(String, PersistentValue)>) {
+        *self.persistent.lock().unwrap_or_else(|e| e.into_inner()) = Some(values);
+    }
+
     pub fn clear(&self) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.lines.clear();
@@ -140,6 +156,8 @@ pub struct ScriptSpec {
     pub language: String,
     pub source: String,
     pub config: HostConfig,
+    /// What the engine may know about the instrument (M3b/T5), given to it before init.
+    pub instrument: Option<std::sync::Arc<InstrumentInfo>>,
 }
 
 /// One script instance's shared end on the script thread. The [`ScriptHost`] itself lives
@@ -173,10 +191,15 @@ impl Worker {
     fn make_host(&self) -> Option<ScriptHost> {
         let spec = self.spec.lock().unwrap_or_else(|e| e.into_inner()).take()?;
         let mut host = match (spec.factory)(&spec.language, &spec.source) {
-            Ok(engine) => ScriptHost::new(engine, spec.config),
+            Ok(engine) => {
+                ScriptHost::with_instrument(engine, spec.config, spec.instrument.as_deref())
+            }
             Err(why) => ScriptHost::failed(spec.config, &why),
         };
         self.log.push(host.take_log());
+        if let Some(p) = host.take_persistent() {
+            self.log.set_persistent(p);
+        }
         self.log.running.store(host.running(), Relaxed);
         self.log
             .made
@@ -219,6 +242,9 @@ impl Worker {
             }
             st.covered = host.covered();
             st.owed = true;
+        }
+        if let Some(p) = host.take_persistent() {
+            self.log.set_persistent(p);
         }
         let log = host.take_log();
         if !log.is_empty() {
@@ -283,6 +309,8 @@ impl ScriptThread {
             let shared = self.shared.clone();
             let handle = std::thread::Builder::new()
                 .name("beast-script".into())
+                // KSP checks and evaluates expression trees recursively (height capped)
+                .stack_size(8 << 20)
                 .spawn(move || run(shared))
                 .expect("spawn the script thread");
             let _ = self.shared.thread.set(handle.thread().clone());
@@ -680,6 +708,7 @@ impl ScriptPort {
                         tune,
                         volume: 0.0,
                         pan,
+                        groups: ALL_GROUPS,
                     },
                     ScriptEvent::NoteOff { id, key, velocity } => {
                         ScriptAction::NoteOff { id, key, velocity }
@@ -714,6 +743,7 @@ mod tests {
                 seed: script_seed(1),
                 budget: Budget::default(),
             },
+            instrument: None,
         }
     }
 

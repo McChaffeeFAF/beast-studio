@@ -1,0 +1,29 @@
+{ fixture 28 (M3b/T5): event and keyboard variables
+  input:  cc 64=127 @0, on 60/100 @10, on 64/90 @20, off 60 @110
+  expect: log "held 1 1 127 0 2 0" @10 ($NOTE_HELD, %KEY_DOWN[60], %CC[64], %CC_TOUCHED[64] (0: no CC this callback),
+                                         $NUM_GROUPS, $CURRENT_SCRIPT_SLOT)
+          log "par 7 7" @20            (%EVENT_PAR[0] and get_event_par read the same free parameter)
+          log "rel 0 0 100" @110       ($NOTE_HELD after key-up, %KEY_DOWN[60], the event's velocity)
+          log "touched 1" @0           (%CC_TOUCHED in on controller)
+          log "bend 1" @0              ($VCC_PITCH_BEND is controller 128, past the 0..127 CCs)
+  instrument: groups 0 "a", 1 "b"
+}
+on controller
+    message("touched " & %CC_TOUCHED[$CC_NUM])
+    if ($VCC_PITCH_BEND = 128 and $VCC_MONO_AT = 129)
+        message("bend 1")
+    end if
+end on
+on note
+    if ($EVENT_NOTE = 60)
+        message("held " & $NOTE_HELD & " " & %KEY_DOWN[60] & " " & %CC[64] & " " & %CC_TOUCHED[64] & " " & $NUM_GROUPS & " " & $CURRENT_SCRIPT_SLOT)
+    else
+        set_event_par($EVENT_ID, $EVENT_PAR_0, 7)
+        message("par " & %EVENT_PAR[0] & " " & get_event_par($EVENT_ID, $EVENT_PAR_0))
+    end if
+end on
+on release
+    if ($EVENT_NOTE = 60)
+        message("rel " & $NOTE_HELD & " " & %KEY_DOWN[60] & " " & $EVENT_VELOCITY)
+    end if
+end on

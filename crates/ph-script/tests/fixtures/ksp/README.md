@@ -1,10 +1,14 @@
-# KSP fixtures (M3b/T1b)
+# KSP fixtures (M3b/T1b, M3b/T5)
 
-Small KSP scripts written for Beast Studio from [`../ksp.md`](../ksp.md), one feature each.
+Small KSP scripts written for Beast Studio from
+[`docs/formats/ksp.md`](../../../../../docs/formats/ksp.md), one feature each.
 None is copied or adapted from NI's manual or from any other script.
 
-They live here because `ph-script` does not exist on the T1b branch; M3b/T5 moves them to
-`crates/ph-script/tests/fixtures/ksp/` and turns each header into a test.
+T1b wrote 01–23 in `docs/formats/ksp-fixtures/` (`ph-script` did not exist yet); M3b/T5
+moved them here and added 24–31 (`random()` with `wait()`, an overrun, a sustain pedal, and the
+parity rows no other fixture reaches). Each header is a test in `../../ksp_fixtures.rs`, which
+checks the exact actions and log lines, and every fixture also plays through the engine in
+`ph-engine`'s `tests::m3b_ksp`.
 
 **Header format.** Each file starts with a `{ … }` comment:
 

@@ -1,0 +1,16 @@
+{ fixture 24 (M3b/T5): random() and wait() together; the seed makes every render the same
+  input:  on 60/100 @0, off 60 @500
+  expect: three notes 0..12 semitones above 60, at 0, 100 and 200 ms, each 50 ms long
+          (B: random comes from the instance's seeded stream, wait is in sample time)
+}
+on init
+    declare $i
+end on
+on note
+    $i := 0
+    while ($i < 3)
+        play_note($EVENT_NOTE + random(0, 12), 90, 0, 50000)
+        wait(100000)
+        inc($i)
+    end while
+end on

@@ -685,3 +685,67 @@ fn the_example_instruments_run_and_render_deterministically() {
         );
     }
 }
+
+/// M3b/T5, persistence end to end: a running KSP instance reports its persistent widget
+/// (engine → `script_status`), `sampler.script_persist` writes it into the model once, and a
+/// fresh instance (after `sampler.script_set`) starts from the saved value.
+#[test]
+fn a_ksp_persistent_value_is_written_back_and_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = studio(dir.path());
+    let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
+    let sfz = write_strings(dir.path());
+    call(
+        &a,
+        "run",
+        json!({ "id": "sampler.import", "params": { "path": sfz.to_string_lossy() } }),
+    );
+    let set = |a: &Agent, src: &str| {
+        call(
+            a,
+            "run",
+            json!({ "id": "sampler.script_set", "params": {
+                "instrument": 0, "language": "ksp", "source": src } }),
+        );
+    };
+    let run = |a: &Agent, id: &str| {
+        call(a, "run", json!({ "id": id, "params": { "instrument": 0 } }))
+            .value()
+            .unwrap()["results"][0]["result"]
+            .clone()
+    };
+    set(
+        &a,
+        "on init\n  declare ui_knob $Tone (0, 100, 1)\n  make_persistent($Tone)\n  $Tone := 42\nend on\n",
+    );
+    let mut out = Value::Null;
+    wait_for(
+        || {
+            out = run(&a, "sampler.script_persist");
+            out["written"] == true
+        },
+        "the instance reports $Tone",
+    );
+    assert_eq!(out["persistent"]["Tone"], json!(42), "{out}");
+    assert_eq!(
+        run(&a, "sampler.script_persist")["written"],
+        false,
+        "the same values are not written twice"
+    );
+
+    // a new script text keeps the saved values; its instance restores them after on init
+    set(
+        &a,
+        "on init\n  declare ui_knob $Tone (0, 100, 1)\n  make_persistent($Tone)\nend on\non persistence_changed\n  message(\"tone \" & $Tone)\nend on\n",
+    );
+    let mut log = Value::Null;
+    let t = Instant::now();
+    while !log.to_string().contains("tone 42") {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "the restored value: {log}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        log = run(&a, "sampler.script_log");
+    }
+}

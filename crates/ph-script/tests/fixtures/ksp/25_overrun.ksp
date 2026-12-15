@@ -1,0 +1,14 @@
+{ fixture 25 (M3b/T5): a callback that never ends runs past its budget
+  input:  on 60/100 @0, off 60 @200, cc 1=64 @300
+  expect: voice 60 vel 100 @0 unscripted (the play_note before the loop is dropped),
+          release 60 @200; one error line for the overrun on note;
+          the script keeps running: log "still here" @300
+}
+on note
+    play_note(72, 100, 0, -1)
+    while (1 = 1)
+    end while
+end on
+on controller
+    message("still here")
+end on

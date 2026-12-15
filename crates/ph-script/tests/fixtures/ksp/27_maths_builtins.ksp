@@ -1,0 +1,19 @@
+{ fixture 27 (M3b/T5): the rest of the maths, real arrays and the maths constants
+  input: none
+  expect:
+    log "2.718282 8.0 0.0 3.0 2.0 3.0"   (exp 1, exp2 3, log 1, log2 8, log10 100, cbrt 27)
+    log "1.0 0.0 0.0 1.570796 0.0 0.785398" (cos 0, sin 0, tan 0, acos 0, asin 0, atan 1)
+    log "3.141593 2.718282 1 64"          (~NI_MATH_PI, ~NI_MATH_E, msb and lsb of 192)
+    log "2.5 1 0"                         (a real array cell; in_range on reals; signbit of 0.5)
+    log "-1.5 1.0"                        (abs and real mod)
+}
+on init
+    declare ?ra[3] := (0.5, 2.5)
+    message(exp(1.0) & " " & exp2(3.0) & " " & log(1.0) & " " & log2(8.0) & " " & log10(100.0) & " " & cbrt(27.0))
+    message(cos(0.0) & " " & sin(0.0) & " " & tan(0.0) & " " & acos(0.0) & " " & asin(0.0) & " " & atan(1.0))
+    message(~NI_MATH_PI & " " & ~NI_MATH_E & " " & msb(192) & " " & lsb(192))
+    if (in_range(?ra[2], 2.0, 3.0))
+        message(?ra[2] & " " & 1 & " " & signbit(?ra[0]))
+    end if
+    message(-abs(-1.5) & " " & 7.0 mod 2.0)
+end on

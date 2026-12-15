@@ -55,6 +55,7 @@
 
 pub mod engine;
 pub mod host;
+pub mod ksp;
 pub mod link;
 #[cfg(feature = "luau")]
 pub mod luau;
@@ -97,15 +98,15 @@ pub(crate) fn splitmix64(state: &mut u64) -> u64 {
 pub const LANGUAGES: &[&str] = &["luau", "ksp"];
 
 /// True when scripts in `language` run in this build: Luau when the crate is built with its
-/// `luau` feature (the front ends switch it on; M3b/T3), KSP from M3b/T5. A script that does
+/// `luau` feature (the front ends switch it on; M3b/T3), KSP always (M3b/T5). A script that does
 /// not run is reported and its instrument plays unscripted, without a link to the script
 /// thread.
 pub fn runs(language: &str) -> bool {
-    language == "luau" && cfg!(feature = "luau")
+    (language == "luau" && cfg!(feature = "luau")) || language == "ksp"
 }
 
 /// The engine for a saved script, in this build (made on the script thread). Luau runs with
-/// the `luau` feature; KSP is M3b/T5. The error is the reason, shown in the script log; the
+/// the `luau` feature; KSP always (M3b/T5). The error is the reason, shown in the script log; the
 /// instrument then plays unscripted.
 pub fn create_engine(language: &str, source: &str) -> Result<Box<dyn ScriptEngine>, String> {
     match language {
@@ -116,10 +117,7 @@ pub fn create_engine(language: &str, source: &str) -> Result<Box<dyn ScriptEngin
             let _ = source;
             Err("Luau scripts do not run in this build (it was built without Luau); the instrument plays unscripted".into())
         }
-        "ksp" => Err(
-            "KSP scripts do not run in this build yet (M3b/T5); the instrument plays unscripted"
-                .into(),
-        ),
+        "ksp" => ksp::create(source),
         other => Err(format!("unknown script language {other:?} (luau or ksp)")),
     }
 }
