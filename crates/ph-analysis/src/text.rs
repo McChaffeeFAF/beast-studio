@@ -357,7 +357,7 @@ const GLYPHS: &[(char, [&str; 7])] = &[
 pub const GLYPH_W: u32 = 5;
 pub const GLYPH_H: u32 = 7;
 
-fn glyph(c: char) -> Option<&'static [&'static str; 7]> {
+pub(crate) fn glyph(c: char) -> Option<&'static [&'static str; 7]> {
     let c = c.to_ascii_uppercase();
     GLYPHS.iter().find(|(g, _)| *g == c).map(|(_, rows)| rows)
 }

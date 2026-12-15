@@ -356,6 +356,11 @@ pub struct SkinWidget {
     /// item; an image widget draws it still.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<SkinImage>,
+    /// One image per value of the control instead of frames of one strip: a switch's off
+    /// and on, a menu's or stepped button's items (DecentSampler image buttons). The value
+    /// picks the image (rounded, clamped to the list).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<SkinImage>,
     /// Drawn instead of `image` while the pointer is over the widget (same frames).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hover: Option<SkinImage>,
@@ -407,6 +412,7 @@ impl SkinWidget {
             height: h,
             control: None,
             image: None,
+            states: Vec::new(),
             hover: None,
             pressed: None,
             text: None,
@@ -432,16 +438,20 @@ impl SkinWidget {
         self.image = Some(image);
         self
     }
-    /// The images the widget draws, in order: `image`, `hover`, `pressed`.
+    /// The images the widget draws, in order: `image`, `states`, `hover`, `pressed`.
     pub fn images(&self) -> impl Iterator<Item = &SkinImage> {
-        [&self.image, &self.hover, &self.pressed]
-            .into_iter()
-            .flatten()
+        self.image
+            .iter()
+            .chain(self.states.iter())
+            .chain(self.hover.iter())
+            .chain(self.pressed.iter())
     }
     fn images_mut(&mut self) -> impl Iterator<Item = &mut SkinImage> {
-        [&mut self.image, &mut self.hover, &mut self.pressed]
-            .into_iter()
-            .flatten()
+        self.image
+            .iter_mut()
+            .chain(self.states.iter_mut())
+            .chain(self.hover.iter_mut())
+            .chain(self.pressed.iter_mut())
     }
 }
 
@@ -459,7 +469,12 @@ pub struct Skin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<SkinImage>,
     /// The widgets, drawn in order (later ones on top). At most 512.
-    #[serde(default, rename = "widget", alias = "widgets", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        rename = "widget",
+        alias = "widgets",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub widgets: Vec<SkinWidget>,
     #[serde(flatten)]
     #[schemars(skip)]
@@ -517,7 +532,10 @@ impl Skin {
     }
 
     /// The widgets that show control `name`, with their index.
-    pub fn widgets_of<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (usize, &'a SkinWidget)> {
+    pub fn widgets_of<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> impl Iterator<Item = (usize, &'a SkinWidget)> {
         self.widgets
             .iter()
             .enumerate()
@@ -604,7 +622,12 @@ pub fn validate_skin(s: &Skin) -> ModelResult<()> {
         if let Some([lo, hi]) = w.keys
             && (lo > hi || hi > 127)
         {
-            return bad(format!("{what}: keys {lo}..{hi} must be 0..=127, low first"));
+            return bad(format!(
+                "{what}: keys {lo}..{hi} must be 0..=127, low first"
+            ));
+        }
+        if w.states.len() > MAX_STRIP_FRAMES as usize {
+            return bad(format!("{what}: at most {MAX_STRIP_FRAMES} state images"));
         }
         if w.colors.len() > MAX_KEY_COLORS {
             return bad(format!("{what}: at most {MAX_KEY_COLORS} colour ranges"));
@@ -647,9 +670,9 @@ pub fn skin_warnings(inst: &HausInstrument) -> Vec<String> {
             Some(c) if inst.control_named(c).is_none() => out.push(format!(
                 "widget {n} ({kind}): no control named {c:?}; not drawn"
             )),
-            None if w.kind.drives_control() => out.push(format!(
-                "widget {n} ({kind}) names no control; not drawn"
-            )),
+            None if w.kind.drives_control() => {
+                out.push(format!("widget {n} ({kind}) names no control; not drawn"))
+            }
             _ => {}
         }
     }

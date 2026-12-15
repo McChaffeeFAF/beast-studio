@@ -112,7 +112,10 @@ mod tests {
     fn a_skin_round_trips_to_the_same_bytes() {
         let s = sample();
         let text = skin_to_toml(&s).unwrap();
-        assert!(text.starts_with("format = \"beast-skin\"\nversion = 1\n"), "{text}");
+        assert!(
+            text.starts_with("format = \"beast-skin\"\nversion = 1\n"),
+            "{text}"
+        );
         assert!(text.contains("[[widget]]"), "{text}");
         assert!(text.contains("#80ffffff"), "{text}");
         let (back, w) = skin_from_toml(&text).unwrap();

@@ -270,6 +270,7 @@ mod tests {
                 panic!("fake importer bug");
             }
             Ok(Imported {
+                ui: Vec::new(),
                 instrument: HausInstrument::new(&input.name()),
                 samples: Vec::new(),
                 report: ImportReport {

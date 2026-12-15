@@ -21,9 +21,7 @@ use super::sampler::{Import, InstrumentOnly, Load, SaveNative};
 use super::util::*;
 use crate::*;
 use ph_core::*;
-use ph_formats::instrument::{
-    INSTRUMENT_FILE, INSTRUMENT_SAMPLES_DIR, load_instrument, save_instrument,
-};
+use ph_formats::instrument::{INSTRUMENT_FILE, INSTRUMENT_SAMPLES_DIR, save_instrument};
 use ph_sampler_formats::{
     ImportError, ImportInput, Imported, PresetChoice, SampleEncoding, SampleSource, audio_wav,
     import_with,
@@ -73,8 +71,13 @@ fn copy_ui(
     target: &Path,
 ) -> CmdResult<Vec<String>> {
     let mut out = Vec::with_capacity(inst.ui.len());
+    // the ui files resolve against `ui_folder` when the samples are linked elsewhere (M3b/T4)
+    let mut root = inst.clone();
+    if root.ui_folder.is_some() {
+        root.folder = root.ui_folder.clone();
+    }
     for u in &inst.ui {
-        let src = sample_file(ctx, inst, &SampleRef::File(u.clone()))?;
+        let src = sample_file(ctx, &root, &SampleRef::File(u.clone()))?;
         if join_rel(target, u) == src {
             out.push(u.clone());
         } else {
@@ -82,6 +85,15 @@ fn copy_ui(
         }
     }
     Ok(out)
+}
+
+/// `old -> new` for the ui files a copy renamed, so the skin can follow (M3b/T4).
+fn renames(old: &[String], new: &[String]) -> BTreeMap<String, String> {
+    old.iter()
+        .zip(new)
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| (a.clone(), b.clone()))
+        .collect()
 }
 
 /// A folder name safe on every file system.
@@ -263,7 +275,8 @@ pub(crate) fn load(ctx: &mut CommandCtx<'_>, p: Load) -> CmdResult<CommandOutput
             .trim_end_matches('/')
             .to_string();
     }
-    let mut inst = load_instrument(&dir).map_err(|e| CmdError::Host(e.to_string()))?;
+    let (mut inst, warnings) = ph_formats::instrument::load_instrument_with_warnings(&dir)
+        .map_err(|e| CmdError::Host(e.to_string()))?;
     let mut copied = 0;
     if p.collect {
         let (folder, abs) = new_instrument_dir(ctx, &inst.name)?;
@@ -282,6 +295,10 @@ pub(crate) fn load(ctx: &mut CommandCtx<'_>, p: Load) -> CmdResult<CommandOutput
         for u in &inst.ui {
             ui.push(c.copy(&dir.join(u), u)?);
         }
+        let moved = renames(&inst.ui, &ui);
+        if let Some(s) = &mut inst.skin {
+            s.rename_files(&moved);
+        }
         inst.ui = ui;
         inst.folder = Some(folder);
     } else {
@@ -297,7 +314,8 @@ pub(crate) fn load(ctx: &mut CommandCtx<'_>, p: Load) -> CmdResult<CommandOutput
     Ok(CommandOutput::from_edit(
         ed,
         json!({ "instrument": id, "channel": ch, "zones": zones, "groups": groups,
-                "folder": folder, "collected": p.collect, "copied": copied }),
+                "folder": folder, "collected": p.collect, "copied": copied,
+                "warnings": warnings }),
         format!(
             "loaded {name} ({}){}",
             plural(zones, "zone", "zones"),
@@ -357,9 +375,14 @@ pub(crate) fn collect(ctx: &mut CommandCtx<'_>, p: InstrumentOnly) -> CmdResult<
         })?;
     }
     let f = folder.clone();
+    let moved = renames(&inst.ui, &ui);
     ed.update_instrument(p.instrument, |i| {
         i.folder = Some(f);
         i.ui = ui;
+        i.ui_folder = None;
+        if let Some(s) = &mut i.skin {
+            s.rename_files(&moved);
+        }
     })?;
     Ok(CommandOutput::from_edit(
         ed,
@@ -424,6 +447,11 @@ pub(crate) fn save_native(ctx: &mut CommandCtx<'_>, p: SaveNative) -> CmdResult<
     }
     let samples = c.copied;
     out.ui = copy_ui(ctx, &inst, &mut c, &target)?;
+    out.ui_folder = None;
+    let moved = renames(&inst.ui, &out.ui);
+    if let Some(s) = &mut out.skin {
+        s.rename_files(&moved);
+    }
     let file = save_instrument(&out, &target).map_err(|e| CmdError::Host(e.to_string()))?;
     Ok(CommandOutput::value(json!({
         "instrument": p.instrument,
@@ -596,7 +624,7 @@ pub(crate) fn import(ctx: &mut CommandCtx<'_>, p: Import) -> CmdResult<CommandOu
 
     // agents read samples only from inside their allowed roots
     if *ctx.author != Author::Human {
-        for s in &imported.samples {
+        for s in imported.samples.iter().chain(&imported.ui) {
             if let SampleSource::File(src) = &s.source {
                 ctx.host
                     .resolve_path(&src.to_string_lossy(), FileAccess::Read)?;
@@ -616,6 +644,7 @@ pub(crate) fn import(ctx: &mut CommandCtx<'_>, p: Import) -> CmdResult<CommandOu
     };
     let mut copied = 0;
     let collected = link.is_none();
+    let mut collected_dir: Option<PathBuf> = None;
     match link {
         Some(f) => inst.folder = Some(f.to_string_lossy().replace('\\', "/")),
         None => {
@@ -673,7 +702,36 @@ pub(crate) fn import(ctx: &mut CommandCtx<'_>, p: Import) -> CmdResult<CommandOu
             std::fs::write(&md, imported.report.to_markdown()).map_err(|e| host_err(&md, e))?;
             copied = c.copied;
             inst.folder = Some(folder);
+            collected_dir = Some(abs);
         }
+    }
+    // the skin's images (M3b/T4) go into the instrument's ui/ folder: beside the collected
+    // samples, or, when the samples stay linked in a library (never written), into the
+    // project's instrument folder, which `ui_folder` names
+    if !imported.ui.is_empty() {
+        let (abs, ui_folder) = match collected_dir {
+            Some(a) => (a, None),
+            None => {
+                let (rel, abs) = new_instrument_dir(ctx, &inst.name)?;
+                (abs, Some(rel))
+            }
+        };
+        let mut c = Copier::new(abs);
+        let mut names = Vec::with_capacity(imported.ui.len());
+        for f in &imported.ui {
+            let name = match &f.source {
+                SampleSource::File(src) => c.copy(src, &f.name)?,
+                _ => continue,
+            };
+            names.push((f.name.clone(), name));
+        }
+        let moved: BTreeMap<String, String> =
+            names.iter().filter(|(a, b)| a != b).cloned().collect();
+        if let Some(s) = &mut inst.skin {
+            s.rename_files(&moved);
+        }
+        inst.ui = names.into_iter().map(|(_, n)| n).collect();
+        inst.ui_folder = ui_folder;
     }
     let (zones, name, folder) = (inst.zones.len(), inst.name.clone(), inst.folder.clone());
     let notes = imported.report.notes.len() + imported.report.unknown.len();

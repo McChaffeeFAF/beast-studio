@@ -103,6 +103,7 @@ pub fn import_text(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impor
         presets: Vec::new(),
     };
     Ok(Imported {
+        ui: Vec::new(),
         instrument,
         samples: mapped.samples,
         report,

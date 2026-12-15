@@ -166,6 +166,7 @@ pub fn map_files(folder_name: &str, files: &[(String, PathBuf)]) -> Imported {
         importer_version: 1,
     });
     Imported {
+        ui: Vec::new(),
         report: ImportReport {
             format: "folder".into(),
             file: folder_name.into(),
