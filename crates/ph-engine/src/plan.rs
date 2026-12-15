@@ -647,7 +647,11 @@ pub(crate) fn create_instrument(
                         if let Some(limit) = c.wait_limit {
                             port.set_wait_limit(limit);
                         }
-                        p.attach_script(port, factory, lang, &sc.source);
+                        let info = project
+                            .instruments
+                            .get(id)
+                            .map(|i| Arc::new(script_info(i)));
+                        p.attach_script_with(port, factory, lang, &sc.source, info);
                         lead = Some(Box::new(crate::script::Lead::new(feed, log)));
                     }
                     None if ctx.is_none() && ph_sampler::script::runs(lang) => {}
@@ -694,6 +698,93 @@ pub(crate) fn create_instrument(
         }
         other => ph_instruments::create(other, assets).map(|p| (p, Vec::new(), None)),
     }
+}
+
+/// What a script may know about its instrument (M3b/T5): groups, zones and controls in
+/// model order, and the saved persistent values.
+pub(crate) fn script_info(inst: &ph_core::HausInstrument) -> ph_sampler::script::InstrumentInfo {
+    use ph_sampler::script::{ControlInfo, GroupInfo, InstrumentInfo, ZoneInfo};
+    let group_index: BTreeMap<ph_core::GroupId, usize> = inst
+        .groups
+        .keys()
+        .enumerate()
+        .map(|(i, g)| (*g, i))
+        .collect();
+    InstrumentInfo {
+        groups: inst
+            .groups
+            .values()
+            .map(|g| {
+                let mut modulators = Vec::new();
+                // the names a native file gives its modulators (haus-instrument.md §4.10)
+                if let Some(n) = g.extra.get("ksp.amp_env") {
+                    modulators.push((n.clone(), 0));
+                }
+                if let Some(n) = g.extra.get("ksp.filter_env")
+                    && g.filter_env.is_some()
+                {
+                    modulators.push((n.clone(), 1));
+                }
+                GroupInfo {
+                    id: g.id.0,
+                    name: g.name.clone(),
+                    volume_db: g.volume_db,
+                    filter: g.filter.as_ref().map(|f| (f.cutoff, f.resonance)),
+                    attack: g.amp_env.attack,
+                    release: g.amp_env.release,
+                    modulators,
+                }
+            })
+            .collect(),
+        zones: inst
+            .zones
+            .values()
+            .map(|z| ZoneInfo {
+                id: z.id.0,
+                group: group_index.get(&z.group).copied().unwrap_or(0),
+                keys: (z.keys.lo, z.keys.hi),
+                velocity: (z.velocity.lo, z.velocity.hi),
+                volume_db: z.volume_db,
+                pan: z.pan,
+            })
+            .collect(),
+        controls: inst
+            .controls
+            .values()
+            .map(|c| ControlInfo {
+                id: c.id.0,
+                name: c.name.clone(),
+                min: c.min,
+                max: c.max,
+                value: c.value,
+            })
+            .collect(),
+        persistent: inst
+            .script
+            .as_ref()
+            .map(|s| {
+                s.persistent
+                    .iter()
+                    .filter_map(|(k, v)| persistent_value(v).map(|v| (k.clone(), v)))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// A saved persistent value in its plain-data form (numbers, strings, booleans as 0/1, lists).
+fn persistent_value(v: &serde_json::Value) -> Option<ph_sampler::script::PersistentValue> {
+    use ph_sampler::script::PersistentValue as P;
+    Some(match v {
+        serde_json::Value::Bool(b) => P::Int(*b as i64),
+        serde_json::Value::Number(n) => match n.as_i64() {
+            Some(i) => P::Int(i),
+            None => P::Real(n.as_f64()?),
+        },
+        serde_json::Value::String(s) => P::Text(s.clone()),
+        serde_json::Value::Array(a) => P::List(a.iter().filter_map(persistent_value).collect()),
+        _ => return None,
+    })
 }
 
 fn instrument_params(spec: &InstrumentSpec, project: &Project) -> BTreeMap<String, f64> {

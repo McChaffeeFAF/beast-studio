@@ -252,6 +252,9 @@ pub struct HausSampler {
     fx_binds: Vec<FxBind>,
     /// Frame in the current block of the event being handled (effect parameter events).
     frame: u32,
+    /// The groups the note being started may play (M3b/T5: a script's group mask, set just
+    /// before its note-on and cleared after it; bit `i` = plan group `i`).
+    groups_mask: u64,
 }
 
 /// A control binding to an effect parameter, resolved: control index, binding index, plan
@@ -269,7 +272,12 @@ struct FxBind {
 struct ScriptSide {
     port: script::link::ScriptPort,
     /// What the script thread needs to make the engine, handed over at `activate`.
-    pending: Option<(script::ScriptFactory, String, String)>,
+    pending: Option<(
+        script::ScriptFactory,
+        String,
+        String,
+        Option<Arc<script::InstrumentInfo>>,
+    )>,
     actions: Vec<script::Stamped<script::ScriptAction>>,
     events: Vec<Event>,
     merged: Vec<ScriptItem>,
@@ -283,13 +291,15 @@ struct ScriptSide {
 enum ScriptItem {
     Event(Event),
     Action(u32, script::ScriptAction),
+    /// The group mask of the script note-on that follows (M3b/T5).
+    Groups(u32, u64),
 }
 
 impl ScriptItem {
     fn frame(&self) -> u32 {
         match self {
             ScriptItem::Event(e) => e.frame,
-            ScriptItem::Action(f, _) => *f,
+            ScriptItem::Action(f, _) | ScriptItem::Groups(f, _) => *f,
         }
     }
 }
@@ -332,6 +342,7 @@ impl HausSampler {
             script: None,
             fx_binds: Vec::new(),
             frame: 0,
+            groups_mask: script::ALL_GROUPS,
         };
         s.ctl.bound = bind::Live::new(&s.plan.bind);
         s.sync_params();
@@ -531,9 +542,22 @@ impl HausSampler {
         language: &str,
         source: &str,
     ) {
+        self.attach_script_with(port, factory, language, source, None);
+    }
+
+    /// [`HausSampler::attach_script`] with what the script may know about the instrument
+    /// (M3b/T5: groups, zones, controls, persistent values; the KSP engine uses it).
+    pub fn attach_script_with(
+        &mut self,
+        port: script::link::ScriptPort,
+        factory: script::ScriptFactory,
+        language: &str,
+        source: &str,
+        instrument: Option<Arc<script::InstrumentInfo>>,
+    ) {
         self.script = Some(Box::new(ScriptSide {
             port,
-            pending: Some((factory, language.into(), source.into())),
+            pending: Some((factory, language.into(), source.into(), instrument)),
             actions: Vec::with_capacity(SCRIPT_EVENTS),
             events: Vec::with_capacity(SCRIPT_EVENTS),
             merged: Vec::with_capacity(SCRIPT_EVENTS),
@@ -648,27 +672,40 @@ impl HausSampler {
                     tune,
                     volume,
                     pan,
-                } => (
-                    ScriptItem::Event(Event {
-                        frame,
-                        kind: EventKind::NoteOn {
-                            note_id: id,
-                            key,
-                            velocity,
-                            pan,
-                            fine_pitch: tune * 100.0,
-                        },
-                    }),
-                    // the note's own volume change, once its voices exist
-                    (volume != 0.0).then_some(ScriptItem::Action(
-                        frame,
-                        script::ScriptAction::Volume {
-                            id,
-                            db: volume,
-                            relative: false,
-                        },
-                    )),
-                ),
+                    groups,
+                } => {
+                    if groups != script::ALL_GROUPS && sc.merged.len() < sc.merged.capacity() {
+                        // flushed in order below: the mask must precede its note-on
+                        while k < sc.events.len() && sc.events[k].frame <= frame {
+                            if sc.merged.len() < sc.merged.capacity() {
+                                sc.merged.push(ScriptItem::Event(sc.events[k]));
+                            }
+                            k += 1;
+                        }
+                        sc.merged.push(ScriptItem::Groups(frame, groups));
+                    }
+                    (
+                        ScriptItem::Event(Event {
+                            frame,
+                            kind: EventKind::NoteOn {
+                                note_id: id,
+                                key,
+                                velocity,
+                                pan,
+                                fine_pitch: tune * 100.0,
+                            },
+                        }),
+                        // the note's own volume change, once its voices exist
+                        (volume != 0.0).then_some(ScriptItem::Action(
+                            frame,
+                            script::ScriptAction::Volume {
+                                id,
+                                db: volume,
+                                relative: false,
+                            },
+                        )),
+                    )
+                }
                 script::ScriptAction::NoteOff { id, key, velocity } => (
                     ScriptItem::Event(Event {
                         frame,
@@ -825,6 +862,9 @@ impl HausSampler {
                 continue;
             }
             let gi = z.group;
+            if gi < 64 && self.groups_mask & (1u64 << gi) == 0 {
+                continue;
+            }
             let g = &plan.groups[gi];
             // a return to a held key moves only the mono and legato groups' voices
             if mono_only && g.polyphony == Polyphony::Poly {
@@ -1186,11 +1226,12 @@ impl Processor for HausSampler {
     fn activate(&mut self, info: &ActivateInfo) {
         if let Some(sc) = self.script.as_deref_mut() {
             sc.port.set_live_latency(info.max_frames as u64);
-            if let Some((factory, language, source)) = sc.pending.take() {
+            if let Some((factory, language, source, instrument)) = sc.pending.take() {
                 sc.port.start(script::link::ScriptSpec {
                     factory,
                     language,
                     source,
+                    instrument,
                     config: script::HostConfig {
                         sample_rate: info.sample_rate,
                         seed: script::script_seed(info.seed),
@@ -1261,8 +1302,12 @@ impl Processor for HausSampler {
                 }
                 self.frame = f as u32;
                 match item {
-                    ScriptItem::Event(e) => self.event(e),
+                    ScriptItem::Event(e) => {
+                        self.event(e);
+                        self.groups_mask = script::ALL_GROUPS;
+                    }
                     ScriptItem::Action(_, a) => self.apply_script(*a),
+                    ScriptItem::Groups(_, m) => self.groups_mask = *m,
                 }
             }
             if let Some(sc) = self.script.as_deref_mut() {
