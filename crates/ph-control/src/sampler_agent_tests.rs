@@ -661,7 +661,12 @@ fn the_example_instruments_run_and_render_deterministically() {
         .value()
         .unwrap()["results"][0]["result"]
             .clone();
-        assert!(!l.to_string().contains("error"), "{}: {l}", ex.name());
+        assert_eq!(l["errors"], json!([]), "{}: {l}", ex.name());
+        assert!(
+            !l["instances"].to_string().contains("\"error\""),
+            "{}: {l}",
+            ex.name()
+        );
         call(
             &a,
             "run",
