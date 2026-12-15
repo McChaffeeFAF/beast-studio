@@ -1,7 +1,7 @@
 //! The control side of plan swapping, shared by the real-time engine and offline renders.
 
 use crate::EngineResult;
-use crate::plan::{CompileOptions, Plan, Settings, Shadow, compile};
+use crate::plan::{Carried, CompileOptions, Plan, Settings, Shadow, compile};
 use crate::player::AudioCtx;
 use crate::plugins::{LivePlugin, PluginSlot};
 use crate::rt::Mailbox;
@@ -62,6 +62,7 @@ impl Controller {
         let (plan, shadow) = compile(
             project,
             &Shadow::empty(),
+            &Carried::new(),
             self.settings,
             &self.opts,
             assets,
@@ -92,10 +93,17 @@ impl Controller {
         assets: &dyn AssetResolver,
         fresh: bool,
     ) -> EngineResult<()> {
+        // A plan the audio thread never ran: its new script instances never started, so the
+        // plan that replaces it starts its own from their values (M3b/T7). A control moved
+        // in between then reaches the script as a move, as it would have had that plan run,
+        // instead of being folded into the restart.
+        let mut carried = Carried::new();
         match self.mailbox.take() {
             Some(unclaimed) => {
                 drop(unclaimed);
-                self.pending = None;
+                if let Some(s) = self.pending.take() {
+                    carried = s.carried();
+                }
             }
             None => {
                 if let Some(s) = self.pending.take() {
@@ -111,9 +119,13 @@ impl Controller {
             // relative sample paths now mean files in another folder
             self.audio.clear();
         }
+        if fresh {
+            carried.clear(); // another project: nothing of the old one carries over
+        }
         let (plan, shadow) = compile(
             project,
             if fresh { &empty } else { &self.installed },
+            &carried,
             self.settings,
             &self.opts,
             assets,

@@ -508,4 +508,6 @@ mod skin_agent_tests;
 #[cfg(test)]
 mod t12_tests;
 #[cfg(test)]
+mod test_util;
+#[cfg(test)]
 mod tests;

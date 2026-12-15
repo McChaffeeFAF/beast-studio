@@ -200,51 +200,22 @@ fn simulated(dir: &Path) -> (ph_engine::Engine, ph_engine::SimulatedDevice) {
     .unwrap()
 }
 
-/// Waits until the audio thread runs the plan the engine compiled last (its nodes have
-/// timings): a control move from then on reaches the running script instance.
-fn plan_running(s: &Studio) {
-    let t = Instant::now();
-    while !s
-        .handle()
-        .engine
-        .stats()
-        .nodes
-        .iter()
-        .any(|n| n.micros > 0.0)
-    {
-        assert!(t.elapsed() < Duration::from_secs(20), "the plan never ran");
-        std::thread::yield_now();
-    }
-}
-
-/// Moves control `id` as `who` and waits until the Studio's script ran `on ui_control` with
-/// the value. A move that reaches the engine together with a plan the audio thread has not
-/// installed yet remakes the script instance at the new value instead (it starts there, no
-/// callback), so each try first waits for the plan to run; a value the restart took anyway
-/// moves on to the next one. Returns the value heard.
-fn moved(s: &Studio, a: &Agent, who: &Caller, id: u64, values: &[i64]) -> i64 {
-    for &v in values {
-        plan_running(s);
-        s.handle()
-            .execute(
-                who,
-                Request::new(
-                    "sampler.control_set",
-                    json!({ "instrument": 0, "control": id, "value": v }),
-                ),
-            )
-            .unwrap();
-        let heard = format!("\"level {v} moves");
-        let restarted = format!("start level {v} ");
-        let l = log_until(a, &heard, |l| {
-            let t = l["instances"].to_string();
-            t.contains(&heard) || t.contains(&restarted)
-        });
-        if l["instances"].to_string().contains(&heard) {
-            return v;
-        }
-    }
-    panic!("no move was heard by on ui_control: {values:?}");
+/// Moves control `id` to `v` as `who`, straight after whatever came before (no wait for
+/// the engine), and waits until the Studio's script ran `on ui_control` with the value. A
+/// move that reaches the engine before the audio thread ran the plan with the script's
+/// current instance still reaches the script (M3b/T7; ph-engine
+/// `a_control_moved_before_the_new_script_runs_still_reaches_on_ui_control`).
+fn moved(s: &Studio, a: &Agent, who: &Caller, id: u64, v: i64) {
+    s.handle()
+        .execute(
+            who,
+            Request::new(
+                "sampler.control_set",
+                json!({ "instrument": 0, "control": id, "value": v }),
+            ),
+        )
+        .unwrap();
+    logged(a, &format!("\"level {v} moves"));
 }
 
 #[test]
@@ -253,18 +224,14 @@ fn ksp_controls_run_on_ui_control_from_an_agent_a_person_and_automation() {
     let s = studio(dir.path(), Project::empty("ksp ui"));
     let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
     let (ch, level, _) = scripted(&a, dir.path());
-    logged(&a, "start level 0 shape 5 peak 0 runs 1");
 
-    // an agent moves the knob, then a person (the panel sends the same request as the
-    // human caller); the Studio's own engine runs the script
+    // an agent moves the knob at once, before the engine has necessarily started the
+    // script (M3b/T7: the move still runs on ui_control), then a person (the panel sends the
+    // same request as the human caller); the Studio's own engine runs the script
     let agent = Caller::agent("claude", Grant(vec![Scope::Full]));
-    let v = moved(&s, &a, &agent, level, &[30, 31, 32, 33]);
-    let p = moved(&s, &a, &Caller::human(), level, &[10, 11, 12, 13]);
-    assert_eq!(
-        (v, p),
-        (30, 10),
-        "heard at the first try once the plan runs"
-    );
+    moved(&s, &a, &agent, level, 30);
+    logged(&a, "start level 0 shape 5 peak 0 runs 1");
+    moved(&s, &a, &Caller::human(), level, 10);
 
     // automation: one note a bar for four bars, the knob automated up to 100 before the first
     let pat =
@@ -333,7 +300,7 @@ fn ksp_controls_and_persistent_values_survive_a_save_and_a_reopen() {
         let (_, level, shape) = scripted(&a, dir.path());
         logged(&a, "start level 0 shape 5 peak 0 runs 1");
         // the knob's on ui_control sets $Peak: the script's own value, live only
-        assert_eq!(moved(&s, &a, &agent, level, &[70]), 70);
+        moved(&s, &a, &agent, level, 70);
         run(
             &a,
             "sampler.control_set",
@@ -415,7 +382,7 @@ fn ksp_controls_and_persistent_values_survive_a_save_and_a_reopen() {
     // move set, 71, is the script's own until a save writes it: the restart starts it from
     // its control, 70.)
     let level = inst_control(&a, "Level");
-    assert_eq!(moved(&s, &a, &agent, level, &[71]), 71);
+    moved(&s, &a, &agent, level, 71);
     run(
         &a,
         "sampler.zone_set",
