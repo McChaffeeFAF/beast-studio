@@ -846,20 +846,58 @@ distinct value that the command receiving it logs by name.
   prefix (exact, else ignoring case). `on ui_controls` runs before the widget's own
   `on ui_control`.
 - End of `on init`, in one budget: restore the saved persistent values (clamped to a widget's
-  range) → bind the controls → run `on persistence_changed`. On a load the control takes the
-  widget's value (a control that differs is moved, as an action stamped at 0); after a
-  transport reset the widget takes the control's value, so a move survives stop and play.
-  Assigning a widget inside `on init` moves no control; after it, the control follows.
+  range) → bind the controls → run `on persistence_changed`. **A bound widget is its
+  control** (Beast decision, M3b/T6, settling T5's known gap): it takes the control's value,
+  clamped to its range (a menu: the entry at the control's index), on every start: a load, a
+  re-apply of the script, a rebuild after an instrument edit, a transport reset. What `on init`
+  or a saved persistent value gave it is replaced, and no control is moved, so the panel and
+  the sound never disagree. The saved persistent values restore widgets without a control and
+  plain variables. The script's own value reaches a control only where Beast makes the
+  control from the widget (`sampler.import`, `sampler.script_set`: the control starts at the
+  widget's value after `on init`). Assigning a widget inside `on init` moves no control; after
+  it, the control follows (live only: the model keeps the person's value).
 - A menu's control value is the selected entry's index; its variable is the entry's value.
 - The persistent key is the variable name without its prefix. At most 65 536 values (variables
   and array cells) can be persistent. The values are reported after every callback that
   changed them and after each load; `sampler.script_persist` writes them into
   `InstrumentScript.persistent` (only when they differ). An `on init` that fails reports
   nothing, so saved values are never overwritten with defaults.
-- **Known gap:** a widget that is not persistent starts from its declaration on every load,
-  but the instrument control keeps its saved value in the model until the next control edit
-  (the engine moves the control's live value only). T6 owns creating and drawing controls
-  from declarations and should settle this.
+- **Settled (M3b/T6):** T5 let a widget that is not persistent start from its declaration on
+  every load while the model's control kept its saved value; the rule above replaces that.
+  A value the script itself gives a persistent bound widget after `on init` moves the control
+  live only; a **save** writes it into the saved control (and the persistent value), so it
+  comes back on reopen. Until a save, a restart (rebuild after an instrument edit, re-apply)
+  starts the widget from the model's control, and plain persistent variables from the last
+  saved values (a save or `sampler.script_persist` writes them).
+- **Widgets become controls (M3b/T6).** On `sampler.import` (a kept script) and on
+  `sampler.script_set` with a KSP script, Beast runs `on init` without an instance
+  (`ph_script::ksp::declared_widgets`) and makes one control per widget
+  (`ph_sampler_formats::ksp_ui`), named by the variable without its prefix, kind by
+  script-host.md §8: knob and slider over min…max (one display step per integer up to
+  10 001 positions), default and value from the declaration and `set_control_par`, unit from
+  `$KNOB_UNIT_*` (`_OCT` has none: a note), display name from `set_text` / `$CONTROL_PAR_TEXT`;
+  a menu's labels are its entries and its value the selected index (a menu without entries is
+  a note, not a control); buttons and switches 0…1; a label shows its text. A control that
+  already has the name (exact, else ignoring case) is updated in place: its id, bindings and
+  learned controller stay, its value is what the widget takes from it. Controls are never
+  removed by a re-apply; the command lists the old script's names the new one no longer
+  declares. A knob's display ratio and `$CONTROL_PAR_LABEL` have no place in the model (notes).
+  Widgets without a control kind (`ui_table`, `ui_xy`, ...) are skipped notes with their line,
+  in the import report or `sampler.script_set`'s output (`controls.skipped`). One undo step
+  holds the script and its controls; a script that does not compile is stored and leaves the
+  controls alone.
+- **Generated skin (M3b/T6).** A script that places a widget (`$CONTROL_PAR_POS_X` or `_POS_Y`,
+  pixels from the panel's top-left) gets a skin (haus-skin.md) with the built-in images: each
+  placed widget where the script puts it, sized by `$CONTROL_PAR_WIDTH` / `_HEIGHT` or else the
+  built-in frame (knob 64 × 64, slider 32 × 128, button and switch 64 × 32, menu 144 × 24, a
+  label its grid units at 96 × 24 pixels a unit: Beast decisions, this spec gives no sizes);
+  knobs and sliders get a caption below (18 pixels), buttons and switches show their name;
+  unplaced widgets go in a row under the placed ones, hidden ones (any `$CONTROL_PAR_HIDE`) are
+  left off; the panel is the widgets' extent plus a 16-pixel margin. It is marked
+  `generated = "ksp"` in the skin; a re-apply rewrites or removes (no placed widget) only such a
+  skin, never an imported or hand-made one, and `sampler.skin_set` drops the mark. Without a
+  placed widget the generic panel shows the controls. `_GRID_*` parameters are not names this
+  build knows (logged).
 - `$CONTROL_PAR_ALLOW_AUTOMATION` and `$CONTROL_PAR_AUTOMATION_ID` can be set in `on init` only
   (logged otherwise); buttons are never automatable.
 - `wait()` in `on init` and `on persistence_changed` does not pause; it is logged.

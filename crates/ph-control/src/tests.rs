@@ -1,8 +1,9 @@
 use super::*;
+use crate::test_util::wait_for;
 use ph_commands::{Grant, Scope};
 use serde_json::json;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn studio(dir: &std::path::Path) -> Studio {
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -38,14 +39,6 @@ fn studio_with(
     Studio::start(config, Project::empty("t")).unwrap()
 }
 
-fn wait_for(mut cond: impl FnMut() -> bool) {
-    let t = Instant::now();
-    while !cond() {
-        assert!(t.elapsed() < Duration::from_secs(5), "timed out");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 #[test]
 fn edits_reach_the_engine_and_export_renders_audio() {
     let dir = tempfile::tempdir().unwrap();
@@ -77,7 +70,7 @@ fn edits_reach_the_engine_and_export_renders_audio() {
     .unwrap();
 
     // the bridge delivers the snapshot
-    wait_for(|| s.project().clips.len() == 1);
+    wait_for("the snapshot", || s.project().clips.len() == 1);
 
     let out = s
         .run(
@@ -123,7 +116,7 @@ fn export_to_ogg_vorbis_is_small_and_decodes_back() {
         json!({ "track": 0, "pattern": pat, "start": 0 }),
     )
     .unwrap();
-    wait_for(|| s.project().clips.len() == 1);
+    wait_for("the snapshot", || s.project().clips.len() == 1);
     let wav = s
         .run(
             &agent,
@@ -209,7 +202,9 @@ fn transport_goes_through_the_engine() {
     let st = s.run(&h, "transport.play", json!({})).unwrap();
     assert_eq!(st.result["playing"], true);
     // the silent pump drives the audio thread, so the engine really plays and advances
-    wait_for(|| s.engine.status().playing && s.engine.status().position > 0);
+    wait_for("the engine", || {
+        s.engine.status().playing && s.engine.status().position > 0
+    });
     let st = s.run(&h, "transport.toggle", json!({})).unwrap();
     assert_eq!(st.result["playing"], false);
 }
@@ -437,7 +432,7 @@ fn sample_import_copies_renames_dedupes_and_is_one_undo_step() {
             .count(),
         2
     );
-    wait_for(|| s.project().channels.len() == 3);
+    wait_for("the snapshot", || s.project().channels.len() == 3);
     let names: Vec<_> = s
         .project()
         .channel_order
@@ -447,7 +442,7 @@ fn sample_import_copies_renames_dedupes_and_is_one_undo_step() {
     assert_eq!(names, ["kick", "kick", "kick"]);
     // one undo step removes all three; the copied files stay
     s.run(&human, "history.undo", json!({})).unwrap();
-    wait_for(|| s.project().channels.is_empty());
+    wait_for("the snapshot", || s.project().channels.is_empty());
     assert!(proj.path().join("samples/kick.wav").exists());
 
     // replace one channel's sample
@@ -460,7 +455,7 @@ fn sample_import_copies_renames_dedupes_and_is_one_undo_step() {
         )
         .unwrap();
     assert_eq!(out.result["references"], json!(["samples/kick (2).wav"]));
-    wait_for(|| {
+    wait_for("the snapshot", || {
         matches!(
             s.project().channels.values().next().map(|c| &c.instrument),
             Some(ph_core::InstrumentSpec::Sampler { sample: Some(r), .. }) if r == "samples/kick (2).wav"
@@ -550,7 +545,9 @@ fn sample_import_by_an_agent_is_confined_to_the_allowed_roots() {
             .result["channel"]
             .clone();
         s.run(&human, "note.add", json!({"pattern":pat,"channel":ch,"notes":[{"key":60,"start":0,"length":240,"velocity":1.0}]})).unwrap();
-        wait_for(|| s.project().patterns.values().any(|p| !p.notes.is_empty()));
+        wait_for("the snapshot", || {
+            s.project().patterns.values().any(|p| !p.notes.is_empty())
+        });
         s.run(
             &human,
             "file.export_midi",
@@ -640,7 +637,7 @@ fn opening_another_project_folder_moves_saves_and_samples_there() {
     );
 
     // B's project-relative sample loads (no engine warning about it)
-    wait_for(|| s.project().settings.bpm == 99.0);
+    wait_for("the snapshot", || s.project().settings.bpm == 99.0);
     let w = ph_engine::project_warnings(&s.project(), &*s.handle().assets);
     assert!(
         w.is_empty(),
@@ -767,7 +764,7 @@ fn bpm_detection_slicing_and_fit_to_tempo_end_to_end() {
     // 8 beats of the loop at the project tempo
     assert_eq!(fit.result["length"], 8 * 960);
     assert_eq!(fit.result["mode"], "stretch");
-    wait_for(|| {
+    wait_for("the snapshot", || {
         s.project()
             .clip(ph_core::ClipId(0))
             .is_ok_and(|c| c.length == 8 * 960)
@@ -874,7 +871,7 @@ fn audio_editor_and_slicer_end_to_end() {
         "samples/loop (normalize) (reverse).wav"
     );
     // the clip plays the edited file now; undo puts it back
-    wait_for(|| {
+    wait_for("the snapshot", || {
         s.project().clip(ph_core::ClipId(0)).is_ok_and(|c| {
             c.audio().is_some_and(|a| {
                 s.project().samples[&a.sample].path == "samples/loop (normalize) (reverse).wav"
@@ -884,7 +881,7 @@ fn audio_editor_and_slicer_end_to_end() {
     for _ in 0..3 {
         s.run(&agent, "history.undo", json!({})).unwrap();
     }
-    wait_for(|| {
+    wait_for("the snapshot", || {
         s.project().clip(ph_core::ClipId(0)).is_ok_and(|c| {
             c.audio()
                 .is_some_and(|a| s.project().samples[&a.sample].path == "samples/loop.wav")
@@ -959,7 +956,7 @@ fn snapshot_shows_an_audio_clips_waveform_and_the_playlist_draws_it() {
         json!({ "clip": clip, "gain_db": -6.0 }),
     )
     .unwrap();
-    wait_for(|| s.project().clips.len() == 1);
+    wait_for("the snapshot", || s.project().clips.len() == 1);
     let png_of = |args: serde_json::Value| {
         let o = agent.call("claude", "snapshot", args);
         assert!(!o.is_error, "{:?}", o.blocks);
@@ -1001,7 +998,7 @@ fn snapshot_shows_an_audio_clips_waveform_and_the_playlist_draws_it() {
     }
     s.run(&human, "playlist.remove_clip", json!({ "clip": clip }))
         .unwrap();
-    wait_for(|| s.project().clips.is_empty());
+    wait_for("the snapshot", || s.project().clips.is_empty());
     let (_, without) = png_of(json!({ "kind": "playlist" }));
     assert_ne!(with_wave, without);
     // a missing or wrong target is an error that says so

@@ -50,6 +50,7 @@ pub mod automap;
 pub mod build;
 pub mod dspreset;
 pub mod exs;
+pub mod ksp_ui;
 mod notes;
 pub mod probe;
 mod registry;

@@ -4,12 +4,13 @@
 //! the test synth's range and keyswitches offline.
 
 use super::*;
+use crate::test_util::wait_for;
 use ph_commands::{Grant, Scope};
 use ph_engine::plugins::{HostConfig, PluginSlot};
 use ph_plugin_host::testing::{SYNTH_ID, VST3_SYNTH_NAME, test_plugins};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 fn studio(dir: &Path, tmp: &Path) -> Studio {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -43,14 +44,6 @@ fn run(s: &Studio, cmd: &str, params: Value) -> Value {
     s.run(&agent(), cmd, params)
         .unwrap_or_else(|e| panic!("{cmd}: {e}"))
         .result
-}
-
-fn wait_for(mut cond: impl FnMut() -> bool, what: &str) {
-    let t = Instant::now();
-    while !cond() {
-        assert!(t.elapsed() < Duration::from_secs(20), "timed out: {what}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 fn running(s: &Studio, ch: u64) -> bool {
@@ -95,15 +88,12 @@ fn save_add_and_compare(
         json!({ "channel": ch, "param": param, "value": value }),
     );
     let idx: usize = param.parse().unwrap();
-    wait_for(
-        || {
-            s.engine
-                .plugin(PluginSlot::Channel(ph_core::ChannelId(ch as u32)))
-                .and_then(|p| p.values())
-                .is_some_and(|v| (v[idx] - value).abs() < 1e-9)
-        },
-        "the param reaches the running plugin",
-    );
+    wait_for("the param reaches the running plugin", || {
+        s.engine
+            .plugin(PluginSlot::Channel(ph_core::ChannelId(ch as u32)))
+            .and_then(|p| p.values())
+            .is_some_and(|v| (v[idx] - value).abs() < 1e-9)
+    });
     let saved = run(
         s,
         "catalogue.save",
@@ -130,7 +120,7 @@ fn save_add_and_compare(
         dir.join(state_ref).is_file(),
         "the project has its own copy"
     );
-    wait_for(|| running(s, copy), "the copy is loaded");
+    wait_for("the copy is loaded", || running(s, copy));
     // the copy's running plugin has the saved value, from the state alone
     let got = run(s, "plugin.get_params", json!({ "channel": copy }));
     assert_eq!(got["live"], true);
@@ -220,7 +210,7 @@ fn catalogue_saves_restores_and_renders_like_the_source_clap_and_vst3() {
     )["channel"]
         .as_u64()
         .unwrap();
-    wait_for(|| running(&s, clap), "the CLAP synth runs");
+    wait_for("the CLAP synth runs", || running(&s, clap));
     save_add_and_compare(&s, &dir, clap, ("1", 1.0), "clap", 0);
 
     // VST3: the test synth with Octave = High
@@ -242,7 +232,7 @@ fn catalogue_saves_restores_and_renders_like_the_source_clap_and_vst3() {
         )["channel"]
             .as_u64()
             .unwrap();
-        wait_for(|| running(&s, v), "the VST3 synth runs");
+        wait_for("the VST3 synth runs", || running(&s, v));
         let params = run(&s, "plugin.get_params", json!({ "channel": v }));
         let max = params["params"][1]["max"].as_f64().unwrap();
         save_add_and_compare(&s, &dir, v, ("1", max), "vst3", 8 * 4 * 960);
@@ -320,7 +310,7 @@ fn catalogue_probe_finds_the_range_and_keyswitches_of_a_limited_test_synth() {
     )["channel"]
         .as_u64()
         .unwrap();
-    wait_for(|| running(&s, ch), "the synth runs");
+    wait_for("the synth runs", || running(&s, ch));
     run(&s, "catalogue.save", json!({ "channel": ch }));
     let stored = std::fs::read(tmp.path().join("catalogue/limited/plugin.state")).unwrap();
     assert!(

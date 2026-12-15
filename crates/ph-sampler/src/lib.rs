@@ -44,6 +44,7 @@ pub mod env;
 pub mod plan;
 pub mod render;
 pub mod samples;
+pub mod script_info;
 pub mod scripted;
 mod triggers;
 pub mod voice;
@@ -284,6 +285,9 @@ struct ScriptSide {
     /// Per control (index into [`plan::Plan::controls`]), the value the script was last told
     /// or set itself (M3b/T3: the control-changed callback).
     controls: Box<[f32]>,
+    /// What the new instance is taken to have been told at its first activation, when it
+    /// is not the current values ([`HausSampler::set_script_baseline`], M3b/T7).
+    baseline: Option<Box<[f32]>>,
 }
 
 /// One step of a scripted block: an event for the sampler, or a script action at a frame.
@@ -562,7 +566,36 @@ impl HausSampler {
             events: Vec::with_capacity(SCRIPT_EVENTS),
             merged: Vec::with_capacity(SCRIPT_EVENTS),
             controls: self.controls.iter().map(|v| *v as f32).collect(),
+            baseline: None,
         }));
+    }
+
+    /// What the attached script is taken to have been told of each control (M3b/T7):
+    /// `value(control id)` gives a control's earlier value, `None` keeps its current one.
+    /// A control whose value differs reaches the script as a move at the first block, after
+    /// its `init`, exactly as if the script had started at the earlier value and the control
+    /// had then been moved. The engine uses it when a control moves before the audio thread
+    /// started the plan with the script's previous instance: that plan never ran, so its
+    /// instance is remade here at the new value, and without this the move would be folded
+    /// into the restart (no `on ui_control`). Off the audio thread; no-op when unscripted.
+    pub fn set_script_baseline(&mut self, value: impl Fn(ph_core::ControlId) -> Option<f64>) {
+        let Some(sc) = self.script.as_deref_mut() else {
+            return;
+        };
+        if sc.pending.is_none() {
+            return; // the instance has started: it was told what it was told
+        }
+        let told: Box<[f32]> = self
+            .plan
+            .controls
+            .iter()
+            .zip(self.controls.iter())
+            .map(|(c, now)| match value(c.control.id) {
+                Some(v) => c.control.snap(v as f32),
+                None => *now as f32,
+            })
+            .collect();
+        sc.baseline = Some(told);
     }
 
     /// True when a script is attached.

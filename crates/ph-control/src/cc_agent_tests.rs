@@ -3,10 +3,10 @@
 
 use super::*;
 use crate::agent::Block;
+use crate::test_util::wait_for;
 use ph_commands::{Grant, Scope};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 fn studio(dir: &Path) -> Studio {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -184,15 +184,10 @@ fn the_diff_the_views_and_the_snapshot_show_controller_lanes() {
         json!({ "pattern": 0, "channel": 0, "controller": 7, "start": 0, "end": 1920, "from": 1.0, "to": 0.5 }),
     )
     .unwrap();
-    let t = Instant::now();
-    loop {
-        let seen = texts(&a.call("claude", "get_state", json!({ "view": "transport" })));
-        if seen.contains("CC7 Volume on Strings in Verse, bar 1: ramp 1→0.5") {
-            break;
-        }
-        assert!(t.elapsed() < Duration::from_secs(20), "{seen}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_for("the person's lane edit in while_you_worked", || {
+        texts(&a.call("claude", "get_state", json!({ "view": "transport" })))
+            .contains("CC7 Volume on Strings in Verse, bar 1: ramp 1→0.5")
+    });
 }
 
 #[test]

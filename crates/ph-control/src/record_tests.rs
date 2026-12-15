@@ -6,11 +6,12 @@
 //! sample positions, which the engine's own tests pin down.
 
 use super::*;
+use crate::test_util::{committed, wait_for};
 use ph_commands::{Grant, Scope};
 use ph_engine::midi::{FakeMidi, MappingStore};
 use ph_engine::record::SimulatedInputs;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn studio(dir: &std::path::Path) -> Studio {
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -31,14 +32,6 @@ fn studio(dir: &std::path::Path) -> Studio {
 
 fn agent() -> Caller {
     Caller::agent("claude", Grant(vec![Scope::Full]))
-}
-
-fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
-    let t = Instant::now();
-    while !cond() {
-        assert!(t.elapsed() < Duration::from_secs(10), "timed out: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 fn run(s: &Studio, cmd: &str, params: Value) -> Value {
@@ -77,7 +70,7 @@ fn an_agent_records_a_take_into_the_project_in_one_undo_step() {
     wait_for("the transport to move", || {
         s.engine.status().position > 1920
     });
-    let before_clips = s.project().clips.len();
+    let before_clips = committed(&s).clips.len();
     let out = run(&s, "record.stop", json!({}));
     let clip = &out["takes"][0];
     assert_eq!(clip["track"], 0);

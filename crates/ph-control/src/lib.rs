@@ -494,14 +494,22 @@ mod controls_agent_tests;
 #[cfg(test)]
 mod coverage;
 #[cfg(test)]
+mod ksp_ui_agent_tests;
+#[cfg(test)]
+mod native_format_tests;
+#[cfg(test)]
 mod plugin_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]
 mod sampler_agent_tests;
 #[cfg(test)]
+mod script_agent_tests;
+#[cfg(test)]
 mod skin_agent_tests;
 #[cfg(test)]
 mod t12_tests;
+#[cfg(test)]
+mod test_util;
 #[cfg(test)]
 mod tests;

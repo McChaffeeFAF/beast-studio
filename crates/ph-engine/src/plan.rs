@@ -489,6 +489,25 @@ pub(crate) struct ChannelShadow {
     pub desc: Option<Arc<NodeDescriptor>>,
     /// Extra output ports the channel's instrument has (multi-out, M3/T8).
     pub extra_ports: Option<usize>,
+    /// When this plan made the channel's node and it is scripted (M3b/T7): the parameter
+    /// values (`ctl.<id>` among them) its new script instance was started at. A later plan
+    /// that replaces this one before the audio thread ran it starts its own instance from
+    /// these, so a control moved in between still reaches the script ([`Carried`]).
+    pub told: Option<Arc<BTreeMap<String, f64>>>,
+}
+
+/// Per channel, the identity and start values of a scripted node made by a plan the audio
+/// thread never ran ([`ChannelShadow::told`]), carried into the plan that replaces it.
+pub(crate) type Carried = BTreeMap<ChannelId, (String, Arc<BTreeMap<String, f64>>)>;
+
+impl Shadow {
+    /// What a plan made from this shadow carries if it is replaced before it runs.
+    pub fn carried(&self) -> Carried {
+        self.channels
+            .iter()
+            .filter_map(|(id, c)| Some((*id, (c.identity.clone()?, c.told.clone()?))))
+            .collect()
+    }
 }
 
 #[derive(Clone)]
@@ -623,6 +642,21 @@ pub(crate) fn create_instrument(
     assets: &dyn AssetResolver,
     audio: Option<&mut AudioCtx>,
 ) -> Result<Created, String> {
+    create_instrument_with(project, spec, assets, audio, None)
+}
+
+/// [`create_instrument`], with a scripted instrument's script started as if the controls
+/// had the values in `told` (parameter ids `ctl.<id>`; M3b/T7): its `init` reads those, and
+/// each control whose value differs reaches the script as a move at the first block.
+pub(crate) fn create_instrument_with(
+    project: &Project,
+    spec: &InstrumentSpec,
+    assets: &dyn AssetResolver,
+    audio: Option<&mut AudioCtx>,
+    told: Option<&BTreeMap<String, f64>>,
+) -> Result<Created, String> {
+    let told_of =
+        |c: ph_core::ControlId| told.and_then(|t| t.get(&ph_core::control_param_id(c)).copied());
     match spec {
         InstrumentSpec::MultiSampler {
             instrument: Some(id),
@@ -653,10 +687,19 @@ pub(crate) fn create_instrument(
                         if let Some(limit) = c.wait_limit {
                             port.set_wait_limit(limit);
                         }
-                        let info = project
-                            .instruments
-                            .get(id)
-                            .map(|i| Arc::new(script_info(i)));
+                        let info = project.instruments.get(id).map(|i| {
+                            if told.is_none() {
+                                return Arc::new(ph_sampler::script_info::script_info(i));
+                            }
+                            // the script starts from the earlier values (see `told`)
+                            let mut i = i.clone();
+                            for c in i.controls.values_mut() {
+                                if let Some(v) = told_of(c.id) {
+                                    c.value = v as _;
+                                }
+                            }
+                            Arc::new(ph_sampler::script_info::script_info(&i))
+                        });
                         p.attach_script_with(port, factory, lang, &sc.source, info);
                         lead = Some(Box::new(crate::script::Lead::new(feed, log)));
                     }
@@ -697,6 +740,9 @@ pub(crate) fn create_instrument(
                     .ok_or_else(|| format!("{} has no parameter `{key}`", ph_sampler::ID))?;
                 ph_node::Processor::set_param(&mut p, pid, *value);
             }
+            if told.is_some() {
+                p.set_script_baseline(told_of);
+            }
             Ok((Box::new(p), warnings, lead))
         }
         InstrumentSpec::MultiSampler { .. } => {
@@ -704,105 +750,6 @@ pub(crate) fn create_instrument(
         }
         other => ph_instruments::create(other, assets).map(|p| (p, Vec::new(), None)),
     }
-}
-
-/// What a script may know about its instrument (M3b/T5): groups, zones and controls in
-/// model order, and the saved persistent values.
-pub(crate) fn script_info(inst: &ph_core::HausInstrument) -> ph_sampler::script::InstrumentInfo {
-    use ph_sampler::script::{ControlInfo, GroupInfo, InstrumentInfo, ZoneInfo};
-    let group_index: BTreeMap<ph_core::GroupId, usize> = inst
-        .groups
-        .keys()
-        .enumerate()
-        .map(|(i, g)| (*g, i))
-        .collect();
-    InstrumentInfo {
-        groups: inst
-            .groups
-            .values()
-            .map(|g| {
-                let mut modulators = Vec::new();
-                // the names a native file gives its modulators (haus-instrument.md §4.10)
-                if let Some(n) = g.extra.get("ksp.amp_env") {
-                    modulators.push((n.clone(), 0));
-                }
-                if let Some(n) = g.extra.get("ksp.filter_env")
-                    && g.filter_env.is_some()
-                {
-                    modulators.push((n.clone(), 1));
-                }
-                GroupInfo {
-                    id: g.id.0,
-                    name: g.name.clone(),
-                    volume_db: g.volume_db,
-                    filter: g.filter.as_ref().map(|f| (f.cutoff, f.resonance)),
-                    attack: g.amp_env.attack,
-                    release: g.amp_env.release,
-                    modulators,
-                }
-            })
-            .collect(),
-        zones: inst
-            .zones
-            .values()
-            .map(|z| ZoneInfo {
-                id: z.id.0,
-                group: group_index.get(&z.group).copied().unwrap_or(0),
-                keys: (z.keys.lo, z.keys.hi),
-                velocity: (z.velocity.lo, z.velocity.hi),
-                volume_db: z.volume_db,
-                pan: z.pan,
-            })
-            .collect(),
-        controls: inst
-            .controls
-            .values()
-            .map(|c| ControlInfo {
-                id: c.id.0,
-                name: c.name.clone(),
-                min: c.min,
-                max: c.max,
-                value: c.value,
-            })
-            .collect(),
-        persistent: inst
-            .script
-            .as_ref()
-            .map(|s| {
-                s.persistent
-                    .iter()
-                    .filter_map(|(k, v)| persistent_value(v).map(|v| (k.clone(), v)))
-                    .collect()
-            })
-            .unwrap_or_default(),
-    }
-}
-
-/// A persistent value the script reported, in the model's form (the inverse of
-/// [`persistent_value`]; a non-finite real is saved as 0).
-pub(crate) fn persistent_json(v: &ph_sampler::script::PersistentValue) -> serde_json::Value {
-    use ph_sampler::script::PersistentValue as P;
-    match v {
-        P::Int(i) => serde_json::Value::from(*i),
-        P::Real(r) => serde_json::Number::from_f64(*r).map_or(0.into(), serde_json::Value::Number),
-        P::Text(s) => serde_json::Value::from(s.clone()),
-        P::List(l) => serde_json::Value::Array(l.iter().map(persistent_json).collect()),
-    }
-}
-
-/// A saved persistent value in its plain-data form (numbers, strings, booleans as 0/1, lists).
-fn persistent_value(v: &serde_json::Value) -> Option<ph_sampler::script::PersistentValue> {
-    use ph_sampler::script::PersistentValue as P;
-    Some(match v {
-        serde_json::Value::Bool(b) => P::Int(*b as i64),
-        serde_json::Value::Number(n) => match n.as_i64() {
-            Some(i) => P::Int(i),
-            None => P::Real(n.as_f64()?),
-        },
-        serde_json::Value::String(s) => P::Text(s.clone()),
-        serde_json::Value::Array(a) => P::List(a.iter().filter_map(persistent_value).collect()),
-        _ => return None,
-    })
 }
 
 fn instrument_params(spec: &InstrumentSpec, project: &Project) -> BTreeMap<String, f64> {
@@ -988,10 +935,13 @@ enum Key {
 }
 
 /// Compiles a project into a plan, reusing what it can from `prev` (the plan the audio
-/// thread runs). Never touches the audio thread.
+/// thread runs). Never touches the audio thread. `carried` holds, per channel, the control
+/// values the script of a plan that was replaced before it ran had been told (M3b/T7).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compile(
     project: &Project,
     prev: &Shadow,
+    carried: &Carried,
     settings: Settings,
     opts: &CompileOptions,
     assets: &dyn AssetResolver,
@@ -1198,7 +1148,7 @@ pub(crate) fn compile(
                 let old = prev.channels.get(&ch.id).filter(|o| {
                     reuse && o.identity.is_some() && o.identity == identity && o.desc.is_some()
                 });
-                let (state, desc) = if let Some(o) = old {
+                let (state, desc, told) = if let Some(o) = old {
                     transfers.push(Transfer::Channel {
                         from: o.node,
                         to: idx,
@@ -1216,9 +1166,15 @@ pub(crate) fn compile(
                             value: v,
                         });
                     }
-                    (None, Some(desc))
+                    (None, Some(desc), None)
                 } else {
                     let mut lead = None;
+                    // a scripted node of a plan that never ran, with this identity: the new
+                    // script instance starts from its values (M3b/T7)
+                    let baseline = carried
+                        .get(&ch.id)
+                        .filter(|(i, _)| identity.as_ref() == Some(i))
+                        .map(|(_, t)| t.clone());
                     let proc = match instrument_plugin(&ch.instrument) {
                         Some((format, id, state_ref)) => {
                             let slot = PluginSlot::Channel(ch.id);
@@ -1238,23 +1194,29 @@ pub(crate) fn compile(
                                 p
                             })
                         }
-                        None => {
-                            create_instrument(project, &ch.instrument, assets, Some(&mut *audio))
-                                .ok()
-                                .map(|(mut p, _, l)| {
-                                    p.activate(&info(seed(1, ch.id.0 as u64, 0)));
-                                    lead = l;
-                                    p
-                                })
-                        }
+                        None => create_instrument_with(
+                            project,
+                            &ch.instrument,
+                            assets,
+                            Some(&mut *audio),
+                            baseline.as_deref(),
+                        )
+                        .ok()
+                        .map(|(mut p, _, l)| {
+                            p.activate(&info(seed(1, ch.id.0 as u64, 0)));
+                            lead = l;
+                            p
+                        }),
                     };
                     let desc = proc.as_ref().map(|p| Arc::new(p.descriptor().clone()));
                     let mut state = new_channel_state(proc, n, gain);
+                    let mut told = None;
                     if let Some(l) = lead.take() {
                         audio.script.register(ch.id, l.log.clone());
                         state.lead = Some(l);
+                        told = Some(baseline.unwrap_or_else(|| Arc::new(ps.clone())));
                     }
-                    (Some(Box::new(state)), desc)
+                    (Some(Box::new(state)), desc, told)
                 };
                 let extra_ports = desc.as_ref().filter(|d| d.id == ph_sampler::ID).map(|d| {
                     d.audio_outputs
@@ -1270,6 +1232,7 @@ pub(crate) fn compile(
                         params: ps,
                         desc,
                         extra_ports,
+                        told,
                     },
                 );
                 let stat = board.push(ch.name.clone(), Some(ObjectPath::Channel(ch.id)));

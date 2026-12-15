@@ -5,10 +5,10 @@
 
 use super::*;
 use crate::agent::Block;
+use crate::test_util::wait_for;
 use ph_commands::{Grant, Scope};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 fn studio(dir: &Path) -> Studio {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -26,14 +26,6 @@ fn studio(dir: &Path) -> Studio {
         Project::empty("sampler"),
     )
     .unwrap()
-}
-
-fn wait_for(mut cond: impl FnMut() -> bool, what: &str) {
-    let t = Instant::now();
-    while !cond() {
-        assert!(t.elapsed() < Duration::from_secs(20), "timed out: {what}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 fn tone(path: &Path, hz: f32, secs: f32) {
@@ -222,14 +214,11 @@ fn an_agent_reads_sees_and_edits_a_haus_instrument() {
     )
     .unwrap();
     let mut seen = String::new();
-    wait_for(
-        || {
-            let o = a.call("claude", "get_state", json!({ "view": "transport" }));
-            seen = texts(&o);
-            seen.contains("while_you_worked")
-        },
-        "the person's edit reaches the agent",
-    );
+    wait_for("the person's edit reaches the agent", || {
+        let o = a.call("claude", "get_state", json!({ "view": "transport" }));
+        seen = texts(&o);
+        seen.contains("while_you_worked")
+    });
     assert!(
         seen.contains("strings: moved zone sus_p.wav to C2-C6 vel 0-64"),
         "{seen}"
@@ -506,13 +495,10 @@ fn an_agent_scripts_a_native_instrument_and_the_render_matches_the_oracle() {
             .clone()
     };
     let mut l = Value::Null;
-    wait_for(
-        || {
-            l = log(&a);
-            l["instances"][0]["running"] == true
-        },
-        "the script runs",
-    );
+    wait_for("the script runs", || {
+        l = log(&a);
+        l["instances"][0]["running"] == true
+    });
     assert!(
         l.to_string().contains("strum: one string every 720 frames"),
         "{l}"
@@ -528,15 +514,12 @@ fn an_agent_scripts_a_native_instrument_and_the_render_matches_the_oracle() {
         "run",
         json!({ "id": "sampler.script_set", "params": { "instrument": inst, "source": src } }),
     );
-    wait_for(
-        || {
-            l = log(&a);
-            l.to_string().contains("one string every 1000 frames")
-        },
-        "the edited script runs",
-    );
+    wait_for("the edited script runs", || {
+        l = log(&a);
+        l.to_string().contains("one string every 1000 frames")
+    });
     assert_eq!(l["instances"][0]["running"], true, "{l}");
-    assert_eq!(l["errors"].as_array().map_or(0, Vec::len), 0, "{l}");
+    assert_eq!(l["errors"], json!([]), "{l}");
 
     // a 16-bar part: a root every half bar (I, IV, V, ii in C)
     let pat = call(&a, "add_pattern", json!({ "name": "Part" }))
@@ -661,7 +644,12 @@ fn the_example_instruments_run_and_render_deterministically() {
         .value()
         .unwrap()["results"][0]["result"]
             .clone();
-        assert!(!l.to_string().contains("error"), "{}: {l}", ex.name());
+        assert_eq!(l["errors"], json!([]), "{}: {l}", ex.name());
+        assert!(
+            !l["instances"].to_string().contains("\"error\""),
+            "{}: {l}",
+            ex.name()
+        );
         call(
             &a,
             "run",
@@ -714,13 +702,10 @@ fn a_ksp_persistent_value_is_written_back_and_restored() {
         "on init\n  declare ui_knob $Tone (0, 100, 1)\n  make_persistent($Tone)\n  $Tone := 42\nend on\n",
     );
     let mut out = Value::Null;
-    wait_for(
-        || {
-            out = run(&a, "sampler.script_persist");
-            out["written"] == true
-        },
-        "the instance reports $Tone",
-    );
+    wait_for("the instance reports $Tone", || {
+        out = run(&a, "sampler.script_persist");
+        out["written"] == true
+    });
     assert_eq!(out["persistent"]["Tone"], json!(42), "{out}");
     assert_eq!(
         run(&a, "sampler.script_persist")["written"],
@@ -733,14 +718,9 @@ fn a_ksp_persistent_value_is_written_back_and_restored() {
         &a,
         "on init\n  declare ui_knob $Tone (0, 100, 1)\n  make_persistent($Tone)\nend on\non persistence_changed\n  message(\"tone \" & $Tone)\nend on\n",
     );
-    let mut log = Value::Null;
-    let t = Instant::now();
-    while !log.to_string().contains("tone 42") {
-        assert!(
-            t.elapsed() < Duration::from_secs(20),
-            "the restored value: {log}"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-        log = run(&a, "sampler.script_log");
-    }
+    wait_for("the restored value", || {
+        run(&a, "sampler.script_log")
+            .to_string()
+            .contains("tone 42")
+    });
 }

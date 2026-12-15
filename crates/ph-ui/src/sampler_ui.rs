@@ -273,10 +273,7 @@ pub fn show(ui: &mut Ui, core: &mut AppCore, channel: ChannelId) {
                     }
                 }
                 Tab::Report => import_report(ui, inst, &theme),
-                Tab::Script => {
-                    let live = core.link.snapshot();
-                    crate::sampler_script::panel(ui, &live, inst, channel, &theme)
-                }
+                Tab::Script => crate::sampler_script::panel(ui, core, inst, channel, &theme),
             });
     }
     core.sampler.insert(id, view);

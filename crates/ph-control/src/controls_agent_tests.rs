@@ -4,6 +4,7 @@
 //! automates another over 8 bars and exports; the export equals the offline oracle.
 
 use super::*;
+use crate::test_util::committed;
 use ph_commands::{Grant, Scope};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -150,7 +151,7 @@ fn an_agent_reads_sets_and_automates_imported_controls() {
     let exported = read_f32_wav(&dir.path().join("samples/controls.wav"));
 
     // the oracle: the same project rendered offline here, at another block size
-    let project = s.handle().project();
+    let project = committed(&s);
     let assets = ph_engine::assets::FileResolver::new()
         .with_project_dir(dir.path())
         .with_assets_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"));

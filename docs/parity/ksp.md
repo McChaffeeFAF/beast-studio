@@ -14,11 +14,13 @@ are at the end.
   semantics; **proposed (no spec yet)** = the same, but `ksp.md` does not yet describe it.
   **Proposed rows are out of scope until the orchestrator accepts them**; until then T5
   compiles them as unsupported (logged). An accepted "no spec yet" row needs its section
-  written by a spec role first. **Open (M3b/T5):** T1b's fixtures already use proposed rows
-  (`polyphonic`, `inc`/`dec`, `message`, `%NOTE_DURATION`, `exit`, `continue`, ...), so T5
-  implemented the 67 proposed rows that have a spec (61 supported, 6 approximated) and left
-  the 31 "no spec yet" ones logged. This awaits the orchestrator's acceptance; rejecting a row
-  means turning it back into a logged name. **planned (deprecated alias)** = an old name accepted with a
+  written by a spec role first. **accepted (2026-12-15)** = a proposed row the owner accepted
+  into M3b: T1b's fixtures already used proposed rows (`polyphonic`, `inc`/`dec`, `message`,
+  `%NOTE_DURATION`, `exit`, `continue`, ...), so T5 implemented the 67 proposed rows that
+  have a spec (61 supported, 6 approximated), and the owner accepted those 67 on 2026-12-15
+  (recorded by M3b/T6). The 5 proposed rows T5 left logged (`stop_wait()`, `wait_ticks()`,
+  `$DURATION_BAR`, the other `$DURATION_*`, `$NI_CALLBACK_TYPE`) and the 26 "no spec yet"
+  rows stay proposed and logged. **planned (deprecated alias)** = an old name accepted with a
   deprecation note; **unsupported** = compiles, and is logged by name with its line when
   used (ksp.md Part 6). Rows noting a "deviation" (ksp.md Part 7) land as "approximated".
 - **T5 result:** supported (date) / approximated (how) / logged.
@@ -43,7 +45,7 @@ unsupported row is logged with its line.
 | `on controller` | callback | 6 | planned | CC, pitch bend, channel pressure | supported (2026-12-15) | f18 |
 | `on ui_control` | callback | 18 | planned | per widget | supported (2026-12-15) | f19 |
 | `on persistence_changed` | callback | 13 | planned | after on init; snapshots | supported (2026-12-15) | f19 |
-| `on ui_controls` | callback | 19 | proposed | runs before on ui_control | supported (2026-12-15) | f29 |
+| `on ui_controls` | callback | 19 | accepted (2026-12-15) | runs before on ui_control | supported (2026-12-15) | f29 |
 | `on ui_update` | callback | 22 | unsupported |  | logged | parity_rows_match_the_engine |
 | `on poly_at` | callback | 15 | unsupported |  | logged | parity_rows_match_the_engine |
 | `on rpn` | callback | 17 | unsupported |  | logged | parity_rows_match_the_engine |
@@ -61,15 +63,15 @@ unsupported row is logged with its line.
 | `$ integer` | variable kind | 24 | planned | 32-bit signed | supported (2026-12-15) | f01 |
 | `% integer array` | variable kind | 25 | planned | up to 1000000 cells | supported (2026-12-15) | f01 |
 | `~ real` | variable kind | 26 | planned | 64-bit double | supported (2026-12-15) | f01 |
-| `? real array` | variable kind | 27 | proposed | not in the M3b list | supported (2026-12-15) | f27 |
+| `? real array` | variable kind | 27 | accepted (2026-12-15) | not in the M3b list | supported (2026-12-15) | f27 |
 | `@ string` | variable kind | 28 | planned | up to 320 characters | supported (2026-12-15) | f01 |
 | `! string array` | variable kind | 29 | planned |  | supported (2026-12-15) | f01 |
 | `const $` | variable kind | 30 | planned |  | supported (2026-12-15) | f01 |
 | `const ~` | variable kind | 31 | planned |  | supported (2026-12-15) | f01 |
-| `polyphonic $` | variable kind | 32 | proposed | not in the M3b list; per-note state | supported (2026-12-15) | f07, f10, f11 |
+| `polyphonic $` | variable kind | 32 | accepted (2026-12-15) | not in the M3b list; per-note state | supported (2026-12-15) | f07, f10, f11 |
 | `make_persistent()` | command | 34 | planned |  | supported (2026-12-15) | f19 |
-| `make_instr_persistent()` | command | 33 | proposed |  | approximated (as make_persistent: Beast has no snapshots) | f29 |
-| `read_persistent_var()` | command | 35 | proposed | on init only | supported (2026-12-15) | f29 |
+| `make_instr_persistent()` | command | 33 | accepted (2026-12-15) |  | approximated (as make_persistent: Beast has no snapshots) | f29 |
+| `read_persistent_var()` | command | 35 | accepted (2026-12-15) | on init only | supported (2026-12-15) | f29 |
 | `watch_var()` | command | 36 | unsupported | Creator Tools debugging | logged | parity_rows_match_the_engine |
 | `watch_array_idx()` | command | 37 | unsupported | Creator Tools debugging | logged | parity_rows_match_the_engine |
 
@@ -79,56 +81,56 @@ unsupported row is logged with its line.
 |---|---|---|---|---|---|---|
 | `:=` | statement | 38 | planned |  | supported (2026-12-15) | f01 |
 | `+ - * / and unary -` | operator | 38 | planned |  | supported (2026-12-15) | f02 |
-| `abs()` | command | 38 | proposed |  | supported (2026-12-15) | f02, f27 |
-| `signbit()` | command | 38 | proposed |  | supported (2026-12-15) | f02, f27 |
-| `sgn()` | command | 38 | proposed |  | supported (2026-12-15) | f02 |
-| `inc()` | command | 39 | proposed |  | supported (2026-12-15) | f02 |
-| `dec()` | command | 39 | proposed |  | supported (2026-12-15) | f02 |
+| `abs()` | command | 38 | accepted (2026-12-15) |  | supported (2026-12-15) | f02, f27 |
+| `signbit()` | command | 38 | accepted (2026-12-15) |  | supported (2026-12-15) | f02, f27 |
+| `sgn()` | command | 38 | accepted (2026-12-15) |  | supported (2026-12-15) | f02 |
+| `inc()` | command | 39 | accepted (2026-12-15) |  | supported (2026-12-15) | f02 |
+| `dec()` | command | 39 | accepted (2026-12-15) |  | supported (2026-12-15) | f02 |
 | `mod (integer)` | operator | 39 | planned |  | supported (2026-12-15) | f02 |
 | `mod (real)` | operator | 40 | planned |  | supported (2026-12-15) | f27 |
-| `exp()` | command | 40 | proposed |  | supported (2026-12-15) | f27 |
-| `exp2()` | command | 40 | proposed |  | supported (2026-12-15) | f27 |
-| `log()` | command | 40 | proposed |  | supported (2026-12-15) | f27 |
-| `log2()` | command | 40 | proposed |  | supported (2026-12-15) | f27 |
-| `log10()` | command | 40 | proposed |  | supported (2026-12-15) | f27 |
-| `pow()` | command | 40 | proposed |  | supported (2026-12-15) | f03 |
-| `sqrt()` | command | 40 | proposed |  | supported (2026-12-15) | f03 |
-| `cbrt()` | command | 40 | proposed |  | supported (2026-12-15) | f27 |
-| `ceil()` | command | 41 | proposed |  | supported (2026-12-15) | f03 |
-| `floor()` | command | 41 | proposed |  | supported (2026-12-15) | f03 |
-| `round()` | command | 41 | proposed |  | supported (2026-12-15) | f03 |
-| `cos()` | command | 42 | proposed |  | supported (2026-12-15) | f27 |
-| `sin()` | command | 42 | proposed |  | supported (2026-12-15) | f27 |
-| `tan()` | command | 42 | proposed |  | supported (2026-12-15) | f27 |
-| `acos()` | command | 42 | proposed |  | supported (2026-12-15) | f27 |
-| `asin()` | command | 42 | proposed |  | supported (2026-12-15) | f27 |
-| `atan()` | command | 42 | proposed |  | supported (2026-12-15) | f27 |
+| `exp()` | command | 40 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `exp2()` | command | 40 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `log()` | command | 40 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `log2()` | command | 40 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `log10()` | command | 40 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `pow()` | command | 40 | accepted (2026-12-15) |  | supported (2026-12-15) | f03 |
+| `sqrt()` | command | 40 | accepted (2026-12-15) |  | supported (2026-12-15) | f03 |
+| `cbrt()` | command | 40 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `ceil()` | command | 41 | accepted (2026-12-15) |  | supported (2026-12-15) | f03 |
+| `floor()` | command | 41 | accepted (2026-12-15) |  | supported (2026-12-15) | f03 |
+| `round()` | command | 41 | accepted (2026-12-15) |  | supported (2026-12-15) | f03 |
+| `cos()` | command | 42 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `sin()` | command | 42 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `tan()` | command | 42 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `acos()` | command | 42 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `asin()` | command | 42 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `atan()` | command | 42 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
 | `.and. .or. .xor. .not.` | operator | 43 | planned | bitwise | supported (2026-12-15) | f02 |
-| `sh_left()` | command | 43 | proposed |  | supported (2026-12-15) | f02 |
-| `sh_right()` | command | 43 | proposed |  | supported (2026-12-15) | f02 |
-| `random()` | command | 44 | proposed | seeded per render | supported (2026-12-15) | f24 |
+| `sh_left()` | command | 43 | accepted (2026-12-15) |  | supported (2026-12-15) | f02 |
+| `sh_right()` | command | 43 | accepted (2026-12-15) |  | supported (2026-12-15) | f02 |
+| `random()` | command | 44 | accepted (2026-12-15) | seeded per render | supported (2026-12-15) | f24 |
 | `real()` | command | 45 | planned | integer to real | supported (2026-12-15) | f03 |
 | `int()` | command | 46 | planned | real to integer, truncates | supported (2026-12-15) | f03 |
 | `real_to_int()` | command (deprecated 7.1) | 368 | planned (deprecated alias) | alias of int() | supported (deprecated alias, logged once) | f31 |
 | `int_to_real()` | command (deprecated 7.1) | 368 | planned (deprecated alias) | alias of real() | supported (deprecated alias, logged once) | f31 |
-| `msb()` | command | 47 | proposed |  | supported (2026-12-15) | f27 |
-| `lsb()` | command | 48 | proposed |  | supported (2026-12-15) | f27 |
-| `~NI_MATH_PI, ~NI_MATH_E` | constant | 286 | proposed |  | supported (2026-12-15) | f27 |
+| `msb()` | command | 47 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `lsb()` | command | 48 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
+| `~NI_MATH_PI, ~NI_MATH_E` | constant | 286 | accepted (2026-12-15) |  | supported (2026-12-15) | f27 |
 
 ## Control statements and functions (ch. 6, 7)
 
 | Name | Kind | [K8] page | M3b status | Notes | T5 result | Test |
 |---|---|---|---|---|---|---|
 | `> < >= <= = #` | operator | 49 | planned |  | supported (2026-12-15) | f07, f10, f21 |
-| `in_range()` | command | 49 | proposed |  | supported (2026-12-15) | f03, f27 |
+| `in_range()` | command | 49 | accepted (2026-12-15) |  | supported (2026-12-15) | f03, f27 |
 | `and or xor not` | operator | 49 | planned |  | supported (2026-12-15) | f15, f31 |
 | `if ... else ... end if` | statement | 51 | planned |  | supported (2026-12-15) | f07, f10 |
 | `select ... case ... end select` | statement | 52 | planned | case x to y | supported (2026-12-15) | f12 |
 | `while ... end while` | statement | 53 | planned | deviation: budget replaces the 10-million-pass stop (Part 7) | supported (2026-12-15) | f11 |
-| `continue` | statement | 50 | proposed | inside while only | supported (2026-12-15) | f11 |
+| `continue` | statement | 50 | accepted (2026-12-15) | inside while only | supported (2026-12-15) | f11 |
 | `function ... end function` | statement | 54 | planned | no arguments, no return | supported (2026-12-15) | f13 |
 | `call` | statement | 54 | planned |  | supported (2026-12-15) | f13 |
-| `exit` | statement | 76 | proposed | ends callback or function | supported (2026-12-15) | f07, f13 |
+| `exit` | statement | 76 | accepted (2026-12-15) | ends callback or function | supported (2026-12-15) | f07, f13 |
 
 ## UI widgets (ch. 8)
 
@@ -157,7 +159,7 @@ unsupported row is logged with its line.
 |---|---|---|---|---|---|---|
 | `disable_logging()` | command | 75 | unsupported | accepted, no effect (Part 7) | logged | parity_rows_match_the_engine |
 | `ignore_controller` | command | 77 | unsupported |  | logged | parity_rows_match_the_engine |
-| `message()` | command | 78 | proposed | deviation: writes to the script log (Part 7) | supported (2026-12-15) | f01 |
+| `message()` | command | 78 | accepted (2026-12-15) | deviation: writes to the script log (Part 7) | supported (2026-12-15) | f01 |
 | `note_off()` | command | 79 | planned | optional µs offset (K8); deviation: generated notes skip on release (Part 7) | approximated (no offset; on release runs inside the caller, ksp.md Part 7) | f10, f26 |
 | `play_note()` | command | 81 | planned |  | approximated (no sample offset, ksp.md Part 7) | f06, f07, f10, f11 |
 | `set_controller()` | command | 82 | unsupported |  | logged | f22 |
@@ -180,9 +182,9 @@ unsupported row is logged with its line.
 
 | Name | Kind | [K8] page | M3b status | Notes | T5 result | Test |
 |---|---|---|---|---|---|---|
-| `get_mod_idx()` | command | 96 | proposed | needed to address envelope attack/release | supported (2026-12-15) | f21 |
+| `get_mod_idx()` | command | 96 | accepted (2026-12-15) | needed to address envelope attack/release | supported (2026-12-15) | f21 |
 | `get_target_idx()` | command | 98 | unsupported |  | logged | parity_rows_match_the_engine |
-| `get_engine_par()` | command | 99 | proposed | returns the last value set | supported (2026-12-15) | f21 |
+| `get_engine_par()` | command | 99 | accepted (2026-12-15) | returns the last value set | supported (2026-12-15) | f21 |
 | `get_engine_par_disp()` | command | 101 | unsupported |  | logged | parity_rows_match_the_engine |
 | `get_engine_par_disp_ext()` | command | 103 | unsupported |  | logged | parity_rows_match_the_engine |
 | `get_voice_limit()` | command | 105 | unsupported |  | logged | parity_rows_match_the_engine |
@@ -202,7 +204,7 @@ unsupported row is logged with its line.
 | `change_tune()` | command | 113 | planned | millicents | supported (2026-12-15) | f08, f15 |
 | `change_velo()` | command | 114 | planned | on note, before first wait | supported (2026-12-15) | f05 |
 | `change_vol()` | command | 115 | planned | millidecibels, modes 0/1/2 | supported (2026-12-15) | f09, f18 |
-| `delete_event_mark()` | command | 116 | proposed | companion of by_marks | supported (2026-12-15) | f15 |
+| `delete_event_mark()` | command | 116 | accepted (2026-12-15) | companion of by_marks | supported (2026-12-15) | f15 |
 | `event_status()` | command | 117 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `fade_in()` | command | 118 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `fade_out()` | command | 119 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
@@ -212,7 +214,7 @@ unsupported row is logged with its line.
 | `get_event_par_arr()` | command | 124 | unsupported |  | logged | parity_rows_match_the_engine |
 | `ignore_event()` | command | 126 | planned |  | supported (2026-12-15) | f07, f11, f26 |
 | `redirect_output()` | command | 127 | unsupported |  | logged | parity_rows_match_the_engine |
-| `set_event_mark()` | command | 128 | proposed | companion of by_marks | supported (2026-12-15) | f15 |
+| `set_event_mark()` | command | 128 | accepted (2026-12-15) | companion of by_marks | supported (2026-12-15) | f15 |
 | `set_event_par()` | command | 129 | planned |  | supported (2026-12-15) | f14 |
 | `set_event_par_arr()` | command | 131 | unsupported | custom parameters 4-15, allow-group array | logged | parity_rows_match_the_engine |
 | `set_map_editor_event_color()` | command | 133 | unsupported |  | logged | parity_rows_match_the_engine |
@@ -313,7 +315,7 @@ unsupported row is logged with its line.
 | `ms_to_ticks()` | command | 211 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_listener()` | command | 212 | unsupported |  | logged | parity_rows_match_the_engine |
 | `stop_wait()` | command | 213 | proposed |  | logged (proposed; not implemented in T5) | parity_rows_match_the_engine |
-| `reset_ksp_timer` | command | 214 | proposed | timer counts rendered time | supported (2026-12-15) | f29 |
+| `reset_ksp_timer` | command | 214 | accepted (2026-12-15) | timer counts rendered time | supported (2026-12-15) | f29 |
 | `ticks_to_ms()` | command | 215 | unsupported |  | logged | parity_rows_match_the_engine |
 | `wait()` | command | 216 | planned | microseconds -> sample time | supported (2026-12-15) | f07, f08, f11, f24 |
 | `wait_async()` | command | 217 | unsupported |  | logged | parity_rows_match_the_engine |
@@ -323,22 +325,22 @@ unsupported row is logged with its line.
 
 | Name | Kind | [K8] page | M3b status | Notes | T5 result | Test |
 |---|---|---|---|---|---|---|
-| `add_menu_item()` | command | 219 | proposed | needed by ui_menu; on init only | supported (2026-12-15) | f19, f29 |
+| `add_menu_item()` | command | 219 | accepted (2026-12-15) | needed by ui_menu; on init only | supported (2026-12-15) | f19, f29 |
 | `add_text_line()` | command | 220 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `attach_level_meter()` | command | 221 | unsupported |  | logged | parity_rows_match_the_engine |
 | `attach_zone()` | command | 223 | unsupported |  | logged | parity_rows_match_the_engine |
 | `expose_controls` | command | 224 | unsupported | Komplete UI | logged | parity_rows_match_the_engine |
 | `fs_get_filename()` | command | 225 | unsupported |  | logged | parity_rows_match_the_engine |
 | `fs_navigate()` | command | 226 | unsupported |  | logged | parity_rows_match_the_engine |
-| `get_control_par()` | command | 227 | proposed |  | supported (2026-12-15) | f20, f29 |
-| `get_control_par_str()` | command | 227 | proposed |  | supported (2026-12-15) | f20, f29, f31 |
+| `get_control_par()` | command | 227 | accepted (2026-12-15) |  | supported (2026-12-15) | f20, f29 |
+| `get_control_par_str()` | command | 227 | accepted (2026-12-15) |  | supported (2026-12-15) | f20, f29, f31 |
 | `get_control_par_arr()` | command | 228 | unsupported |  | logged | parity_rows_match_the_engine |
 | `get_control_par_real_arr()` | command | 368 | unsupported | XY pad | logged | parity_rows_match_the_engine |
 | `get_font_id()` | command | 230 | unsupported |  | logged | parity_rows_match_the_engine |
 | `get_menu_item_str()` | command | 231 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `get_menu_item_value()` | command | 232 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `get_menu_item_visibility()` | command | 233 | unsupported |  | logged | parity_rows_match_the_engine |
-| `get_ui_id()` | command | 234 | proposed | needed by set_control_par | supported (2026-12-15) | f20 |
+| `get_ui_id()` | command | 234 | accepted (2026-12-15) | needed by set_control_par | supported (2026-12-15) | f20 |
 | `get_ui_wf_property()` | command | 235 | unsupported |  | logged | parity_rows_match_the_engine |
 | `hide_part()` | command | 236 | unsupported |  | logged | parity_rows_match_the_engine |
 | `load_komplete_ui()` | command | 237 | unsupported |  | logged | parity_rows_match_the_engine |
@@ -348,20 +350,20 @@ unsupported row is logged with its line.
 | `move_control_px()` | command | 241 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_control_help()` | command | 242 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_control_par()` | command | 243 | planned | the parameters of Part 4.3 | supported (2026-12-15) | f20, f29 |
-| `set_control_par_str()` | command | 243 | proposed |  | supported (2026-12-15) | f20, f31 |
+| `set_control_par_str()` | command | 243 | accepted (2026-12-15) |  | supported (2026-12-15) | f20, f31 |
 | `set_control_par_arr()` | command | 244 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_control_par_str_arr()` | command | 294 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_control_par_real_arr()` | command | 368 | unsupported | XY pad | logged | parity_rows_match_the_engine |
-| `set_knob_defval()` | command | 245 | proposed |  | supported (2026-12-15) | f19 |
-| `set_knob_label()` | command | 246 | proposed |  | supported (2026-12-15) | f29 |
-| `set_knob_unit()` | command | 247 | proposed |  | supported (2026-12-15) | f19 |
+| `set_knob_defval()` | command | 245 | accepted (2026-12-15) |  | supported (2026-12-15) | f19 |
+| `set_knob_label()` | command | 246 | accepted (2026-12-15) |  | supported (2026-12-15) | f29 |
+| `set_knob_unit()` | command | 247 | accepted (2026-12-15) |  | supported (2026-12-15) | f19 |
 | `set_menu_item_str()` | command | 248 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `set_menu_item_value()` | command | 249 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `set_menu_item_visibility()` | command | 250 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_table_steps_shown()` | command | 251 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_script_title()` | command | 252 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_skin_offset()` | command | 253 | unsupported |  | logged | parity_rows_match_the_engine |
-| `set_text()` | command | 254 | proposed |  | supported (2026-12-15) | f19 |
+| `set_text()` | command | 254 | accepted (2026-12-15) |  | supported (2026-12-15) | f19 |
 | `set_ui_color()` | command | 255 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_ui_height()` | command | 256 | unsupported |  | logged | parity_rows_match_the_engine |
 | `set_ui_height_px()` | command | 257 | unsupported |  | logged | parity_rows_match_the_engine |
@@ -406,7 +408,7 @@ unsupported row is logged with its line.
 | `$MARK_1 ... $MARK_28` | constant | 277 | planned |  | supported (2026-12-15) | f15, f31 |
 | `%CC[]` | variable | 277 | planned |  | supported (2026-12-15) | f15, f18 |
 | `$CC_NUM` | variable | 277 | planned |  | supported (2026-12-15) | f18 |
-| `%CC_TOUCHED[]` | variable | 277 | proposed |  | supported (2026-12-15) | f28 |
+| `%CC_TOUCHED[]` | variable | 277 | accepted (2026-12-15) |  | supported (2026-12-15) | f28 |
 | `$VCC_PITCH_BEND, $VCC_MONO_AT` | constant | 279 | planned |  | supported (2026-12-15) | f28 |
 | `$VNC_PITCH_BEND` | constant | 279 | unsupported |  | logged | parity_rows_match_the_engine |
 | `$EVENT_PAR_0 ... $EVENT_PAR_3` | constant | 278 | planned |  | supported (2026-12-15) | f14, f28, f31 |
@@ -416,21 +418,21 @@ unsupported row is logged with its line.
 | `$EVENT_PAR_ALLOW_GROUP, _CUSTOM, _MOD_VALUE_ID, _MOD_VALUE_EX_ID` | constant | 278 | unsupported | array forms | logged | parity_rows_match_the_engine |
 | `$EVENT_PAR_MIDI_COMMAND, _MIDI_BYTE_1, _MIDI_BYTE_2` | constant | 278 | unsupported | multi script | logged | parity_rows_match_the_engine |
 | `$EVENT_PAR_POS, _NOTE_LENGTH, _ID, _TRACK_NR` | constant | 278 | unsupported | MIDI objects | logged | parity_rows_match_the_engine |
-| `%EVENT_PAR[]` | variable | 278 | proposed |  | supported (2026-12-15) | f28 |
+| `%EVENT_PAR[]` | variable | 278 | accepted (2026-12-15) |  | supported (2026-12-15) | f28 |
 | `$EVENT_STATUS_INACTIVE, $EVENT_STATUS_NOTE_QUEUE` | constant | 278 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `$EVENT_STATUS_MIDI_QUEUE` | constant | 278 | unsupported | multi script | logged | parity_rows_match_the_engine |
 | `%GROUPS_AFFECTED[]` | variable | 279 | unsupported |  | logged | parity_rows_match_the_engine |
-| `$NOTE_HELD` | variable | 279 | proposed |  | supported (2026-12-15) | f28 |
-| `%KEY_DOWN[]` | variable | 279 | proposed |  | supported (2026-12-15) | f28 |
+| `$NOTE_HELD` | variable | 279 | accepted (2026-12-15) |  | supported (2026-12-15) | f28 |
+| `%KEY_DOWN[]` | variable | 279 | accepted (2026-12-15) |  | supported (2026-12-15) | f28 |
 | `%KEY_DOWN_OCT[]` | variable | 280 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `%POLY_AT[], $POLY_AT_NUM` | variable | 279 | unsupported |  | logged | parity_rows_match_the_engine |
 | `$RPN_ADDRESS, $RPN_VALUE` | variable | 279 | unsupported |  | logged | parity_rows_match_the_engine |
 | `$CURRENT_EVENT` | variable | 277 | unsupported | MIDI objects | logged | parity_rows_match_the_engine |
-| `$CURRENT_SCRIPT_SLOT` | variable | 275 | proposed | always 0 | supported (always 0: one script per instrument) | f28 |
+| `$CURRENT_SCRIPT_SLOT` | variable | 275 | accepted (2026-12-15) | always 0 | supported (always 0: one script per instrument) | f28 |
 | `%GROUPS_SELECTED[], $REF_GROUP_IDX` | variable | 275-276 | unsupported | edit view | logged | parity_rows_match_the_engine |
 | `$NI_ASYNC_EXIT_STATUS, $NI_ASYNC_ID` | variable | 275 | unsupported |  | logged | parity_rows_match_the_engine |
 | `$NI_BUS_OFFSET` | constant | 275 | unsupported | buses | logged | parity_rows_match_the_engine |
-| `$NUM_GROUPS` | variable | 275 | proposed |  | supported (2026-12-15) | f28 |
+| `$NUM_GROUPS` | variable | 275 | accepted (2026-12-15) |  | supported (2026-12-15) | f28 |
 | `$NUM_ZONES` | variable | 275 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `$NUM_OUTPUT_CHANNELS` | variable | 275 | unsupported |  | logged | parity_rows_match_the_engine |
 | `$PLAYED_VOICES_INST, $PLAYED_VOICES_TOTAL` | variable | 275 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
@@ -440,18 +442,18 @@ unsupported row is logged with its line.
 | `$DISTANCE_BAR_START` | variable | 281 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `$DURATION_BAR` | variable | 281 | proposed |  | logged (proposed; the host has no tempo for scripts yet) | parity_rows_match_the_engine |
 | `$DURATION_QUARTER and the other $DURATION_*` | variable | 281 | proposed |  | logged (proposed; the host has no tempo for scripts yet) | parity_rows_match_the_engine |
-| `$ENGINE_UPTIME` | variable | 281 | proposed | rendered time | supported (rendered time) | f29 |
-| `$KSP_TIMER` | variable | 282 | proposed | deviation: rendered time, not CPU clock (Part 7) | approximated (rendered time, ksp.md Part 7) | f29 |
+| `$ENGINE_UPTIME` | variable | 281 | accepted (2026-12-15) | rendered time | supported (rendered time) | f29 |
+| `$KSP_TIMER` | variable | 282 | accepted (2026-12-15) | deviation: rendered time, not CPU clock (Part 7) | approximated (rendered time, ksp.md Part 7) | f29 |
 | `$NI_SONG_POSITION` | variable | 282 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `$NI_TRANSPORT_RUNNING` | variable | 282 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `$SIGNATURE_NUM, $SIGNATURE_DENOM` | variable | 282 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
 | `$NI_SYNC_UNIT_*` | constant | 282 | unsupported | tempo-synced engine parameters | logged | parity_rows_match_the_engine |
-| `%NOTE_DURATION[]` | variable | 283 | proposed |  | supported (rendered time) | f10 |
+| `%NOTE_DURATION[]` | variable | 283 | accepted (2026-12-15) |  | supported (rendered time) | f10 |
 | `$NI_BAR_START_POSITION` | variable | 283 | proposed (no spec yet) |  | logged (no spec yet) | parity_rows_match_the_engine |
-| `$NI_CALLBACK_ID` | variable | 284 | proposed |  | supported (2026-12-15) | f29 |
+| `$NI_CALLBACK_ID` | variable | 284 | accepted (2026-12-15) |  | supported (2026-12-15) | f29 |
 | `$NI_CALLBACK_TYPE and $NI_CB_TYPE_*` | variable | 284 | proposed |  | logged (proposed; ksp.md does not name the type values) | parity_rows_match_the_engine |
-| `$KNOB_UNIT_*` | constant | 284 | proposed |  | supported (2026-12-15) | f19 |
-| `$NI_UI_ID` | variable | 284 | proposed |  | supported (2026-12-15) | f29 |
+| `$KNOB_UNIT_*` | constant | 284 | accepted (2026-12-15) |  | supported (2026-12-15) | f19 |
+| `$NI_UI_ID` | variable | 284 | accepted (2026-12-15) |  | supported (2026-12-15) | f29 |
 | `$NI_SIGNAL_*` | constant | 285 | unsupported | listener | logged | parity_rows_match_the_engine |
 | `$NI_KONTAKT_IS_HEADLESS` | variable | 285 | proposed (no spec yet) | 0 | logged (no spec yet) | parity_rows_match_the_engine |
 | `$NI_KONTAKT_IS_STANDALONE` | variable | 285 | proposed (no spec yet) | 0 | logged (no spec yet) | parity_rows_match_the_engine |
@@ -520,10 +522,10 @@ unsupported row is logged with its line.
 
 | Name | Kind | [K8] page | M3b status | Notes | T5 result | Test |
 |---|---|---|---|---|---|---|
-| `SET_CONDITION()` | preprocessor | 353 | proposed | text pass, one slot (ksp.md Part 6); approximated | approximated (evaluated once at load, logged) | f30 |
-| `RESET_CONDITION()` | preprocessor | 353 | proposed | text pass, one slot (ksp.md Part 6); approximated | approximated (evaluated once at load, logged) | f30 |
-| `USE_CODE_IF() ... END_USE_CODE` | preprocessor | 353 | proposed | text pass, one slot (ksp.md Part 6); approximated | approximated (evaluated once at load, logged) | f30 |
-| `USE_CODE_IF_NOT() ... END_USE_CODE` | preprocessor | 353 | proposed | text pass, one slot (ksp.md Part 6); approximated | approximated (evaluated once at load, logged) | f30 |
+| `SET_CONDITION()` | preprocessor | 353 | accepted (2026-12-15) | text pass, one slot (ksp.md Part 6); approximated | approximated (evaluated once at load, logged) | f30 |
+| `RESET_CONDITION()` | preprocessor | 353 | accepted (2026-12-15) | text pass, one slot (ksp.md Part 6); approximated | approximated (evaluated once at load, logged) | f30 |
+| `USE_CODE_IF() ... END_USE_CODE` | preprocessor | 353 | accepted (2026-12-15) | text pass, one slot (ksp.md Part 6); approximated | approximated (evaluated once at load, logged) | f30 |
+| `USE_CODE_IF_NOT() ... END_USE_CODE` | preprocessor | 353 | accepted (2026-12-15) | text pass, one slot (ksp.md Part 6); approximated | approximated (evaluated once at load, logged) | f30 |
 | `NO_SYS_SCRIPT_GROUP_START, _PEDAL, _RLS_TRIG` | preprocessor symbol | 353 | unsupported |  | logged | parity_rows_match_the_engine |
 | `reset_rls_trig_counter()` | command | 353 | unsupported |  | logged | parity_rows_match_the_engine |
 | `will_never_terminate()` | command | 353 | unsupported |  | logged | parity_rows_match_the_engine |
@@ -540,7 +542,7 @@ unsupported row is logged with its line.
 
 ---
 
-Row count: 390 (90 planned, 72 proposed, 199 unsupported, 3 planned (deprecated alias), 26 proposed (no spec yet)).
+Row count: 390 (90 planned, 67 accepted (2026-12-15), 5 proposed, 199 unsupported, 3 planned (deprecated alias), 26 proposed (no spec yet)).
 
 ## T5 result counts
 

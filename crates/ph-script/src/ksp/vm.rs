@@ -160,6 +160,8 @@ pub struct WidgetState {
     pub custom_id: i32,
     pub hide: i32,
     pub pos: [i32; 4],
+    /// `$CONTROL_PAR_POS_X` or `_POS_Y` was set (M3b/T6: the widget is placed on a skin).
+    pub pos_set: bool,
     pub menu: Vec<(String, i32)>,
     pub control: Option<u32>,
 }
@@ -220,8 +222,6 @@ pub struct Vm {
     pub stopped: Option<String>,
     /// Incoming notes `note_off()` released whose `on release` is still to run.
     releases: Vec<i32>,
-    /// The control values were carried over a transport reset (they win over on init).
-    pub carried_controls: bool,
     /// The saved values were restored (only then is anything written back).
     restored: bool,
 }
@@ -307,7 +307,6 @@ impl Vm {
             mem_cap,
             stopped: None,
             releases: Vec::new(),
-            carried_controls: false,
             restored: false,
         })
     }
@@ -469,7 +468,7 @@ impl Vm {
         }
         self.restore_all(ctx);
         self.restored = true;
-        self.bind_controls(ctx);
+        self.bind_controls();
         // the snapshot after a load is what was saved (write-back compares before patching)
         self.persistent_dirty = true;
         self.run_cb(Cb::PersistenceChanged, None, ctx)?;
@@ -548,11 +547,14 @@ impl Vm {
         }
     }
 
-    /// Ties every widget to the instrument control of its name. On a load the control takes
-    /// the widget's value after on init and the persistent restore (a widget that is not
-    /// persistent starts from its declaration, ksp.md §4.2); after a transport reset the
-    /// widget takes the control's value, so a move survives stop and play (Beast decision).
-    fn bind_controls(&mut self, ctx: &mut Ctx<'_>) {
+    /// Ties every widget to the instrument control of its name. A bound widget **is** its
+    /// control: it takes the control's value (the model's on a load, the live one after a
+    /// transport reset), clamped to its range, over what `on init` and the persistent
+    /// restore left; nothing is moved. So a control keeps its value over a reopen, a
+    /// re-apply and a rebuild, persistent or not, and the panel never disagrees with the
+    /// sound. The saved values still restore unbound widgets and plain variables (M3b/T6
+    /// settles T5's known gap; ksp.md Part 8).
+    fn bind_controls(&mut self) {
         let prog = self.prog.clone();
         for (i, w) in prog.widgets.iter().enumerate() {
             let decl = &prog.decls[w.decl];
@@ -574,17 +576,9 @@ impl Vm {
                 if w.kind == WidgetKind::Label {
                     continue;
                 }
-                if self.carried_controls {
-                    self.controls.insert(id, v);
-                    let x = self.control_to_value(i, v);
-                    self.store.ints[decl.slot] = x;
-                } else {
-                    let x = self.to_control(i, self.store.ints[decl.slot]);
-                    self.controls.insert(id, x);
-                    if x != v {
-                        ctx.set_control(id, x);
-                    }
-                }
+                self.controls.insert(id, v);
+                let x = self.clamp_widget(i, self.control_to_value(i, v));
+                self.store.ints[decl.slot] = x;
             }
         }
     }
@@ -1030,6 +1024,7 @@ impl Vm {
                     hidden: s.hide != 0,
                     persistent: self.persistent.contains(&w.decl),
                     control: s.control,
+                    position: s.pos_set.then_some(s.pos),
                     line: d.line,
                 }
             })
@@ -2404,8 +2399,14 @@ impl Vm {
             cp::UNIT => st.unit = x,
             cp::CUSTOM_ID => st.custom_id = x,
             cp::HIDE => st.hide = x,
-            cp::POS_X => st.pos[0] = x,
-            cp::POS_Y => st.pos[1] = x,
+            cp::POS_X => {
+                st.pos[0] = x;
+                st.pos_set = true;
+            }
+            cp::POS_Y => {
+                st.pos[1] = x;
+                st.pos_set = true;
+            }
             cp::WIDTH => st.pos[2] = x,
             cp::HEIGHT => st.pos[3] = x,
             cp::ALLOW_AUTOMATION | cp::AUTOMATION_ID => {
