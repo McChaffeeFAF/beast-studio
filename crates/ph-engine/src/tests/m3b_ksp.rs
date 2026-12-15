@@ -389,6 +389,38 @@ fn ksp_fixtures_match_their_model_oracles() {
     };
     oracle(23, &tuned, &header_input(&fixture(23)), 1e-3);
 
+    // 08 and 09 send per-event tune, volume and pan as absolute values (the zone's own
+    // offsets taken out in mode 0): before their first wait (100 ms) they sound like a zone
+    // edited to the same values
+    let first = |n: u32, inst: &Inst| {
+        let src = fixture(n);
+        let played = header_input(&src);
+        let scripted = offline(&song(&inst_for(n), Some(&src), &played));
+        let plain = offline(&song(inst, None, &played));
+        let cut = FRAMES / 10 - 512; // before the 100 ms change (and its smoothing)
+        let d = (0..2)
+            .flat_map(|c| (0..cut).map(move |i| (c, i)))
+            .map(|(c, i)| (scripted[c][i] - plain[c][i]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            peak(&plain[0][..cut]) > 0.01,
+            "fixture {n}: the oracle is silent"
+        );
+        assert!(
+            d <= 1e-4,
+            "fixture {n}: the first 100 ms differ from the oracle by {d}"
+        );
+    };
+    let mut cents = inst_for(8);
+    cents.zone = |_, z| z.fine = 50.0;
+    first(8, &cents);
+    let mut moved = inst_for(9);
+    moved.zone = |_, z| {
+        z.volume_db = -6.0;
+        z.pan = 0.3;
+    };
+    first(9, &moved);
+
     // 21: group volume -30 dB through set_engine_par (the pan moves it right, the filter
     // opens fully): the sum of both sides is about 30 dB under the unscripted render
     let src = fixture(21);

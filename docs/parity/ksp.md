@@ -14,7 +14,11 @@ are at the end.
   semantics; **proposed (no spec yet)** = the same, but `ksp.md` does not yet describe it.
   **Proposed rows are out of scope until the orchestrator accepts them**; until then T5
   compiles them as unsupported (logged). An accepted "no spec yet" row needs its section
-  written by a spec role first. **planned (deprecated alias)** = an old name accepted with a
+  written by a spec role first. **Open (M3b/T5):** T1b's fixtures already use proposed rows
+  (`polyphonic`, `inc`/`dec`, `message`, `%NOTE_DURATION`, `exit`, `continue`, ...), so T5
+  implemented the 67 proposed rows that have a spec (61 supported, 6 approximated) and left
+  the 31 "no spec yet" ones logged. This awaits the orchestrator's acceptance; rejecting a row
+  means turning it back into a logged name. **planned (deprecated alias)** = an old name accepted with a
   deprecation note; **unsupported** = compiles, and is logged by name with its line when
   used (ksp.md Part 6). Rows noting a "deviation" (ksp.md Part 7) land as "approximated".
 - **T5 result:** supported (date) / approximated (how) / logged.
@@ -399,14 +403,14 @@ unsupported row is logged with its line.
 | `$EVENT_VELOCITY` | variable | 277 | planned |  | supported (2026-12-15) | f05 |
 | `$ALL_EVENTS` | constant | 277 | planned |  | supported (2026-12-15) | f18 |
 | `$ALL_GROUPS` | constant | 277 | planned |  | supported (2026-12-15) | f12 |
-| `$MARK_1 ... $MARK_28` | constant | 277 | planned |  | supported (2026-12-15) | f15 |
+| `$MARK_1 ... $MARK_28` | constant | 277 | planned |  | supported (2026-12-15) | f15, f31 |
 | `%CC[]` | variable | 277 | planned |  | supported (2026-12-15) | f15, f18 |
 | `$CC_NUM` | variable | 277 | planned |  | supported (2026-12-15) | f18 |
 | `%CC_TOUCHED[]` | variable | 277 | proposed |  | supported (2026-12-15) | f28 |
 | `$VCC_PITCH_BEND, $VCC_MONO_AT` | constant | 279 | planned |  | supported (2026-12-15) | f28 |
 | `$VNC_PITCH_BEND` | constant | 279 | unsupported |  | logged | parity_rows_match_the_engine |
-| `$EVENT_PAR_0 ... $EVENT_PAR_3` | constant | 278 | planned |  | supported (2026-12-15) | f14, f28 |
-| `$EVENT_PAR_VOLUME, _PAN, _TUNE, _NOTE, _VELOCITY` | constant | 278 | planned |  | supported (2026-12-15) | f14 |
+| `$EVENT_PAR_0 ... $EVENT_PAR_3` | constant | 278 | planned |  | supported (2026-12-15) | f14, f28, f31 |
+| `$EVENT_PAR_VOLUME, _PAN, _TUNE, _NOTE, _VELOCITY` | constant | 278 | planned |  | supported (2026-12-15) | f14, f31 |
 | `$EVENT_PAR_REL_VELOCITY, _MIDI_CHANNEL` | constant | 278 | planned |  | supported (MIDI channel is always 0) | f31 |
 | `$EVENT_PAR_SOURCE, _PLAY_POS, _ZONE_ID` | constant | 278 | planned | read-only | supported (play position in rendered time) | f14, f31 |
 | `$EVENT_PAR_ALLOW_GROUP, _CUSTOM, _MOD_VALUE_ID, _MOD_VALUE_EX_ID` | constant | 278 | unsupported | array forms | logged | parity_rows_match_the_engine |
@@ -462,7 +466,7 @@ unsupported row is logged with its line.
 | `$CONTROL_PAR_MIN_VALUE, _MAX_VALUE` | control parameter | 291 | planned | get only | supported (2026-12-15) | f20 |
 | `$CONTROL_PAR_LABEL` | control parameter | 292 | planned |  | supported (2026-12-15) | f20, f29 |
 | `$CONTROL_PAR_TEXT` | control parameter | 292 | planned |  | supported (2026-12-15) | f19, f31 |
-| `$CONTROL_PAR_UNIT` | control parameter | 292 | planned |  | supported (2026-12-15) | f19 |
+| `$CONTROL_PAR_UNIT` | control parameter | 292 | planned |  | supported (2026-12-15) | f19, f31 |
 | `$CONTROL_PAR_HELP` | control parameter | 292 | planned |  | supported (2026-12-15) | f31 |
 | `$CONTROL_PAR_SHORT_NAME` | control parameter | 292 | planned |  | supported (2026-12-15) | f31 |
 | `$CONTROL_PAR_IDENTIFIER` | control parameter | 292 | planned | get_control_par_str only | supported (2026-12-15) | f29 |
@@ -472,7 +476,7 @@ unsupported row is logged with its line.
 | `$CONTROL_PAR_CUSTOM_ID` | control parameter | 287 | planned |  | supported (2026-12-15) | f29 |
 | `$CONTROL_PAR_TYPE` | control parameter | 287 | planned | get only | supported (2026-12-15) | f29 |
 | `$CONTROL_PAR_HIDE and $HIDE_*` | control parameter | 288 | planned |  | approximated (stored for T6; $HIDE_PART_BG/_VALUE only) | f29 |
-| `$CONTROL_PAR_POS_X/_Y, _WIDTH, _HEIGHT, _GRID_*` | control parameter | 288 | planned | skin hints | approximated (stored for T6; _GRID_* logged) | f29 |
+| `$CONTROL_PAR_POS_X/_Y, _WIDTH, _HEIGHT, _GRID_*` | control parameter | 288 | planned | skin hints | approximated (stored for T6; _GRID_* logged) | f29, f31 |
 | `$CONTROL_PAR_NUM_ITEMS, _SELECTED_ITEM_IDX` | control parameter | 298 | planned | menu, get only | supported (2026-12-15) | f29 |
 | `$CONTROL_PAR_NONE` | control parameter | 287 | planned | no effect | supported (2026-12-15) | f31 |
 | `all other $CONTROL_PAR_* (pictures, fonts, colours, Z layer, key modifiers, mouse behaviour, per-widget parameters of unsupported widgets)` | control parameter | 289-302 | unsupported | logged, ignored | logged | parity_rows_match_the_engine |

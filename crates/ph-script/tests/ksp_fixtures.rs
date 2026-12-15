@@ -999,15 +999,17 @@ fn f30_preprocessor() {
 fn f31_remaining_builtins() {
     check(
         31,
-        &["@0 on 62 v80 n1", "@100 off 62 n1"],
+        &["@0 on 62 v80 n1 tune 0.5 pan 0.25", "@100 off 62 n1"],
         &[
-            "@0 warn L12 real_to_int() is deprecated (Kontakt 7.1); it works as int() (line 12)",
-            "@0 warn L12 int_to_real() is deprecated (Kontakt 7.1); it works as real() (line 12)",
-            "@0 info L12 3 2.0",
-            "@0 info L16 or xor not",
-            "@0 info L26 help Hint short Sh auto 12 text Title none ok",
-            "@0 info L29 zone -1 pos 0 ch 0",
-            "@100 info L32 rel 0 zone 0 pos 100000",
+            "@0 warn L15 real_to_int() is deprecated (Kontakt 7.1); it works as int() (line 15)",
+            "@0 warn L15 int_to_real() is deprecated (Kontakt 7.1); it works as real() (line 15)",
+            "@0 info L15 3 2.0",
+            "@0 info L19 or xor not",
+            "@0 info L29 help Hint short Sh auto 12 text Title none ok",
+            "@0 info L35 pos 10 20 300 40 unit 3",
+            "@0 info L38 zone -1 pos 0 ch 0",
+            "@0 info L43 ev -1 50000 250 9 1",
+            "@100 info L46 rel 0 zone 0 pos 100000",
         ],
     );
 }
