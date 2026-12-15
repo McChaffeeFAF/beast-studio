@@ -359,10 +359,23 @@ fn script_log(ctx: &mut CommandCtx<'_>, p: InstrumentOnly) -> CmdResult<CommandO
         json!({ "language": s.language, "file": s.file, "bytes": s.source.len(),
                 "note": runs_from(s.language) })
     });
+    // every instance's errors with their script lines, oldest first (M3b/T6): what the
+    // editor marks in its gutter
+    let errors: Vec<Value> = status
+        .instances
+        .iter()
+        .flat_map(|i| {
+            i.lines.iter().filter(|l| l.level == "error").map(move |l| {
+                json!({ "channel": i.channel, "time": l.time, "line": l.line,
+                        "message": l.message })
+            })
+        })
+        .collect();
     Ok(CommandOutput::value(json!({
         "instrument": p.instrument,
         "script": script,
         "instances": status.instances,
+        "errors": errors,
     })))
 }
 

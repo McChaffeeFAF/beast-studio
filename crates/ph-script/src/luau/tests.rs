@@ -686,7 +686,7 @@ fn address_sanitizer() {
     assert_eq!(line_in("myscript:9: x"), None);
 }
 
-/// Every example in `docs/formats/luau-api.md` and the three shipped example scripts load,
+/// Every example in `docs/formats/luau-api.md` and the four shipped example scripts load,
 /// run their callbacks on a few notes, controllers, controls and timers, and log no error.
 #[test]
 fn the_documented_examples_run_without_an_error() {
@@ -705,6 +705,12 @@ fn the_documented_examples_run_without_an_error() {
     );
     blocks.push(
         include_str!("../../../../crates/ph-sampler-formats/src/build/examples/strum.luau").into(),
+    );
+    blocks.push(
+        include_str!(
+            "../../../../crates/ph-sampler-formats/src/build/examples/legato_harmony.luau"
+        )
+        .into(),
     );
     assert!(blocks.len() >= 10, "{}", blocks.len());
     for src in &blocks {
@@ -780,6 +786,12 @@ function on_release(e) if count % 100 == 0 then log("notes", count) end end
         (
             "strum",
             include_str!("../../../../crates/ph-sampler-formats/src/build/examples/strum.luau"),
+        ),
+        (
+            "legato harmony",
+            include_str!(
+                "../../../../crates/ph-sampler-formats/src/build/examples/legato_harmony.luau"
+            ),
         ),
         ("bench piano", piano),
     ];

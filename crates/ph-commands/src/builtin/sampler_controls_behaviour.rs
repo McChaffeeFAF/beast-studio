@@ -239,6 +239,7 @@ fn script_set_is_one_undo_step_for_its_author_and_script_log_reads_it() {
     assert_eq!(log["script"]["language"], "ksp");
     assert!(log["script"]["note"].as_str().unwrap().contains("M3b/T5"));
     assert_eq!(log["instances"], json!([]), "no engine in this host");
+    assert_eq!(log["errors"], json!([]), "nothing ran, nothing failed");
 
     r.run(
         "sampler.script_set",
