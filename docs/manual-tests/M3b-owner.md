@@ -47,7 +47,7 @@ this checklist is about how it looks, sounds and feels.
 
    ```lua
    function on_note(e)
-     play_note(e.key + 7, e.velocity * 0.6, nil, e.id)
+     play_note(math.min(e.key + 7, 127), e.velocity * 0.6, nil, e.id)
    end
    ```
 

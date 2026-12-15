@@ -107,8 +107,8 @@ This release builds on `v0.3.0-m3`.
 
 - **KSP is a subset.** Multi scripts, `on pgs_changed`, the `ui_table`/`ui_xy`/`ui_waveform`
   family, file functions (`load_array`, `save_array` and the like) and engine parameters with
-  no Beast Sampler equivalent are logged and skipped. How much of a real Kontakt library runs
-  can only be measured with a private importer, on your own machine.
+  no Beast Sampler equivalent are logged and skipped. How much of a real library's script
+  runs depends on the importer that supplies it, built outside this project.
 - Luau scripts have no persistent values (KSP's do).
 - Skins: text uses the app's font, images are stretched to their boxes, and non-PNG images
   are not drawn (the app's own widget is shown instead). Some DecentSampler elements
