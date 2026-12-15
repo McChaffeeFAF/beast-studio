@@ -935,7 +935,9 @@ enum Key {
 }
 
 /// Compiles a project into a plan, reusing what it can from `prev` (the plan the audio
-/// thread runs). Never touches the audio thread.
+/// thread runs). Never touches the audio thread. `carried` holds, per channel, the control
+/// values the script of a plan that was replaced before it ran had been told (M3b/T7).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compile(
     project: &Project,
     prev: &Shadow,
