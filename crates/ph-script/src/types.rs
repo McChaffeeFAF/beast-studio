@@ -28,6 +28,9 @@ pub type NoteId = u32;
 /// Set in the id of every note a script starts ([`ScriptAction::NoteOn`]).
 pub const SCRIPT_NOTE_BIT: u32 = 0x8000_0000;
 
+/// [`ScriptAction::NoteOn::groups`] when every group may play the note.
+pub const ALL_GROUPS: u64 = u64::MAX;
+
 /// Controller number of pitch bend in [`ScriptEvent::Controller`] (value -1..=1).
 pub const CONTROLLER_PITCH_BEND: u8 = 128;
 /// Controller number of channel pressure in [`ScriptEvent::Controller`].
@@ -138,6 +141,10 @@ pub enum ScriptAction {
         /// Decibels.
         volume: f32,
         pan: f32,
+        /// Which groups may play it: bit `i` is the group at index `i` of the instrument
+        /// (model order, as [`InstrumentInfo::groups`]); groups from index 64 on always play.
+        /// [`ALL_GROUPS`] for every group (M3b/T5: KSP `allow_group`/`disallow_group`).
+        groups: u64,
     },
     /// Release a note (and its voices).
     NoteOff {
@@ -211,4 +218,72 @@ pub struct LogLine {
     /// The script line it concerns (1-based), when the engine knows it.
     pub line: Option<u32>,
     pub message: String,
+}
+
+/// What an engine may know about the instrument it scripts (M3b/T5), filled by the sampler's
+/// host from the instrument model when the instance is made. Plain data: it is handed to the
+/// script thread with the script text. Engines that need none of it ignore it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InstrumentInfo {
+    /// The groups in model order (the index scripts address them by).
+    pub groups: Vec<GroupInfo>,
+    /// The zones in model order.
+    pub zones: Vec<ZoneInfo>,
+    /// The instrument's controls.
+    pub controls: Vec<ControlInfo>,
+    /// The script's saved persistent values (`InstrumentScript.persistent`), by name.
+    pub persistent: Vec<(String, PersistentValue)>,
+}
+
+/// One group, as [`InstrumentInfo`] carries it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GroupInfo {
+    /// The model's group id ([`ScriptAction::GroupParam`] takes it).
+    pub id: u32,
+    pub name: String,
+    /// Its saved volume (dB).
+    pub volume_db: f32,
+    /// Its filter's saved cutoff (Hz) and resonance (dB), when it has a filter.
+    pub filter: Option<(f32, f32)>,
+    /// Its amplitude envelope's saved attack and release (seconds).
+    pub attack: f32,
+    pub release: f32,
+    /// Names its native file gives its modulators, with the slot each answers to (KSP
+    /// `get_mod_idx`; `docs/formats/haus-instrument.md`).
+    pub modulators: Vec<(String, u32)>,
+}
+
+/// One zone, as [`InstrumentInfo`] carries it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ZoneInfo {
+    pub id: u32,
+    /// Index into [`InstrumentInfo::groups`].
+    pub group: usize,
+    pub keys: (u8, u8),
+    pub velocity: (u8, u8),
+    /// The zone's own volume (dB) and pan (-1..=1).
+    pub volume_db: f32,
+    pub pan: f32,
+}
+
+/// One instrument control, as [`InstrumentInfo`] carries it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ControlInfo {
+    /// The model's control id ([`ScriptEvent::Control`], [`ScriptAction::Control`]).
+    pub id: u32,
+    /// The name scripts use (a KSP widget variable's name without its prefix).
+    pub name: String,
+    pub min: f32,
+    pub max: f32,
+    /// Its value when the instance is made.
+    pub value: f32,
+}
+
+/// A persistent script value (the plain-data form of `InstrumentScript.persistent`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PersistentValue {
+    Int(i64),
+    Real(f64),
+    Text(String),
+    List(Vec<PersistentValue>),
 }

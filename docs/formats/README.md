@@ -31,7 +31,7 @@ others were written clean-room from public documentation and files the project g
 | [`flp-corpus-report.md`](flp-corpus-report.md) | The FLP importer's aggregate result over a local corpus (no private files in it) |
 | [`fl-behaviour-notes.md`](fl-behaviour-notes.md) | FL Studio behaviour taken from the public manual, with citations |
 | [`m2-dependencies.md`](m2-dependencies.md), [`m3-dependencies.md`](m3-dependencies.md), [`m3b-dependencies.md`](m3b-dependencies.md) | The third-party crates each milestone added, with their licences (M3b: the `mlua` + Luau spike) |
-| [`ksp-fixtures/`](ksp-fixtures/) | Generated KSP scripts, one subset feature each, with their expected events |
+| [`crates/ph-script/tests/fixtures/ksp/`](../../crates/ph-script/tests/fixtures/ksp/) | Generated KSP scripts, one subset feature each, with their expected events (moved there by M3b/T5) |
 
 The per-feature coverage of the sampler importers is in [`docs/parity/haus-sampler.md`](../parity/haus-sampler.md).
 Project files (`project.json`, format 3) are described in DESIGN §10.

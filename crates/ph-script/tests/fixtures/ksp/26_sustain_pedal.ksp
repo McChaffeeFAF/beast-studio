@@ -1,0 +1,27 @@
+{ fixture 26 (M3b/T5): a sustain pedal: releases are ignored while CC 64 is down, then ended by note_off
+  input:  cc 64=127 @0, on 60/100 @10, off 60 @100, cc 64=0 @300
+  expect: voice 60 vel 100 @10; no release @100 (ignored in on release);
+          release 60 @300 (note_off from on controller; on release runs again and lets it go)
+}
+on init
+    declare %held[128]
+    declare $i
+end on
+on release
+    if (%CC[64] >= 64)
+        ignore_event($EVENT_ID)
+        %held[$EVENT_NOTE] := $EVENT_ID
+    end if
+end on
+on controller
+    if ($CC_NUM = 64 and %CC[64] < 64)
+        $i := 0
+        while ($i < 128)
+            if (%held[$i] # 0)
+                note_off(%held[$i])
+                %held[$i] := 0
+            end if
+            inc($i)
+        end while
+    end if
+end on

@@ -373,7 +373,7 @@ impl ph_sampler_formats::Importer for KspBox {
 
 const KSP: &str = "on init\n  declare ui_knob $Tone (0, 100, 1)\nend on\n";
 
-/// Kept KSP text becomes the instrument's `ksp` script (it does not run before M3b/T5) and is
+/// Kept KSP text becomes the instrument's `ksp` script (it runs since M3b/T5) and is
 /// saved as `scripts/main.ksp`; a protected script is a `skipped` note, never unlocked, and
 /// the instrument plays without it.
 #[tokio::test(flavor = "multi_thread")]
@@ -416,7 +416,7 @@ async fn ksp_text_is_kept_as_a_script_and_protected_scripts_are_a_note() {
     let script = &view["instruments"][0]["script"];
     assert_eq!(script["language"], "ksp", "{view}");
     assert_eq!(script["file"], "scripts/main.ksp", "{view}");
-    assert_eq!(script["runs"], false, "{view}");
+    assert_eq!(script["runs"], true, "{view}");
     run(
         &c,
         "sampler.save_native",
@@ -470,4 +470,145 @@ async fn ksp_text_is_kept_as_a_script_and_protected_scripts_are_a_note() {
     );
     drop(c);
     drop(studio);
+}
+
+/// A KSP script that drops every note from middle C up, with one widget Beast does not have.
+const KSP_PLAYS: &str = "on init\n  declare ui_table %t[4] (2, 2, 100)\n  message(\"kspbox script ready\")\nend on\non note\n  if ($EVENT_NOTE >= 60)\n    ignore_event($EVENT_ID)\n  end if\nend on\n";
+
+const PART: [u8; 8] = [48, 55, 60, 64, 67, 72, 76, 79];
+
+/// A one-pattern part on `channel` with the keys of [`PART`] that `keep` lets through.
+async fn write_part(c: &Mcp, channel: u64, keep: impl Fn(u8) -> bool) -> u64 {
+    let pat = ok(c, "add_pattern", json!({ "name": "Part" })).await;
+    let pattern = pat["results"][0]["result"]["pattern"].as_u64().unwrap();
+    add_part_notes(c, pattern, channel, keep).await;
+    ok(
+        c,
+        "add_clip",
+        json!({ "track": 0, "pattern": pattern, "start": 0 }),
+    )
+    .await;
+    pattern
+}
+
+async fn add_part_notes(c: &Mcp, pattern: u64, channel: u64, keep: impl Fn(u8) -> bool) {
+    let notes: Vec<Value> = PART
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| keep(**k))
+        .map(|(i, k)| json!({ "key": k, "start": i as u64 * 960, "length": 720, "velocity": 0.8 }))
+        .collect();
+    ok(
+        c,
+        "add_notes",
+        json!({ "pattern": pattern, "channel": channel, "notes": notes }),
+    )
+    .await;
+}
+
+/// The largest difference between two renders, sample by sample.
+fn max_diff(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .flat_map(|(x, y)| {
+            // the shorter render ends with the song; past it, silence
+            let at = |v: &[f32], i: usize| v.get(i).copied().unwrap_or(0.0);
+            (0..x.len().max(y.len())).map(move |i| (at(x, i) - at(y, i)).abs())
+        })
+        .fold(0.0, f32::max)
+}
+
+/// M3b/T5, the importer hook end to end: the `.kspbox` importer's script becomes
+/// `scripts/main.ksp`, runs, and the render matches the oracle (the same part with the keys
+/// the script drops left out, unscripted); the unsupported widget is in `sampler.script_log`
+/// with its line; and `sampler.script_set` with `language: "ksp"` scripts a plain import the
+/// same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kspbox_script_plays_and_matches_its_oracle() {
+    // the oracle: the plain instrument playing only the keys under middle C
+    let dir = tempfile::tempdir().unwrap();
+    let plain_song = dir.path().join("plain");
+    write_library(&plain_song);
+    let (p, plain_studio) = open(&plain_song, importers()).await;
+    ok(&p, "set_tempo", json!({ "bpm": 120.0 })).await;
+    let plain = run(&p, "sampler.import", json!({ "path": "lib/toy.phtxt" })).await;
+    let plain_ch = plain["channel"].as_u64().unwrap();
+    let pattern = write_part(&p, plain_ch, |k| k < 60).await;
+    let oracle = render(&p, "oracle").await;
+    assert!(peak(&oracle) > 0.05, "the oracle plays");
+
+    // the imported script
+    let song = dir.path().join("song");
+    let lib = write_library(&song);
+    std::fs::write(
+        lib.join("scripted.kspbox"),
+        format!("toy.phtxt\nksp\n{KSP_PLAYS}"),
+    )
+    .unwrap();
+    let mut set = importers();
+    set.register(KspBox).unwrap();
+    let (c, studio) = open(&song, set).await;
+    ok(&c, "set_tempo", json!({ "bpm": 120.0 })).await;
+    let kept = run(
+        &c,
+        "sampler.import",
+        json!({ "path": "lib/scripted.kspbox" }),
+    )
+    .await;
+    let id = kept["instrument"].as_u64().unwrap();
+    let channel = kept["channel"].as_u64().unwrap();
+    let view = ok(
+        &c,
+        "get_state",
+        json!({ "view": "controls", "args": { "instrument": id } }),
+    )
+    .await;
+    let script = &view["instruments"][0]["script"];
+    assert_eq!(
+        (&script["file"], &script["runs"]),
+        (&json!("scripts/main.ksp"), &json!(true)),
+        "{view}"
+    );
+    write_part(&c, channel, |_| true).await;
+    let scripted = render(&c, "scripted").await;
+    let d = max_diff(&scripted, &oracle);
+    assert!(d < 1e-6, "the script drops the keys from middle C up: {d}");
+
+    // the live instance logs the unsupported widget with its line
+    let mut log = Value::Null;
+    for _ in 0..200 {
+        log = run(&c, "sampler.script_log", json!({ "instrument": id })).await;
+        if log.to_string().contains("kspbox script ready") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let text = log.to_string();
+    assert!(
+        text.contains("unsupported, skipped: ui_table (line 2)")
+            && text.contains("kspbox script ready"),
+        "{log}"
+    );
+    assert_eq!(log["instances"][0]["running"], true, "{log}");
+
+    // sampler.script_set with language ksp on the plain import: the full part now renders
+    // the same as the oracle
+    add_part_notes(&p, pattern, plain_ch, |k| k >= 60).await;
+    let all = render(&p, "plain-all-keys").await;
+    assert!(
+        max_diff(&all, &oracle) > 0.01,
+        "the added keys sound unscripted"
+    );
+    run(
+        &p,
+        "sampler.script_set",
+        json!({ "instrument": plain["instrument"], "language": "ksp", "source": KSP_PLAYS }),
+    )
+    .await;
+    let set_scripted = render(&p, "plain-scripted").await;
+    let d = max_diff(&set_scripted, &oracle);
+    assert!(d < 1e-6, "script_set ksp: {d}");
+    drop((c, p));
+    drop((studio, plain_studio));
 }

@@ -1,0 +1,41 @@
+{ fixture 29 (M3b/T5): control parameters read back, on ui_controls, timers and callback ids
+  input:  ui $Pick=1 @0
+  expect: log "type 3 items 2 sel 0 id Pick" (menu type, entries, selected index, identifier)
+          log "hide 1 x 40 tag 9 label Lo" (stored parameters; set_knob_label on a knob)
+          log "auto 0 1"                    (a button is never automatable; the knob is)
+          log "uptime 0 timer 0"            (rendered time at the start)
+          log "ui 32769 32769" @0           (on ui_controls sees $NI_UI_ID first, then on ui_control)
+          log "picked 1 cb ok" @0           (the menu entry's value; callback ids differ per callback)
+          log "saved 5"                     (read_persistent_var loads the saved value at once)
+  instrument: controls Pick (menu), Gain (knob), Go (button); saved persistent value Keep = 5
+}
+on init
+    declare ui_knob $Gain (0, 10, 1)
+    declare ui_menu $Pick
+    declare ui_button $Go
+    declare $Keep
+    declare $first_cb
+    add_menu_item($Pick, "Off", 0)
+    add_menu_item($Pick, "On", 1)
+    set_control_par(get_ui_id($Gain), $CONTROL_PAR_HIDE, $HIDE_PART_BG)
+    set_control_par(get_ui_id($Gain), $CONTROL_PAR_POS_X, 40)
+    set_control_par(get_ui_id($Gain), $CONTROL_PAR_CUSTOM_ID, 9)
+    set_knob_label($Gain, "Lo")
+    make_instr_persistent($Keep)
+    read_persistent_var($Keep)
+    message("type " & get_control_par(get_ui_id($Pick), $CONTROL_PAR_TYPE) & " items " & get_control_par(get_ui_id($Pick), $CONTROL_PAR_NUM_ITEMS) & " sel " & get_control_par(get_ui_id($Pick), $CONTROL_PAR_SELECTED_ITEM_IDX) & " id " & get_control_par_str(get_ui_id($Pick), $CONTROL_PAR_IDENTIFIER))
+    message("hide " & get_control_par(get_ui_id($Gain), $CONTROL_PAR_HIDE) & " x " & get_control_par(get_ui_id($Gain), $CONTROL_PAR_POS_X) & " tag " & get_control_par(get_ui_id($Gain), $CONTROL_PAR_CUSTOM_ID) & " label " & get_control_par_str(get_ui_id($Gain), $CONTROL_PAR_LABEL))
+    message("auto " & get_control_par(get_ui_id($Go), $CONTROL_PAR_ALLOW_AUTOMATION) & " " & get_control_par(get_ui_id($Gain), $CONTROL_PAR_ALLOW_AUTOMATION))
+    reset_ksp_timer
+    message("uptime " & $ENGINE_UPTIME & " timer " & $KSP_TIMER)
+    message("saved " & $Keep)
+    $first_cb := $NI_CALLBACK_ID
+end on
+on ui_controls
+    message("ui " & $NI_UI_ID & " " & get_ui_id($Pick))
+end on
+on ui_control ($Pick)
+    if ($NI_CALLBACK_ID # $first_cb)
+        message("picked " & $Pick & " cb ok")
+    end if
+end on

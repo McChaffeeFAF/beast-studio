@@ -81,11 +81,26 @@ pub struct ScriptHost {
     /// Actions the init callback made, delivered with the first input.
     init_out: Vec<Stamped<ScriptAction>>,
     overruns: u64,
+    /// Persistent values the engine reported and nobody took yet (M3b/T5).
+    persistent: Option<Vec<(String, PersistentValue)>>,
 }
 
 impl ScriptHost {
     /// A host around `engine`; runs its **init** callback at time 0.
     pub fn new(engine: Box<dyn ScriptEngine>, cfg: HostConfig) -> Self {
+        Self::with_instrument(engine, cfg, None)
+    }
+
+    /// [`ScriptHost::new`], first telling the engine about its instrument
+    /// ([`ScriptEngine::set_instrument`], M3b/T5).
+    pub fn with_instrument(
+        mut engine: Box<dyn ScriptEngine>,
+        cfg: HostConfig,
+        instrument: Option<&InstrumentInfo>,
+    ) -> Self {
+        if let Some(info) = instrument {
+            engine.set_instrument(info);
+        }
         let mut h = ScriptHost {
             engine: Some(engine),
             cfg,
@@ -104,6 +119,7 @@ impl ScriptHost {
             ignored_ons: HashSet::new(),
             init_out: Vec::new(),
             overruns: 0,
+            persistent: None,
         };
         if let Some(e) = h.engine.as_mut() {
             e.set_budget(cfg.budget);
@@ -143,6 +159,11 @@ impl ScriptHost {
     /// Callbacks stopped for running past their budget so far.
     pub fn overruns(&self) -> u64 {
         self.overruns
+    }
+
+    /// The engine's persistent values, when they changed since the last call (M3b/T5).
+    pub fn take_persistent(&mut self) -> Option<Vec<(String, PersistentValue)>> {
+        self.persistent.take()
     }
 
     /// Log lines since the last call.
@@ -306,6 +327,7 @@ impl ScriptHost {
                 tune,
                 volume: 0.0,
                 ignored: false,
+                groups: ALL_GROUPS,
             }),
             Some(ScriptEvent::NoteOff { id, key, velocity }) => Some(Current {
                 id,
@@ -315,6 +337,7 @@ impl ScriptHost {
                 tune: 0.0,
                 volume: 0.0,
                 ignored: false,
+                groups: ALL_GROUPS,
             }),
             _ => None,
         };
@@ -361,6 +384,9 @@ impl ScriptHost {
                         line: e.line,
                         message,
                     });
+                }
+                if let Some(p) = engine.take_persistent() {
+                    self.persistent = Some(p);
                 }
                 let mem = engine.memory_used();
                 if let Some(why) = engine.stopped() {
@@ -410,20 +436,23 @@ impl ScriptHost {
                     tune,
                     volume: 0.0,
                     ignored: false,
+                    groups: ALL_GROUPS,
                 });
                 if c.ignored {
                     self.ignored_ons.insert(id);
                 } else {
-                    self.notes.sounding.insert(id, (key, None));
+                    // the key the callback left it on (KSP `change_note`)
+                    self.notes.sounding.insert(id, (c.key, None));
                     out.push(Stamped {
                         time,
                         item: ScriptAction::NoteOn {
                             id,
-                            key,
+                            key: c.key,
                             velocity: c.velocity,
                             tune: c.tune,
                             volume: c.volume,
                             pan: c.pan,
+                            groups: c.groups,
                         },
                     });
                 }

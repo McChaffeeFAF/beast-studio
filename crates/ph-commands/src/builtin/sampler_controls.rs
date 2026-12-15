@@ -1,7 +1,7 @@
 //! `sampler.control_*` and `sampler.script_*` (M3b/T0): instrument controls and the
 //! instrument script. Controls and the script are project objects
 //! (`instrument/<i>/control/<c>`, `instrument/<i>/script`), so every edit here is an
-//! ordinary undoable, author-attributed patch set. Luau scripts run since M3b/T3; KSP runs from
+//! ordinary undoable, author-attributed patch set. Luau scripts run since M3b/T3; KSP since
 //! M3b/T5. `sampler.script_set` stores them and `sampler.script_log` reads what
 //! the engine's script host logged. See `docs/formats/script-host.md`.
 
@@ -47,6 +47,13 @@ pub fn register(r: &mut Registry) {
         Scope::Compose,
         MUTATES,
         script_set,
+    ));
+    r.register(typed(
+        "sampler.script_persist",
+        "Write a sampler instrument script's persistent values (KSP make_persistent) back into the instrument, as one undo step; nothing changes when they are already saved.",
+        Scope::Compose,
+        MUTATES,
+        script_persist,
     ));
     r.register(typed(
         "sampler.script_log",
@@ -213,7 +220,7 @@ struct ControlBind {
     /// volume, pan, tune and fine; instrument targets other than those apply to every
     /// group. Envelope stages apply to the next notes; the rest follow sounding notes.
     /// Script-variable bindings have no effect yet (a Luau script hears controls through
-    /// on_control; KSP variables are M3b/T5).
+    /// on_control; a KSP widget variable is bound to the control of its name).
     #[serde(default)]
     add: Vec<ControlBinding>,
 }
@@ -299,7 +306,9 @@ struct ScriptSet {
 fn runs_from(l: ScriptLanguage) -> &'static str {
     match l {
         ScriptLanguage::Luau => "Luau scripts run from M3b/T3",
-        ScriptLanguage::Ksp => "KSP scripts run from M3b/T5",
+        ScriptLanguage::Ksp => {
+            "KSP scripts run since M3b/T5 (unsupported names are logged and skipped)"
+        }
     }
 }
 
@@ -347,6 +356,47 @@ fn script_set(ctx: &mut CommandCtx<'_>, p: ScriptSet) -> CmdResult<CommandOutput
         json!({ "instrument": p.instrument, "language": language, "file": file,
                 "bytes": bytes, "note": runs_from(language) }),
         format!("set the {} script of {name} ({file})", language.name()),
+    ))
+}
+
+// --------------------------------------------------------------------- script_persist
+
+/// Writes back what the script reported (the first playing instance that reported any): a
+/// patch of `instrument/<i>/script` only when the values differ from the saved ones, so
+/// calling it on every save adds no undo steps when nothing moved. Never from the audio
+/// thread: the engine only reports, this command writes.
+fn script_persist(ctx: &mut CommandCtx<'_>, p: InstrumentOnly) -> CmdResult<CommandOutput> {
+    let inst = ctx.project.instrument(p.instrument)?;
+    let name = inst.name.clone();
+    let Some(script) = inst.script.clone() else {
+        return invalid(format!("{name} has no script"));
+    };
+    let status = ctx.host.script_status(ctx.project, p.instrument)?;
+    let Some(values) = status.instances.into_iter().find_map(|i| i.persistent) else {
+        return Ok(CommandOutput::value(json!({
+            "instrument": p.instrument, "written": false,
+            "note": "no running instance has reported persistent values"
+        })));
+    };
+    if values == script.persistent {
+        return Ok(CommandOutput::value(json!({
+            "instrument": p.instrument, "written": false, "persistent": values,
+            "note": "already saved"
+        })));
+    }
+    let mut ed = Edit::new(ctx.project);
+    let n = values.len();
+    ed.set_script(
+        p.instrument,
+        Some(InstrumentScript {
+            persistent: values.clone(),
+            ..script
+        }),
+    )?;
+    Ok(CommandOutput::from_edit(
+        ed,
+        json!({ "instrument": p.instrument, "written": true, "persistent": values }),
+        format!("saved {n} persistent script values of {name}"),
     ))
 }
 

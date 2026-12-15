@@ -87,7 +87,7 @@ pub fn panel(
         let file = format!("{} · {} bytes", script.file, script.source.len());
         ui.label(RichText::new(file).color(c.dim));
         let (state, colour) = match (runs, instance.map(|i| i.running)) {
-            (false, _) => ("does not run in this build (KSP: M3b/T5)", c.faint),
+            (false, _) => ("does not run in this build", c.faint),
             (true, Some(true)) => ("running", c.ok),
             (true, Some(false)) => ("stopped: the instrument plays unscripted", c.error),
             (true, None) => ("starting", c.dim),

@@ -36,7 +36,8 @@ manual.
 name in `docs/milestones/M3b.md` checked against [K8]. Part 4 is the `ui_*` controls and their
 mapping onto the M3b controls model. Part 5 is `set_engine_par`. Part 6 is everything
 unsupported. The per-name tracker is [`docs/parity/ksp.md`](../parity/ksp.md); the fixtures
-are in [`ksp-fixtures/`](ksp-fixtures/).
+are in [`crates/ph-script/tests/fixtures/ksp/`](../../crates/ph-script/tests/fixtures/ksp/).
+Part 8 records how M3b/T5 filled the remaining silences.
 
 ---
 
@@ -761,13 +762,129 @@ parity rows are marked "approximated" when T5 lands them.
 | five script slots, processed left to right [pp. 278, 355] | one script per instrument; `$EVENT_PAR_SOURCE` is −1 or 0 | M3b scope |
 | `message()` shows the status line [p. 78] | writes to the script log | there is no status line |
 | `disable_logging()` hides messages [p. 75] | accepted, no effect: the log is always kept | agents read the log |
+| `play_note()`'s `offset` starts the sample later [p. 81] | ignored; notes start at the zone's start; logged once per script (M3b/T5) | the host has no per-note sample offset |
+| `note_off()`'s `offset` delays the release | ignored; the note is released at once; logged once (M3b/T5) | the host releases at the callback's time |
+| `note_off()` on an incoming note runs `on release` as its own callback | its `on release` runs at once, inside the callback that called `note_off()` and on its budget (M3b/T5) | one host callback per event keeps the schedule fixed |
+| a callback stopped by its budget keeps what it did | the host drops its actions; the engine forgets the notes it started and puts back the incoming note and the controls; ordinary variables keep what was written before the stop (M3b/T5) | contract 1: an overrun plays the event unscripted |
+| `allow_group()` and `disallow_group()` address every group | the first 64 groups can be chosen; groups from 64 on always play (logged when named) (M3b/T5) | the note-on carries a 64-bit group mask |
+
+---
+
+## Part 8. Implementation notes (M3b/T5)
+
+How the interpreter (`crates/ph-script/src/ksp/`) fills places where Parts 1–6 are silent.
+Each is a **Beast decision**; none claims Kontakt parity.
+
+**Pipeline and budget.** The preprocessor runs first (§6), then the lexer, the parser and the
+checker; each callback and function compiles to a flat list of instructions (assign, run a
+command, declare, jump, jump-if-not, select, call, exit, wait). Expressions stay small typed
+trees evaluated whole. **One interrupt point is charged per instruction executed**, so every
+statement and every pass of a `while` (its test and its back jump) costs points; filling an
+array from an initializer costs one point more per 16 cells. A `wait()` parks the callback
+(position, call stack, event) under a timer; its next part starts on a fresh budget.
+
+**Compile-time rules.**
+- Names are case-insensitive; a name spelled in another case than its declaration compiles
+  with a warning naming both.
+- No implicit mixing of integers and reals (`real()`/`int()` convert); `&` makes a string of
+  any number or string; `and`/`or`/`xor`/`not` take only conditions, and a condition is not a
+  value.
+- Functions are declared above the code that calls them; a function calling itself is an
+  error. A command that is restricted to some callbacks (§2.3) is a compile error directly in
+  another callback, and a logged no-op when reached through a function.
+- `2147483648` is accepted only right after a minus sign; `-(-2147483648)` wraps. Integer
+  arithmetic wraps at 32 bits; `int()` of a real outside the range wraps and is logged.
+- Limits: brackets nest at most 200 deep and one expression has at most 400 operators (the
+  checker and the interpreter walk expression trees recursively); arrays hold 1 to 1 000 000
+  cells; strings are cut to 320 characters (logged); `call` chains go at most 64 deep.
+- A multi script (`on midi_in`) does not compile: it is refused as a whole.
+
+**Run-time errors** are logged with their line and the callback carries on: division by zero
+gives 0; an array index outside the array reads 0 and writes nothing; a polyphonic variable
+outside a note's callback reads 0.
+
+**Log lines.**
+- At load, **one** warning lists every unsupported name with its line, in line order
+  (`unsupported, skipped: ui_table (line 15), load_array (line 17), …`), with unsupported
+  callbacks as `on <name>` and constants with their prefix.
+- When reached: `unsupported: <name> (line L)`, once per line per callback run.
+- `message()` writes an info line. Deprecated aliases log once per script.
+
+**Values.** Reals print with up to six decimals, trailing zeros removed, at least one digit
+after the point (`4.0`, `0.25`). The values of the built-in constants are Beast's: `$NI_NOT_FOUND`
+= −1, `$ALL_EVENTS` = −2, `$ALL_GROUPS` = −3, `$MARK_n` = 2^(n−1) (28 marks), `by_marks(m)` =
+`0x80000000 | m`, the event, control and engine parameter constants are small distinct
+numbers, and `$NI_CONTROL_TYPE_*` follow the documented `KNOB` = 1 in the order knob, slider,
+menu, button, switch, label. Scripts that compare these with literals are not portable.
+An unsupported `$`-constant from a reserved family (`$ENGINE_PAR_FORMANT_TALK`) compiles to a
+distinct value that the command receiving it logs by name.
+
+**Events.**
+- Event ids are positive, from 1, and never reused while the event lives. The engine keeps at
+  most 4096 events (released ones without running callbacks go first) and 4096 waiting
+  callbacks; past that a callback is stopped and logged.
+- Notes started with `play_note()` run none of this script's callbacks (§3.1).
+- Duration: −1 ties the note to the callback's own event (it ends with it); 0 plays until
+  `note_off()`; a positive duration is converted to samples rounding up; other negative values
+  play like 0 and are logged.
+- Tune, volume and pan are kept per event and sent to the host as **absolute** values: tune =
+  the note's own tuning + the script's millicents; volume = the script's millidecibels, minus
+  the zone's volume while the zone flag is off (mode 0 ignores the zone, ksp.md §3.4); pan
+  likewise. The zone is the first zone of the instrument whose keys and velocities cover the
+  note in a group it may play.
+- `change_note()`, `change_velo()`, `allow_group()` and `disallow_group()` move the voice only
+  before the callback's first `wait()`; after it they change the event's values only.
+- `ignore_event()` acts on the callback's own event before its first `wait()`. In `on note`
+  the note does not play; in `on release` the release is ignored and the note sounds on until
+  a `note_off()`, which then runs `on release` again.
+- `$EVENT_PAR_PLAY_POS` is rendered time since the event began; `$EVENT_PAR_ZONE_ID` is −1
+  before the voice starts.
+
+**Widgets and persistence.**
+- Every declared variable gets a UI id, 32768 + its position among all declarations.
+- A widget is bound to the instrument control whose name is its variable name without the
+  prefix (exact, else ignoring case). `on ui_controls` runs before the widget's own
+  `on ui_control`.
+- End of `on init`, in one budget: restore the saved persistent values (clamped to a widget's
+  range) → bind the controls → run `on persistence_changed`. On a load the control takes the
+  widget's value (a control that differs is moved, as an action stamped at 0); after a
+  transport reset the widget takes the control's value, so a move survives stop and play.
+  Assigning a widget inside `on init` moves no control; after it, the control follows.
+- A menu's control value is the selected entry's index; its variable is the entry's value.
+- The persistent key is the variable name without its prefix. At most 65 536 values (variables
+  and array cells) can be persistent. The values are reported after every callback that
+  changed them and after each load; `sampler.script_persist` writes them into
+  `InstrumentScript.persistent` (only when they differ). An `on init` that fails reports
+  nothing, so saved values are never overwritten with defaults.
+- **Known gap:** a widget that is not persistent starts from its declaration on every load,
+  but the instrument control keeps its saved value in the model until the next control edit
+  (the engine moves the control's live value only). T6 owns creating and drawing controls
+  from declarations and should settle this.
+- `$CONTROL_PAR_ALLOW_AUTOMATION` and `$CONTROL_PAR_AUTOMATION_ID` can be set in `on init` only
+  (logged otherwise); buttons are never automatable.
+- `wait()` in `on init` and `on persistence_changed` does not pause; it is logged.
+
+**Engine parameters (Part 5).** Instrument-level (group −1) volume, pan and tune apply to
+every group as offsets added to the group's own; cutoff and resonance need a group whose
+filter is in slot 0; attack and release act on the amplitude envelope (modulator slot 0); the
+filter envelope (slot 1) is found by `get_mod_idx()` but its attack and release are logged as
+unsupported. `get_mod_idx()` finds the names a native file gives the envelopes
+(`Group.extra["ksp.amp_env"]`, `["ksp.filter_env"]`, haus-instrument.md). `get_engine_par()`
+returns the last value set at that address, else the inverse curve of the model's value.
+
+**Reset.** A transport reset makes a fresh instance: variables return to their declarations
+and waiting callbacks are dropped; persistent values and control values carry over.
+
+**Preprocessor.** Conditions are evaluated once at load; the directives met are reported in
+one approximated line.
 
 ---
 
 ## Appendix A. Fixture list
 
-Twenty-three small scripts in [`ksp-fixtures/`](ksp-fixtures/) (moved to
-`crates/ph-script/tests/fixtures/ksp/` once T0's `ph-script` exists). Each header comment states
+Twenty-three small scripts by T1b, now in
+[`crates/ph-script/tests/fixtures/ksp/`](../../crates/ph-script/tests/fixtures/ksp/) (moved by
+M3b/T5, which added 24–26). Each header comment states
 its input and the expected events in our words, and marks expectations that rest on a Beast
 decision with **(B)**.
 
@@ -796,3 +913,6 @@ decision with **(B)**.
 | `21_engine_pars.ksp` | `set_engine_par` for the seven subset parameters, `get_mod_idx` |
 | `22_unsupported_builtins.ksp` | unsupported commands, widgets and a callback (logging) |
 | `23_unsupported_engine_par.ksp` | an engine parameter with no Beast equivalent (logging) |
+| `24_random_wait.ksp` (T5) | `random()` and `wait()` together (seeded) |
+| `25_overrun.ksp` (T5) | a callback past its budget; the script carries on |
+| `26_sustain_pedal.ksp` (T5) | `ignore_event` in `on release`, `note_off` from `on controller` |

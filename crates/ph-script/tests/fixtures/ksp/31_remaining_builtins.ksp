@@ -1,0 +1,47 @@
+{ fixture 31 (M3b/T5): the rows no other fixture reaches
+  input:  on 62/80 @0, off 62 @100
+  expect: log "3 2.0"                  (the deprecated real_to_int and int_to_real, each logged once (B))
+          log "or xor not"             (the three condition operators)
+          log "help Hint short Sh auto 12 text Title none ok"
+          log "zone -1 pos 0 ch 0" @0  (before the voice starts: no zone yet; play position 0; MIDI channel 0)
+          log "rel 0 zone 0 pos 100000" @100 (release velocity of the key-up; the zone; 100 ms played)
+          log "pos 10 20 300 40 unit 3"  (the position and size parameters and the unit, stored for T6)
+          tune +50 cents, pan 25 % right @0 (set through $EVENT_PAR_TUNE and _PAN: same units as change_tune/change_pan)
+          log "ev -1 50000 250 9 1" @0   ($EVENT_PAR_SOURCE of an incoming note, tune, pan, $EVENT_PAR_3, $MARK_28 = 2^27 (B))
+}
+on init
+    declare ui_knob $Amount (0, 100, 1)
+    declare $id
+    message(real_to_int(3.7) & " " & int_to_real(2))
+    if (1 = 2 or 2 = 2)
+        if (1 = 1 xor 1 = 2)
+            if (not 1 = 2)
+                message("or xor not")
+            end if
+        end if
+    end if
+    $id := get_ui_id($Amount)
+    set_control_par_str($id, $CONTROL_PAR_HELP, "Hint")
+    set_control_par_str($id, $CONTROL_PAR_SHORT_NAME, "Sh")
+    set_control_par($id, $CONTROL_PAR_AUTOMATION_ID, 12)
+    set_control_par_str($id, $CONTROL_PAR_TEXT, "Title")
+    set_control_par($id, $CONTROL_PAR_NONE, 1)
+    message("help " & get_control_par_str($id, $CONTROL_PAR_HELP) & " short " & get_control_par_str($id, $CONTROL_PAR_SHORT_NAME) & " auto " & get_control_par($id, $CONTROL_PAR_AUTOMATION_ID) & " text " & get_control_par_str($id, $CONTROL_PAR_TEXT) & " none ok")
+    set_control_par($id, $CONTROL_PAR_POS_X, 10)
+    set_control_par($id, $CONTROL_PAR_POS_Y, 20)
+    set_control_par($id, $CONTROL_PAR_WIDTH, 300)
+    set_control_par($id, $CONTROL_PAR_HEIGHT, 40)
+    set_control_par($id, $CONTROL_PAR_UNIT, $KNOB_UNIT_PERCENT)
+    message("pos " & get_control_par($id, $CONTROL_PAR_POS_X) & " " & get_control_par($id, $CONTROL_PAR_POS_Y) & " " & get_control_par($id, $CONTROL_PAR_WIDTH) & " " & get_control_par($id, $CONTROL_PAR_HEIGHT) & " unit " & get_control_par($id, $CONTROL_PAR_UNIT))
+end on
+on note
+    message("zone " & get_event_par($EVENT_ID, $EVENT_PAR_ZONE_ID) & " pos " & get_event_par($EVENT_ID, $EVENT_PAR_PLAY_POS) & " ch " & get_event_par($EVENT_ID, $EVENT_PAR_MIDI_CHANNEL))
+    set_event_par($EVENT_ID, $EVENT_PAR_TUNE, 50000)
+    set_event_par($EVENT_ID, $EVENT_PAR_PAN, 250)
+    set_event_par($EVENT_ID, $EVENT_PAR_3, 9)
+    set_event_mark($EVENT_ID, $MARK_28)
+    message("ev " & get_event_par($EVENT_ID, $EVENT_PAR_SOURCE) & " " & get_event_par($EVENT_ID, $EVENT_PAR_TUNE) & " " & get_event_par($EVENT_ID, $EVENT_PAR_PAN) & " " & get_event_par($EVENT_ID, $EVENT_PAR_3) & " " & sh_right($MARK_28, 27))
+end on
+on release
+    message("rel " & get_event_par($EVENT_ID, $EVENT_PAR_REL_VELOCITY) & " zone " & get_event_par($EVENT_ID, $EVENT_PAR_ZONE_ID) & " pos " & get_event_par($EVENT_ID, $EVENT_PAR_PLAY_POS))
+end on
