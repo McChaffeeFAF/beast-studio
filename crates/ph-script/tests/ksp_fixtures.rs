@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 const SR: f64 = 48_000.0;
 /// The 23 fixtures of M3b/T1b and the ones T5 added (24 on).
-const FIXTURES: u32 = 26;
+const FIXTURES: u32 = 31;
 
 fn fixture(n: u32) -> (String, String) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ksp");
@@ -90,6 +90,18 @@ pub fn instrument(n: u32) -> InstrumentInfo {
             ];
         }
         20 => i.controls = vec![control(0, "Cut", 0.0, 1000.0, 0.0)],
+        28 => {
+            i.groups = vec![group(0, "a"), group(1, "b")];
+            i.zones = vec![zone(0, 0), zone(1, 1)];
+        }
+        29 => {
+            i.controls = vec![
+                control(0, "Pick", 0.0, 1.0, 0.0),
+                control(1, "Gain", 0.0, 10.0, 0.0),
+                control(2, "Go", 0.0, 1.0, 0.0),
+            ];
+            i.persistent = vec![("Keep".into(), PersistentValue::Int(5))];
+        }
         21 => {
             i.groups[0].filter = Some((1000.0, 0.0));
             i.groups[0].modulators = vec![("amp shape".into(), 0)];
@@ -921,4 +933,156 @@ fn a_very_long_expression_is_a_compile_error() {
     let nested = format!("{}1{}", "(".repeat(5000), ")".repeat(5000));
     let src = format!("on init\n    declare $x\n    $x := {nested}\nend on\n");
     assert_eq!(KspEngine::new(&src).err().unwrap().line, 3);
+}
+
+#[test]
+fn f27_maths_builtins() {
+    check(
+        27,
+        &[],
+        &[
+            "@0 info L12 2.718282 8.0 0.0 3.0 2.0 3.0",
+            "@0 info L13 1.0 0.0 0.0 1.570796 0.0 0.785398",
+            "@0 info L14 3.141593 2.718282 1 64",
+            "@0 info L16 2.5 1 0",
+            "@0 info L18 -1.5 1.0",
+        ],
+    );
+}
+
+#[test]
+fn f28_event_builtins() {
+    check(
+        28,
+        &["@10 on 60 v100 n1", "@20 on 64 v90 n2", "@110 off 60 n1"],
+        &[
+            "@0 info L12 touched 1",
+            "@0 info L14 bend 1",
+            "@10 info L19 held 1 1 127 0 2 0",
+            "@20 info L22 par 7 7",
+            "@110 info L27 rel 0 0 100",
+        ],
+    );
+}
+
+#[test]
+fn f29_ui_builtins() {
+    check(
+        29,
+        &[],
+        &[
+            "@0 info L26 type 3 items 2 sel 0 id Pick",
+            "@0 info L27 hide 1 x 40 tag 9 label Lo",
+            "@0 info L28 auto 0 1",
+            "@0 info L30 uptime 0 timer 0",
+            "@0 info L31 saved 5",
+            "@0 info L35 ui 32769 32769",
+            "@0 info L39 picked 1 cb ok",
+        ],
+    );
+}
+
+#[test]
+fn f30_preprocessor() {
+    check(
+        30,
+        &[],
+        &[
+            "@0 warn L8 approximated: preprocessor conditions are evaluated once at load: SET_CONDITION (line 8), USE_CODE_IF (line 9), END_USE_CODE (line 11), USE_CODE_IF_NOT (line 12), RESET_CONDITION (line 15)",
+            "@0 info L10 fast",
+            "@0 info L17 plain",
+        ],
+    );
+}
+
+#[test]
+fn f31_remaining_builtins() {
+    check(
+        31,
+        &["@0 on 62 v80 n1", "@100 off 62 n1"],
+        &[
+            "@0 warn L12 real_to_int() is deprecated (Kontakt 7.1); it works as int() (line 12)",
+            "@0 warn L12 int_to_real() is deprecated (Kontakt 7.1); it works as real() (line 12)",
+            "@0 info L12 3 2.0",
+            "@0 info L16 or xor not",
+            "@0 info L26 help Hint short Sh auto 12 text Title none ok",
+            "@0 info L29 zone -1 pos 0 ch 0",
+            "@100 info L32 rel 0 zone 0 pos 100000",
+        ],
+    );
+}
+
+/// Every row of `docs/parity/ksp.md` whose name is one command, callback, widget or
+/// variable agrees with the engine: supported and approximated rows are built in, logged
+/// rows are known names that compile as unsupported.
+#[test]
+fn parity_rows_match_the_engine() {
+    use ksp::names;
+    let doc = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/parity/ksp.md"),
+    )
+    .unwrap();
+    let mut checked = 0;
+    let mut wrong = Vec::new();
+    for row in doc.lines().filter(|l| l.starts_with("| `")) {
+        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+        let name = cells[1].trim_matches('`');
+        // preprocessor lines are checked by f30
+        if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+            continue;
+        }
+        let result = cells[6];
+        let supported = result.starts_with("supported") || result.starts_with("approximated");
+        assert!(supported || result.starts_with("logged"), "{row}");
+        let is = if let Some(cb) = name.strip_prefix("on ") {
+            if cb.contains(' ') {
+                continue;
+            }
+            Some(names::CALLBACKS.contains(&cb))
+        } else if let Some(cmd) = name.strip_suffix("()") {
+            if !cmd.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                continue;
+            }
+            let known = ksp::k8::K8_COMMANDS.contains(&cmd) || names::sig_of(cmd).is_some();
+            assert!(
+                known,
+                "{name} is neither supported nor a known unsupported command"
+            );
+            Some(names::sig_of(cmd).is_some())
+        } else if let Some(w) = name.strip_prefix("ui_") {
+            if !w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                continue;
+            }
+            assert!(
+                names::WIDGETS.contains(&w) || names::UNSUPPORTED_WIDGETS.contains(&w),
+                "{name}"
+            );
+            Some(names::WIDGETS.contains(&w))
+        } else if let Some(prefix) = name.chars().next().filter(|c| "$%~".contains(*c)) {
+            let n = name[1..].trim_end_matches("[]");
+            if !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                continue;
+            }
+            let built = names::builtin_var(prefix, n).is_some()
+                || names::builtin_array(prefix, n).is_some()
+                || names::constant(prefix, n).is_some();
+            if !built {
+                assert!(names::unsupported_var(prefix, n), "{name} is not logged");
+            }
+            Some(built)
+        } else {
+            None
+        };
+        if let Some(is) = is {
+            checked += 1;
+            if is != supported {
+                wrong.push(format!(
+                    "{name}: parity says {result:?}, the engine {}",
+                    if is { "supports it" } else { "logs it" }
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(checked > 250, "{checked} rows checked");
 }

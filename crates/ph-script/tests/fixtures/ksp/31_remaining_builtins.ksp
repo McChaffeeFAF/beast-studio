@@ -1,0 +1,33 @@
+{ fixture 31 (M3b/T5): the rows no other fixture reaches
+  input:  on 62/80 @0, off 62 @100
+  expect: log "3 2.0"                  (the deprecated real_to_int and int_to_real, each logged once (B))
+          log "or xor not"             (the three condition operators)
+          log "help Hint short Sh auto 12 text Title none ok"
+          log "zone -1 pos 0 ch 0" @0  (before the voice starts: no zone yet; play position 0; MIDI channel 0)
+          log "rel 0 zone 0 pos 100000" @100 (release velocity of the key-up; the zone; 100 ms played)
+}
+on init
+    declare ui_knob $Amount (0, 100, 1)
+    declare $id
+    message(real_to_int(3.7) & " " & int_to_real(2))
+    if (1 = 2 or 2 = 2)
+        if (1 = 1 xor 1 = 2)
+            if (not 1 = 2)
+                message("or xor not")
+            end if
+        end if
+    end if
+    $id := get_ui_id($Amount)
+    set_control_par_str($id, $CONTROL_PAR_HELP, "Hint")
+    set_control_par_str($id, $CONTROL_PAR_SHORT_NAME, "Sh")
+    set_control_par($id, $CONTROL_PAR_AUTOMATION_ID, 12)
+    set_control_par_str($id, $CONTROL_PAR_TEXT, "Title")
+    set_control_par($id, $CONTROL_PAR_NONE, 1)
+    message("help " & get_control_par_str($id, $CONTROL_PAR_HELP) & " short " & get_control_par_str($id, $CONTROL_PAR_SHORT_NAME) & " auto " & get_control_par($id, $CONTROL_PAR_AUTOMATION_ID) & " text " & get_control_par_str($id, $CONTROL_PAR_TEXT) & " none ok")
+end on
+on note
+    message("zone " & get_event_par($EVENT_ID, $EVENT_PAR_ZONE_ID) & " pos " & get_event_par($EVENT_ID, $EVENT_PAR_PLAY_POS) & " ch " & get_event_par($EVENT_ID, $EVENT_PAR_MIDI_CHANNEL))
+end on
+on release
+    message("rel " & get_event_par($EVENT_ID, $EVENT_PAR_REL_VELOCITY) & " zone " & get_event_par($EVENT_ID, $EVENT_PAR_ZONE_ID) & " pos " & get_event_par($EVENT_ID, $EVENT_PAR_PLAY_POS))
+end on

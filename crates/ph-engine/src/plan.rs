@@ -772,6 +772,18 @@ pub(crate) fn script_info(inst: &ph_core::HausInstrument) -> ph_sampler::script:
     }
 }
 
+/// A persistent value the script reported, in the model's form (the inverse of
+/// [`persistent_value`]; a non-finite real is saved as 0).
+pub(crate) fn persistent_json(v: &ph_sampler::script::PersistentValue) -> serde_json::Value {
+    use ph_sampler::script::PersistentValue as P;
+    match v {
+        P::Int(i) => serde_json::Value::from(*i),
+        P::Real(r) => serde_json::Number::from_f64(*r).map_or(0.into(), serde_json::Value::Number),
+        P::Text(s) => serde_json::Value::from(s.clone()),
+        P::List(l) => serde_json::Value::Array(l.iter().map(persistent_json).collect()),
+    }
+}
+
 /// A saved persistent value in its plain-data form (numbers, strings, booleans as 0/1, lists).
 fn persistent_value(v: &serde_json::Value) -> Option<ph_sampler::script::PersistentValue> {
     use ph_sampler::script::PersistentValue as P;

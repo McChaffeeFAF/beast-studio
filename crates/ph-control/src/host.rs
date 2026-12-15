@@ -208,6 +208,7 @@ impl Host for EngineHost {
                 total: s.total,
                 script_underruns: underruns,
                 latency_frames: latency,
+                persistent: s.persistent,
             })
             .collect();
         Ok(ScriptStatus { instances })

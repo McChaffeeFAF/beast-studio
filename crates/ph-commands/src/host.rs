@@ -291,6 +291,11 @@ pub struct ScriptInstanceStatus {
     pub script_underruns: u64,
     /// Live input to this channel is heard this many frames late (one block).
     pub latency_frames: u32,
+    /// The script's persistent values as it last reported them (KSP `make_persistent`), by
+    /// variable name; absent before it reported any. `sampler.script_persist` writes them
+    /// into the instrument (M3b/T5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 
 /// One script log line.

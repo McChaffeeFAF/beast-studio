@@ -1,0 +1,19 @@
+{ fixture 30 (M3b/T5): preprocessor conditions, evaluated once at load (approximated)
+  input: none
+  expect: log "fast" (the USE_CODE_IF(FAST) block is kept; the USE_CODE_IF_NOT(FAST) one dropped);
+          log "plain" (RESET_CONDITION(FAST) turns it off for the next block);
+          one approximated line naming the directives
+}
+on init
+    SET_CONDITION(FAST)
+    USE_CODE_IF(FAST)
+    message("fast")
+    END_USE_CODE
+    USE_CODE_IF_NOT(FAST)
+    message("slow")
+    END_USE_CODE
+    RESET_CONDITION(FAST)
+    USE_CODE_IF_NOT(FAST)
+    message("plain")
+    END_USE_CODE
+end on

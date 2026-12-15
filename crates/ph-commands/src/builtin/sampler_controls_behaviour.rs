@@ -303,3 +303,96 @@ fn control_reset_and_the_t2_binding_shapes() {
         .contains("zone binding")
     );
 }
+
+/// A host whose one playing instance reported persistent values.
+struct PersistHost {
+    null: NullHost,
+    values: Option<std::collections::BTreeMap<String, Value>>,
+}
+
+impl Host for PersistHost {
+    fn transport(&mut self, cmd: TransportCmd) -> CmdResult<TransportState> {
+        self.null.transport(cmd)
+    }
+
+    fn transport_state(&self) -> TransportState {
+        self.null.transport_state()
+    }
+
+    fn render(&mut self, project: &Project, request: &RenderRequest) -> CmdResult<RenderReport> {
+        self.null.render(project, request)
+    }
+
+    fn resolve_path(&self, path: &str, access: FileAccess) -> CmdResult<std::path::PathBuf> {
+        self.null.resolve_path(path, access)
+    }
+
+    fn ui(&mut self, request: UiRequest) -> CmdResult<()> {
+        self.null.ui(request)
+    }
+
+    fn script_status(&self, _: &Project, _: InstrumentId) -> CmdResult<ScriptStatus> {
+        Ok(ScriptStatus {
+            instances: vec![ScriptInstanceStatus {
+                channel: ChannelId(0),
+                running: true,
+                lines: Vec::new(),
+                total: 0,
+                script_underruns: 0,
+                latency_frames: 0,
+                persistent: self.values.clone(),
+            }],
+        })
+    }
+}
+
+#[test]
+fn script_persist_writes_reported_values_back_once() {
+    let mut r = Rig::new();
+    r.run(
+        "sampler.script_set",
+        json!({ "instrument": 0, "language": "ksp",
+                "source": "on init\n  declare ui_knob $Tone (0, 100, 1)\n  make_persistent($Tone)\nend on" }),
+    );
+    let mut h = PersistHost {
+        null: NullHost::default(),
+        values: None,
+    };
+    let mut run = |h: &mut PersistHost, s: &mut Session| {
+        s.execute(
+            &Caller::human(),
+            Request::new("sampler.script_persist", json!({ "instrument": 0 })),
+            h,
+        )
+        .unwrap()
+        .result
+    };
+    let out = run(&mut h, &mut r.s);
+    assert_eq!(out["written"], false, "{out}");
+    h.values = Some([("Tone".to_string(), json!(42))].into());
+    let undo_before = r.s.history().len();
+    let out = run(&mut h, &mut r.s);
+    assert_eq!(out["written"], true, "{out}");
+    assert_eq!(
+        r.inst().script.as_ref().unwrap().persistent["Tone"],
+        json!(42)
+    );
+    assert_eq!(r.s.history().len(), undo_before + 1, "one undo step");
+    // the same values again: nothing is written, no undo step
+    let out = run(&mut h, &mut r.s);
+    assert_eq!(out["written"], false, "{out}");
+    assert_eq!(r.s.history().len(), undo_before + 1);
+    // script_set keeps them
+    r.run(
+        "sampler.script_set",
+        json!({ "instrument": 0, "source": "on init\n  declare ui_knob $Tone (0, 100, 1)\nend on" }),
+    );
+    assert_eq!(
+        r.inst().script.as_ref().unwrap().persistent["Tone"],
+        json!(42)
+    );
+    assert!(
+        r.err("sampler.script_persist", json!({ "instrument": 0, "x": 1 }))
+            .contains("unknown field")
+    );
+}

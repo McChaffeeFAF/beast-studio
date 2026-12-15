@@ -188,7 +188,8 @@ pub struct EngineStats {
     pub script_underruns: u64,
 }
 
-/// True when scripts in `language` (`luau`, `ksp`) run in this build (M3b: none yet).
+/// True when scripts in `language` (`luau`, `ksp`) run in this build (KSP always; Luau with
+/// the `luau` feature).
 pub fn script_language_runs(language: &str) -> bool {
     ph_sampler::script::runs(language)
 }
@@ -201,6 +202,10 @@ pub struct ScriptInstance {
     /// Kept lines, oldest first, and how many were ever written.
     pub lines: Vec<ScriptLine>,
     pub total: u64,
+    /// The script's persistent values as it last reported them, by variable name, in the
+    /// model's form ([`ph_core::InstrumentScript::persistent`]); `None` before it reported
+    /// any (M3b/T5: KSP `make_persistent`). `sampler.script_persist` writes them back.
+    pub persistent: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 
 /// One script log line (M3b).
@@ -662,6 +667,11 @@ impl Engine {
                         })
                         .collect(),
                     total,
+                    persistent: l.persistent().map(|p| {
+                        p.into_iter()
+                            .map(|(k, v)| (k, plan::persistent_json(&v)))
+                            .collect()
+                    }),
                 }
             })
             .collect()
