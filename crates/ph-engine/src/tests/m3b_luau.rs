@@ -534,3 +534,58 @@ end
     let inits = inst[0].lines.iter().filter(|l| l.message == "init").count();
     assert!(inits >= 2, "init runs again: {:?}", inst[0].lines);
 }
+
+/// M3b criterion 2, named (M3b/T7): with Luau scripts running, the audio thread never
+/// allocates. The test binary's global allocator is `AllocDisabler`, and every simulated
+/// device pull runs under `assert_no_alloc`, so any allocation on the audio side aborts the
+/// run. The song exercises every path a script touches on the audio thread: sequenced notes
+/// through the lookahead (`wait`, seeded random, a timer with a duration), live notes on the
+/// one-block path, a control moved by a project edit (`on_control`) and by the script's own
+/// `set_control`, a script restart (an instrument edit), a stop and a restart of the
+/// transport, at two buffer sizes and with the graph on several threads.
+#[test]
+fn luau_scripts_running_never_allocate_on_the_audio_thread() {
+    let src = format!(
+        "{HARMONY_LUAU}\nfunction on_control(c, v) log('control', c, v) if v < 0.5 then set_control(c, 0.5) end end\n"
+    );
+    let with = |p: &Project| {
+        let mut e = Edit::new(p);
+        e.set_script(
+            InstrumentId(0),
+            Some(InstrumentScript::new(ScriptLanguage::Luau, &src)),
+        )
+        .unwrap();
+        e.finish().0
+    };
+    let p = with(&super::m3b_scripts::controlled(1.0));
+    let moved = {
+        let mut e = Edit::new(&p);
+        e.set_control_value(InstrumentId(0), ControlId(0), 0.25)
+            .unwrap();
+        e.finish().0
+    };
+    let script = vec![
+        (0, Act::T(TransportCommand::Play)),
+        (8_192, Act::Preview(ChannelId(0), 64, 0.8, true)),
+        (16_384, Act::Preview(ChannelId(0), 64, 0.0, false)),
+        (24_576, Act::P(Arc::new(moved.clone()))),
+        (49_152, Act::P(Arc::new(instrument_edit(&moved)))),
+        (73_728, Act::T(TransportCommand::Stop)),
+        (73_728 + 2048, Act::T(TransportCommand::Play)),
+    ];
+    for (buffer, threads) in [(256, 1), (64, 4)] {
+        let (out, underruns, inst) = run_sim_counted(&p, &script, 98_304, buffer, 256, threads);
+        assert_eq!(underruns, 0, "buffer {buffer}");
+        assert!(peak(&out[0]) > 0.05, "it plays: buffer {buffer}");
+        let lines = &inst[0].lines;
+        assert!(inst[0].running, "{lines:?}");
+        assert!(lines.iter().all(|l| l.level != "error"), "{lines:?}");
+    }
+    // the move reached the script (read before the restart replaces the instance's log)
+    let (_, _, inst) = run_sim_counted(&p, &script, 36_864, 256, 256, 1);
+    assert!(
+        inst[0].lines.iter().any(|l| l.message == "control 0 0.25"),
+        "{:?}",
+        inst[0].lines
+    );
+}

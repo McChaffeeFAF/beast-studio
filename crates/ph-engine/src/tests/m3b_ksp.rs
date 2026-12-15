@@ -530,3 +530,83 @@ end on
         inst[0].lines
     );
 }
+
+/// M3b criterion 2, named (M3b/T7): with KSP scripts running, the audio thread never
+/// allocates (the test binary's `AllocDisabler` aborts on any allocation inside a simulated
+/// device pull). Also in CI's release run (`cargo test -p ph-engine --release --lib`, debug
+/// assertions on), which builds without Luau. Sequenced notes with `wait`, `random`, an added
+/// note and an engine parameter; live notes; a control moved by a project edit
+/// (`on ui_control`); a script restart (an instrument edit); a stop and a restart; two buffer
+/// sizes and several graph threads.
+#[test]
+fn ksp_scripts_running_never_allocate_on_the_audio_thread() {
+    const SRC: &str = "on init
+    declare ui_knob $Level (0, 100, 1)
+    declare $n
+end on
+on note
+    inc($n)
+    change_vol($EVENT_ID, -$Level * 100, 1)
+    wait(2000)
+    play_note($EVENT_NOTE + 7, random(40, 100), 0, -1)
+end on
+on release
+    message(\"released \" & $EVENT_NOTE)
+end on
+on ui_control ($Level)
+    set_engine_par($ENGINE_PAR_VOLUME, 500000 + $Level * 1000, 0, -1, -1)
+    message(\"level \" & $Level)
+end on
+";
+    let mut inst = inst_for(0);
+    inst.controls
+        .push(control("Level", ControlKind::Knob, 0.0, 100.0));
+    let played = Played {
+        notes: (0..8)
+            .map(|k| {
+                (
+                    57 + (k * 5 % 12) as u8,
+                    90,
+                    k as u64 * 120,
+                    k as u64 * 120 + 90,
+                )
+            })
+            .collect(),
+        ..Played::default()
+    };
+    let p = song(&inst, Some(SRC), &played);
+    let moved = {
+        let mut e = Edit::new(&p);
+        e.set_control_value(InstrumentId(0), ControlId(0), 40.0)
+            .unwrap();
+        e.finish().0
+    };
+    let restarted = super::m3b_scripts::instrument_edit(&moved);
+    let script = vec![
+        (0, Act::T(TransportCommand::Play)),
+        (8_192, Act::Preview(ChannelId(0), 64, 0.8, true)),
+        (16_384, Act::Preview(ChannelId(0), 64, 0.0, false)),
+        (20_480, Act::P(Arc::new(moved))),
+        (32_768, Act::P(Arc::new(restarted))),
+        (40_960, Act::T(TransportCommand::Stop)),
+        (40_960 + 2048, Act::T(TransportCommand::Play)),
+    ];
+    for (buffer, threads) in [(256, 1), (64, 4)] {
+        let (out, underruns, inst) = run_sim_counted(&p, &script, FRAMES, buffer, 256, threads);
+        assert_eq!(underruns, 0, "buffer {buffer}");
+        assert!(peak(&out[0]) > 0.01, "it plays: buffer {buffer}");
+        assert!(inst[0].running, "{:?}", inst[0].lines);
+        assert!(
+            inst[0].lines.iter().all(|l| l.level != "error"),
+            "{:?}",
+            inst[0].lines
+        );
+    }
+    // the move reached the script (read before the restart replaces the instance's log)
+    let (_, _, inst) = run_sim_counted(&p, &script, 28_672, 256, 256, 1);
+    assert!(
+        inst[0].lines.iter().any(|l| l.message == "level 40"),
+        "{:?}",
+        inst[0].lines
+    );
+}
