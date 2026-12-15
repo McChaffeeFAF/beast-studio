@@ -21,8 +21,9 @@ use common::*;
 use egui::{Event, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ph_analysis::skin::ImageKey;
 use ph_commands::{Caller, Request};
-use ph_core::{ChannelId, ControlId, InstrumentId, Project};
+use ph_core::{BuiltinImage, ChannelId, ControlId, InstrumentId, Project};
 use ph_ui::PhApp;
 use ph_ui::workspace::WindowId;
 use serde_json::{Value, json};
@@ -501,4 +502,58 @@ fn skins_snapshots() {
         }
     }
     let _ = (ControlId(0), Path::new(""));
+}
+
+/// The window's textures belong to the context that paints them, and a skin that gains a
+/// built-in image loads it (the cache is keyed on the images, not only the files).
+#[test]
+fn skin_textures_load_into_the_painting_context_and_follow_the_skin() {
+    let mut r = start(Fixture::Native, false);
+    r.frames(2);
+    let ids = r.h.state().core.skins[&r.inst].texture_ids();
+    let names: Vec<ImageKey> = ids.iter().map(|(k, _)| k.clone()).collect();
+    for f in ["ui/bg.png", "ui/knob.png", "ui/off.png", "ui/on.png"] {
+        assert!(
+            names.contains(&ImageKey::File(f.into())),
+            "{f} in {names:?}"
+        );
+    }
+    assert!(names.contains(&ImageKey::Builtin(BuiltinImage::Slider)));
+    {
+        let tex = r.h.ctx.tex_manager();
+        let tex = tex.read();
+        for (k, id) in &ids {
+            assert!(
+                tex.meta(*id).is_some(),
+                "{k:?} is not in the window's context"
+            );
+        }
+    }
+
+    // an agent adds a widget with another built-in image: it loads
+    let inst = r.inst;
+    let mut skin = r.h.state().core.project.instruments[&inst]
+        .skin
+        .clone()
+        .unwrap();
+    skin.widgets.push(
+        ph_core::SkinWidget::new(ph_core::WidgetKind::Knob, 400.0, 100.0, 60.0, 60.0)
+            .with_control("Air")
+            .with_image(ph_core::SkinImage::builtin(BuiltinImage::Knob)),
+    );
+    exec(
+        r.app(),
+        "sampler.skin_set",
+        json!({ "instrument": inst.0, "skin": skin }),
+    );
+    r.settle();
+    let names: Vec<ImageKey> = r.h.state().core.skins[&inst]
+        .texture_ids()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    assert!(
+        names.contains(&ImageKey::Builtin(BuiltinImage::Knob)),
+        "{names:?}"
+    );
 }

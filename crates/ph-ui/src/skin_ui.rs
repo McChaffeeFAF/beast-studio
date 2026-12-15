@@ -40,14 +40,33 @@ pub struct SkinTextures {
     pub warnings: Vec<String>,
 }
 
+/// What a cache entry was loaded for: where the files resolve, the files and the built-in
+/// images (a skin that gains a built-in image reloads).
 fn cache_key(core: &AppCore, inst: &HausInstrument, skin: &Skin) -> String {
+    let builtins: std::collections::BTreeSet<&str> = skin
+        .images()
+        .filter(|i| i.file.is_none())
+        .filter_map(|i| i.builtin.map(|b| b.name()))
+        .collect();
     format!(
-        "{}|{:?}|{:?}|{:?}",
+        "{}|{:?}|{:?}|{:?}|{:?}",
         core.paths.project_dir.display(),
         inst.ui_folder,
         inst.folder,
-        skin.files()
+        skin.files(),
+        builtins
     )
+}
+
+impl SkinTextures {
+    /// The images loaded, and the ids of their textures (for tests: they must belong to the
+    /// context that paints them).
+    pub fn texture_ids(&self) -> Vec<(ImageKey, egui::TextureId)> {
+        self.textures
+            .iter()
+            .flat_map(|(k, tiles)| tiles.iter().map(move |(_, t)| (k.clone(), t.id())))
+            .collect()
+    }
 }
 
 /// An image as textures no larger than the renderer allows: a strip of many frames (or a
@@ -168,8 +187,7 @@ fn to_rect(r: [f32; 4], origin: Pos2, s: f32) -> Rect {
 }
 
 fn color(c: ph_core::SkinColor) -> Color32 {
-    let [r, g, b, a] = c.rgba();
-    Color32::from_rgba_unmultiplied(r, g, b, a)
+    crate::theme::skin_color(c.0)
 }
 
 /// The "Show generic panel" toggle and the skin's warnings, above the panel.
@@ -317,7 +335,7 @@ fn paint(
                     t.id(),
                     Rect::from_min_max(at(x0, y0), at(x1, y1)),
                     uv,
-                    Color32::WHITE,
+                    crate::theme::picture_tint(1.0),
                 );
             }
         }

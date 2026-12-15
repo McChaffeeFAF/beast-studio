@@ -215,3 +215,72 @@ fn an_agent_writes_a_skin_from_built_in_images() {
     let p = s.handle().project();
     assert!(p.instruments[&ph_core::InstrumentId(0)].skin.is_none());
 }
+
+/// A skin survives collect, save_native and load with its images: the same picture each time.
+#[test]
+fn a_skin_survives_collect_save_and_load_with_its_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = studio(dir.path());
+    let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
+    let lib = dir.path().join("library");
+    let preset = ph_sampler_formats::build::skins::write_ds_skin(&lib).unwrap();
+    let run = |id: &str, params: Value| value(&a, "run", json!({ "id": id, "params": params }));
+    run(
+        "sampler.import",
+        json!({ "path": preset.to_string_lossy() }),
+    );
+    let shot = |i: u32| {
+        call(
+            &a,
+            "snapshot",
+            json!({ "kind": "skin", "instrument": i, "theme": "neon-slate", "width": 482 }),
+        )
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            Block::Image(p) => Some(p.clone()),
+            _ => None,
+        })
+        .unwrap()
+    };
+    let linked = shot(0);
+
+    // collect: the images move into the instrument folder, ui_folder goes
+    run("sampler.collect", json!({ "instrument": 0 }));
+    let p = s.handle().project();
+    let inst = &p.instruments[&ph_core::InstrumentId(0)];
+    assert_eq!(inst.ui_folder, None);
+    let folder = inst.folder.clone().expect("collected into a folder");
+    assert!(
+        dir.path()
+            .join(&folder)
+            .join("ui/images/knob.png")
+            .is_file()
+    );
+    assert!(
+        ph_core::skin_warnings(inst).is_empty(),
+        "{:?}",
+        ph_core::skin_warnings(inst)
+    );
+    assert!(shot(0) == linked, "the same picture after collect");
+
+    // save_native writes ui/skin.toml beside the images; load reads it back
+    run(
+        "sampler.save_native",
+        json!({ "instrument": 0, "path": "native/Keys" }),
+    );
+    let saved = dir.path().join("native/Keys");
+    assert!(saved.join("ui/skin.toml").is_file());
+    assert!(saved.join("ui/images/on.png").is_file());
+    let out = run("sampler.load", json!({ "path": "native/Keys" }));
+    let i = out["results"][0]["result"]["instrument"].as_u64().unwrap() as u32;
+    assert_eq!(out["results"][0]["result"]["warnings"], json!([]), "{out}");
+    let p = s.handle().project();
+    let loaded = &p.instruments[&ph_core::InstrumentId(i)];
+    assert_eq!(loaded.skin, p.instruments[&ph_core::InstrumentId(0)].skin);
+    assert!(
+        !loaded.ui.iter().any(|f| f == ph_core::SKIN_FILE),
+        "skin.toml is read, not listed"
+    );
+    assert!(shot(i) == linked, "the same picture after save and load");
+}
