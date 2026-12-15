@@ -783,6 +783,7 @@ pub fn controls_view(
     args: &Value,
     script_underruns: u64,
     block_frames: u32,
+    project_dir: &std::path::Path,
 ) -> Result<Value, String> {
     let only = match args.get("instrument") {
         None | Some(Value::Null) => None,
@@ -800,6 +801,8 @@ pub fn controls_view(
         .filter(|i| only.is_none_or(|o| o == i.id))
         .map(|i| {
             let channels: Vec<ChannelId> = p.channels_playing(i.id).map(|c| c.id).collect();
+            // where the skin shows each control (M3b/T4)
+            let placed = crate::skin_view::placements(i);
             let controls: Vec<Value> =
                 i.controls
                     .values()
@@ -851,6 +854,7 @@ pub fn controls_view(
                             "param": param,
                             "automated": !automation.is_empty() || !lanes.is_empty(),
                             "automation": automation, "lanes": lanes,
+                            "skin": placed.get(&c.name),
                         })
                     })
                     .collect();
@@ -869,6 +873,7 @@ pub fn controls_view(
                     "runs": runs,
                 })),
                 "ui_files": i.ui,
+                "skin": crate::skin_view::summary(i, project_dir),
                 "latency_frames": if runs { block_frames } else { 0 },
             })
         })

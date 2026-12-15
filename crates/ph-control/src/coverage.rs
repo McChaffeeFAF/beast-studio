@@ -20,6 +20,7 @@ const BEHAVIOUR_SOURCES: &[&str] = &[
     include_str!("../../ph-commands/src/builtin/catalogue_behaviour.rs"),
     include_str!("../../ph-commands/src/builtin/cc_behaviour.rs"),
     include_str!("../../ph-commands/src/builtin/sampler_controls_behaviour.rs"),
+    include_str!("../../ph-commands/src/builtin/sampler_skin_behaviour.rs"),
     include_str!("catalogue_tests.rs"),
     include_str!("node_params.rs"),
     include_str!("tests.rs"),

@@ -1180,6 +1180,7 @@ impl ph_sampler_formats::Importer for BoxImporter {
             importer_version: 1,
         });
         Ok(Imported {
+            ui: Vec::new(),
             instrument: inst,
             samples: vec![ImportedSample {
                 name: "samples/tone.wav".into(),

@@ -121,6 +121,9 @@ pub struct SamplerView {
     /// The articulation last switched to from the keyboard strip (what the engine plays
     /// after that keyswitch). `None` = the instrument's default.
     pub articulation: Option<ArticulationId>,
+    /// "Show generic panel": the Instrument tab shows the generic panel even though the
+    /// instrument has a skin (M3b/T4).
+    pub generic: bool,
     held: Option<u8>,
     drag: Option<MapDrag>,
     band: Option<(Pos2, Pos2)>,
@@ -137,6 +140,7 @@ impl Default for SamplerView {
             tab: Tab::Zones,
             group: None,
             articulation: None,
+            generic: false,
             held: None,
             drag: None,
             band: None,
@@ -218,7 +222,15 @@ pub fn show(ui: &mut Ui, core: &mut AppCore, channel: ChannelId) {
         ui.label("The instrument this channel plays no longer exists.");
         return;
     };
-    let mut view = core.sampler.remove(&id).unwrap_or_default();
+    let mut view = core.sampler.remove(&id).unwrap_or_else(|| SamplerView {
+        // a skinned instrument opens on its panel
+        tab: if inst.skin.is_some() {
+            Tab::Instrument
+        } else {
+            Tab::Zones
+        },
+        ..Default::default()
+    });
     view.selected.retain(|z| inst.zones.contains_key(z));
     if view.group.is_none_or(|g| !inst.groups.contains_key(&g)) {
         view.group = inst.groups.keys().next().copied();
@@ -249,8 +261,16 @@ pub fn show(ui: &mut Ui, core: &mut AppCore, channel: ChannelId) {
                 Tab::Modulation => modulation(ui, core, inst, &theme),
                 Tab::Sound => group_sound(ui, core, inst, &mut view, &theme),
                 Tab::Instrument => {
-                    generic_panel(ui, core, inst, &theme);
-                    crate::controls_ui::panel(ui, core, inst, channel, &theme);
+                    if inst.skin.is_some() {
+                        crate::skin_ui::toolbar(ui, core, inst, &mut view.generic, &theme);
+                    }
+                    if inst.skin.is_some() && !view.generic {
+                        let active = current_articulation(inst, &view);
+                        crate::skin_ui::panel(ui, core, inst, channel, active, &theme);
+                    } else {
+                        generic_panel(ui, core, inst, &theme);
+                        crate::controls_ui::panel(ui, core, inst, channel, &theme);
+                    }
                 }
                 Tab::Report => import_report(ui, inst, &theme),
                 Tab::Script => {

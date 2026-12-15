@@ -15,6 +15,7 @@ mod model;
 mod patch;
 mod path;
 mod sampler;
+mod skin;
 mod time;
 
 pub use audio::*;
@@ -25,6 +26,7 @@ pub use model::*;
 pub use patch::*;
 pub use path::*;
 pub use sampler::*;
+pub use skin::*;
 pub use time::*;
 
 #[derive(Debug, thiserror::Error, PartialEq)]

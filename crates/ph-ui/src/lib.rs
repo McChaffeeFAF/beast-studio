@@ -38,6 +38,7 @@ pub mod sampler_map;
 pub mod sampler_script;
 pub mod sampler_ui;
 pub mod settings;
+pub mod skin_ui;
 pub mod splash;
 pub mod steps;
 pub mod theme;

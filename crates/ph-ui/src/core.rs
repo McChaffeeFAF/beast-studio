@@ -358,6 +358,8 @@ pub struct AppCore {
     pub rec: crate::recorder::RecorderUi,
     /// The Beast Sampler windows' view state, by instrument (M3/T5).
     pub sampler: HashMap<ph_core::InstrumentId, crate::sampler_ui::SamplerView>,
+    /// Skin images decoded and uploaded once per instrument and skin (M3b/T4).
+    pub skins: HashMap<ph_core::InstrumentId, crate::skin_ui::SkinTextures>,
 }
 
 /// A window's scroll area, as last drawn.
@@ -513,6 +515,7 @@ impl AppCore {
             midi: Default::default(),
             rec: Default::default(),
             sampler: HashMap::new(),
+            skins: HashMap::new(),
         };
         core.fix_selection();
         Ok(core)

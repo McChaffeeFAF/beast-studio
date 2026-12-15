@@ -152,6 +152,7 @@ impl Importer for PhTxt {
             importer_version: 1,
         });
         Ok(Imported {
+            ui: Vec::new(),
             report: ImportReport {
                 format: "phtxt".into(),
                 file,

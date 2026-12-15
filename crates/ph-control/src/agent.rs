@@ -264,7 +264,7 @@ impl Agent {
             ),
             tool(
                 "get_state",
-                "Readable views of the project. view: overview (default), notes (names and bar.beat.tick; args pattern, channel, from_bar, to_bar), pattern (channels, ranges, chords per bar; args pattern), sections (arrangement map), mixer, channels, audio (audio clips: file, range, mode, bpm; the sample registry), automation (automation clips: target, points, range), plugins (plugin instances; channels added from the plugin catalogue show their playing guide: range, keyswitches, CCs), catalogue (the plugin instrument catalogue: saved instruments with plugin status), zones (Beast Sampler instruments: a playing guide like the catalogue's (range, keyswitches, CCs, velocity layers) and the zone map: groups, key and velocity ranges with note names, roots, round robins, release zones, gaps; args instrument, offset, limit (default 256 zones), zones: false for summaries only), report (one Beast Sampler instrument's import report and summary; args instrument), controls (Beast Sampler instrument controls: id, name, kind, range, value, unit, bindings, learned CC, the automation param ctl.<id>; the script's language and file, live-input latency in frames and script underruns; args instrument), proposals (your pending and decided proposals), transport, session (who you are and what you may do), ui (the hint the UI is showing: name, value, gestures of the control under the pointer), events (args since), warnings, raw (args query: a query.* command id, params).",
+                "Readable views of the project. view: overview (default), notes (names and bar.beat.tick; args pattern, channel, from_bar, to_bar), pattern (channels, ranges, chords per bar; args pattern), sections (arrangement map), mixer, channels, audio (audio clips: file, range, mode, bpm; the sample registry), automation (automation clips: target, points, range), plugins (plugin instances; channels added from the plugin catalogue show their playing guide: range, keyswitches, CCs), catalogue (the plugin instrument catalogue: saved instruments with plugin status), zones (Beast Sampler instruments: a playing guide like the catalogue's (range, keyswitches, CCs, velocity layers) and the zone map: groups, key and velocity ranges with note names, roots, round robins, release zones, gaps; args instrument, offset, limit (default 256 zones), zones: false for summaries only), report (one Beast Sampler instrument's import report and summary; args instrument), controls (Beast Sampler instrument controls: id, name, kind, range, value, unit, bindings, learned CC, the automation param ctl.<id>; the script's language and file, live-input latency in frames and script underruns; per control skin: where the instrument's skin shows it (widget index, kind, rect) or null; per instrument skin: size, widget count, image files, warnings; args instrument), proposals (your pending and decided proposals), transport, session (who you are and what you may do), ui (the hint the UI is showing: name, value, gestures of the control under the pointer), events (args since), warnings, raw (args query: a query.* command id, params).",
                 json!({ "type": "object", "properties": {
                     "view": { "type": "string" }, "args": { "type": "object" } } }),
                 true,
@@ -297,10 +297,11 @@ impl Agent {
             ),
             tool(
                 "snapshot",
-                "See the result: returns a PNG image. kind: waveform (the rendered mix; with clip or sample, the audio of that audio clip as it is set up in the playlist, or of that registered sample), spectrogram, piano_roll (args pattern, channels[], range; all channels coloured; a pattern's controller lanes, CC and pitch bend, are drawn as strips under the notes unless lanes is false; lanes can list controllers, e.g. [1, 11] or names like expression), playlist (arrangement overview; audio clips show their waveform), zone_map (a Beast Sampler instrument's zones, keys across and velocity up, coloured by group as in the sampler window; arg instrument, default the first). Optional save: true also writes the PNG under renders/.",
+                "See the result: returns a PNG image. kind: waveform (the rendered mix; with clip or sample, the audio of that audio clip as it is set up in the playlist, or of that registered sample), spectrogram, piano_roll (args pattern, channels[], range; all channels coloured; a pattern's controller lanes, CC and pitch bend, are drawn as strips under the notes unless lanes is false; lanes can list controllers, e.g. [1, 11] or names like expression), playlist (arrangement overview; audio clips show their waveform), zone_map (a Beast Sampler instrument's zones, keys across and velocity up, coloured by group as in the sampler window; arg instrument, default the first), skin (a Beast Sampler instrument's skin, its panel drawn from its own images as its window shows it, every control at its saved value; args instrument (default the first with a skin), theme for the window chrome, width default 900; warnings name what it could not draw). Optional save: true also writes the PNG under renders/.",
                 json!({ "type": "object", "properties": {
-                    "kind": { "type": "string", "enum": ["waveform", "spectrogram", "piano_roll", "playlist", "zone_map"] },
-                    "instrument": { "type": "integer", "description": "Beast Sampler instrument id (zone_map); get_state view zones lists them" },
+                    "kind": { "type": "string", "enum": ["waveform", "spectrogram", "piano_roll", "playlist", "zone_map", "skin"] },
+                    "instrument": { "type": "integer", "description": "Beast Sampler instrument id (zone_map, skin); get_state view zones lists them" },
+                    "theme": { "type": "string", "enum": ["neon-red", "neon-slate", "red-line"], "description": "skin: the window chrome's theme (the skin itself ignores the theme); default neon-red" },
                     "pattern": { "description": "pattern id or name (piano_roll)" },
                     "clip": { "type": "integer", "description": "audio clip id (waveform): its played range with gain, fades and direction applied" },
                     "sample": { "type": "integer", "description": "registry sample id (waveform): the whole file" },
@@ -710,6 +711,7 @@ impl Agent {
                     &a,
                     st.script_underruns,
                     self.studio.engine.script_latency_frames(),
+                    &self.studio.config.project_dir,
                 )
             }
             "report" => self.instrument_report(caller, &p, &a),
@@ -1443,7 +1445,7 @@ impl Agent {
     fn snapshot_tool(&self, args: &Value) -> ToolOutput {
         let Some(kind) = args["kind"].as_str() else {
             return ToolOutput::error(
-                "kind is required: waveform, spectrogram, piano_roll, playlist, zone_map",
+                "kind is required: waveform, spectrogram, piano_roll, playlist, zone_map, skin",
             );
         };
         let p = self.current();
@@ -1497,6 +1499,45 @@ impl Agent {
                             r.first_bar
                         ),
                     )
+                }
+            }
+            "skin" => {
+                let inst = match args.get("instrument").filter(|v| !v.is_null()) {
+                    Some(v) => match v.as_u64() {
+                        Some(n) => p.instruments.get(&ph_core::InstrumentId(n as u32)),
+                        None => return ToolOutput::error("instrument is an instrument id"),
+                    },
+                    None => p.instruments.values().find(|i| i.skin.is_some()),
+                };
+                let Some(inst) = inst else {
+                    return ToolOutput::error(
+                        "no instrument with a skin: give instrument (get_state view controls lists them)",
+                    );
+                };
+                let theme = args["theme"].as_str().unwrap_or("neon-red");
+                let width = args["width"].as_u64().unwrap_or(900).clamp(240, 4000) as u32;
+                match crate::skin_view::skin_png(
+                    &p,
+                    inst,
+                    &self.studio.config.project_dir,
+                    theme,
+                    width,
+                ) {
+                    Ok((png, warnings)) => {
+                        let mut cap = format!(
+                            "{}'s skin in its window ({theme}), every control at its saved value",
+                            inst.name
+                        );
+                        for w in warnings {
+                            cap.push_str(
+                                "
+warning: ",
+                            );
+                            cap.push_str(&w);
+                        }
+                        (png, cap)
+                    }
+                    Err(e) => return ToolOutput::error(e),
                 }
             }
             "zone_map" => {
@@ -1587,7 +1628,7 @@ impl Agent {
             }
             other => {
                 return ToolOutput::error(format!(
-                    "unknown kind {other:?}: waveform, spectrogram, piano_roll, playlist, zone_map"
+                    "unknown kind {other:?}: waveform, spectrogram, piano_roll, playlist, zone_map, skin"
                 ));
             }
         };

@@ -25,7 +25,7 @@
 use crate::{FormatError, FormatResult};
 use ph_core::{
     Articulation, Control, Group, HausInstrument, ImportNote, InstrumentId, InstrumentScript,
-    InstrumentSettings, InstrumentSource, ModRoute, SampleRef, ScriptLanguage, Zone,
+    InstrumentSettings, InstrumentSource, ModRoute, SKIN_FILE, SampleRef, ScriptLanguage, Zone,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -206,7 +206,7 @@ pub fn instrument_to_toml(inst: &HausInstrument) -> FormatResult<String> {
         settings: inst.settings.clone(),
         source: inst.source.clone(),
         extra: inst.extra.clone(),
-        ui: inst.ui.clone(),
+        ui: written_ui(inst),
         script: inst.script.as_ref().map(|s| ScriptManifest {
             language: s.language,
             file: s.file.clone(),
@@ -220,6 +220,16 @@ pub fn instrument_to_toml(inst: &HausInstrument) -> FormatResult<String> {
         control: inst.controls.values().cloned().collect(),
     };
     toml::to_string(&file).map_err(|e| invalid(format!("instrument.toml: {e}")))
+}
+
+/// The `ui` list a file holds: the instrument's files, with `ui/skin.toml` first when the
+/// instrument has a skin (M3b/T4).
+fn written_ui(inst: &HausInstrument) -> Vec<String> {
+    let mut ui = inst.ui.clone();
+    if inst.skin.is_some() && !ui.iter().any(|u| u == SKIN_FILE) {
+        ui.insert(0, SKIN_FILE.into());
+    }
+    ui
 }
 
 /// The model's invariants for a standalone instrument file, plus the file's own rules:
@@ -318,6 +328,15 @@ pub fn save_instrument(inst: &HausInstrument, dir: &Path) -> FormatResult<PathBu
         fs::write(&tmp, &s.source).map_err(io(&tmp))?;
         fs::rename(&tmp, &path).map_err(io(&path))?;
     }
+    if let Some(skin) = &inst.skin {
+        let text = crate::skin::skin_to_toml(skin)?;
+        let path = dir.join(SKIN_FILE);
+        let parent = path.parent().expect("ui/");
+        fs::create_dir_all(parent).map_err(io(parent))?;
+        let tmp = path.with_extension("toml.tmp");
+        fs::write(&tmp, text).map_err(io(&tmp))?;
+        fs::rename(&tmp, &path).map_err(io(&path))?;
+    }
     let target = dir.join(INSTRUMENT_FILE);
     let tmp = dir.join(format!("{INSTRUMENT_FILE}.tmp"));
     fs::write(&tmp, text).map_err(io(&tmp))?;
@@ -329,6 +348,13 @@ pub fn save_instrument(inst: &HausInstrument, dir: &Path) -> FormatResult<PathBu
 /// has id 0 and no `folder`: the caller sets the folder reference it will resolve samples
 /// against (see `docs/formats/haus-instrument.md`).
 pub fn load_instrument(path: &Path) -> FormatResult<HausInstrument> {
+    load_instrument_with_warnings(path).map(|(i, _)| i)
+}
+
+/// [`load_instrument`], with the warnings loading raised. A skin (`ui/skin.toml`, M3b/T4)
+/// that cannot be read never fails the load: the file stays one of the instrument's `ui`
+/// files (kept as it is), the instrument has no skin, and the reason is a warning.
+pub fn load_instrument_with_warnings(path: &Path) -> FormatResult<(HausInstrument, Vec<String>)> {
     let file = if path.is_dir() {
         path.join(INSTRUMENT_FILE)
     } else {
@@ -343,7 +369,32 @@ pub fn load_instrument(path: &Path) -> FormatResult<HausInstrument> {
         s.source = fs::read_to_string(&path).map_err(io(&path))?;
         ph_core::validate_script(s)?;
     }
-    Ok(inst)
+    let mut warnings = Vec::new();
+    if let Some(pos) = inst.ui.iter().position(|u| u == SKIN_FILE) {
+        let dir = file.parent().unwrap_or(Path::new("."));
+        let path = dir.join(SKIN_FILE);
+        let read = fs::metadata(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|m| {
+                if m.len() > 4 << 20 {
+                    Err("larger than 4 MiB".to_string())
+                } else {
+                    fs::read_to_string(&path).map_err(|e| e.to_string())
+                }
+            })
+            .and_then(|t| crate::skin::skin_from_toml(&t).map_err(|e| e.to_string()));
+        match read {
+            Ok((skin, w)) => {
+                inst.ui.remove(pos);
+                inst.skin = Some(skin);
+                warnings.extend(w);
+            }
+            Err(e) => warnings.push(format!(
+                "{SKIN_FILE}: {e}; the instrument shows the generic panel"
+            )),
+        }
+    }
+    Ok((inst, warnings))
 }
 
 #[cfg(test)]
@@ -672,6 +723,48 @@ root_key = 60
         // a missing script file is an error, not a silent empty script
         fs::remove_file(dir.path().join("scripts/legato.luau")).unwrap();
         assert!(load_instrument(dir.path()).is_err());
+    }
+
+    /// M3b/T4: the skin is `ui/skin.toml`, listed in `ui`; it loads into the model and the
+    /// instrument reopens identically. A broken skin file loads the instrument anyway.
+    #[test]
+    fn a_skin_saves_to_ui_skin_toml_and_reopens_identically() {
+        let mut inst = full_v2();
+        let mut skin = Skin::new(400.0, 200.0);
+        skin.background = Some(SkinImage::file("ui/panel.png"));
+        skin.widgets.push(
+            SkinWidget::new(WidgetKind::Knob, 10.0, 10.0, 48.0, 48.0)
+                .with_control("Expression")
+                .with_image(SkinImage::strip(
+                    "ui/knobs/big.png",
+                    32,
+                    StripOrientation::Vertical,
+                )),
+        );
+        inst.skin = Some(skin);
+        let text = instrument_to_toml(&inst).unwrap();
+        assert!(
+            text.contains("ui = [\"ui/skin.toml\", \"ui/panel.png\", \"ui/knobs/big.png\"]"),
+            "{text}"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        save_instrument(&inst, dir.path()).unwrap();
+        let written = fs::read_to_string(dir.path().join(SKIN_FILE)).unwrap();
+        assert!(written.starts_with("format = \"beast-skin\""), "{written}");
+        let (back, warnings) = load_instrument_with_warnings(dir.path()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(back, inst, "reopens identically");
+        // a broken skin file: the instrument loads, the file is kept, a warning says why
+        fs::write(
+            dir.path().join(SKIN_FILE),
+            "format = \"beast-skin\"\nversion = 1\nwidth = -1",
+        )
+        .unwrap();
+        let (back, warnings) = load_instrument_with_warnings(dir.path()).unwrap();
+        assert_eq!(back.skin, None);
+        assert_eq!(back.ui[0], SKIN_FILE, "kept as an opaque ui file");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(!skin_warnings(&back).is_empty());
     }
 
     #[test]

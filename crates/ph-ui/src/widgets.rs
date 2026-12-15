@@ -213,9 +213,45 @@ pub fn knob(
     (resp, edit)
 }
 
+/// The editing of a knob or fader over `rect`, without its picture (M3b/T4: a skin draws its
+/// own image strip there): the same drag (vertical, Shift = fine, `pixels` for the whole
+/// range), double-click reset, accessible name, hint, right-click menu, automation following
+/// and recording as [`knob`]. Returns the response, the edit and the value to show.
+#[allow(clippy::too_many_arguments)]
+pub fn drag_area(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    value: f64,
+    min: f64,
+    max: f64,
+    default: f64,
+    pixels: f64,
+    ctl: &Ctl,
+) -> (Response, Edit, f64) {
+    let resp = ui.interact(rect, id.with("area"), Sense::click_and_drag());
+    let (mut edit, shown) = drag_logic(ui, &resp, id, value, min, max, default, pixels.max(40.0));
+    let (followed, _) = auto_state(ui, ctl, resp.dragged());
+    let shown = followed.map_or(shown, |v| v.clamp(min, max));
+    let uh = UiHint {
+        name: ctl.name.into(),
+        value: (ctl.fmt)(shown),
+        gestures: KNOB_GESTURES.into(),
+    };
+    resp.widget_info(|| egui::WidgetInfo::slider(true, shown, ctl.name));
+    let resp = resp.hint(&uh.name, &uh.value, &uh.gestures);
+    let menu_target = ctl.target.as_ref().map(|t| (t, shown));
+    if ctl_menu(&resp, &uh, menu_target, ctl) == MenuChoice::Reset {
+        edit = Edit::Commit(default.clamp(min, max));
+    }
+    record_edit(ui, ctl, edit);
+    let shown = edit.shown(shown);
+    (resp, edit, shown)
+}
+
 /// The knob's picture: track, value arc with glow, cap, pointer.
 #[allow(clippy::too_many_arguments)]
-fn paint_knob(
+pub(crate) fn paint_knob(
     p: &egui::Painter,
     rect: Rect,
     t: f32,
