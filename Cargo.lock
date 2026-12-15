@@ -3286,6 +3286,7 @@ dependencies = [
  "egui_kittest",
  "image",
  "memory-stats",
+ "ph-analysis",
  "ph-commands",
  "ph-control",
  "ph-core",

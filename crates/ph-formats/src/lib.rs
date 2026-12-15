@@ -13,6 +13,8 @@ pub mod flp;
 mod folder;
 pub mod instrument;
 mod midi;
+pub mod png;
+pub mod skin;
 pub mod wav_stream;
 
 pub use folder::*;

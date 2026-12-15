@@ -202,6 +202,12 @@ pub fn picture_tint(alpha: f32) -> Color32 {
     Color32::WHITE.gamma_multiply(alpha.clamp(0.0, 1.0))
 }
 
+/// A colour an instrument's skin names (0xAARRGGBB, straight alpha): skins are not themed.
+pub fn skin_color(argb: u32) -> Color32 {
+    let [a, r, g, b] = argb.to_be_bytes();
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 /// A colour for a channel/pattern (0xRRGGBB).
 pub fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)

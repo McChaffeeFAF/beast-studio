@@ -571,10 +571,16 @@ fn instrument_identity(spec: &InstrumentSpec, project: &Project) -> Option<Strin
             let mut h = std::collections::hash_map::DefaultHasher::new();
             // a control's value is a parameter (`ctl.<id>`) and a script's persistent values
             // are its own state: moving either must not rebuild the node
-            if inst.controls.is_empty() && inst.script.is_none() {
+            // the skin and its files are drawn, never played (M3b/T4): editing them must not
+            // rebuild the node either
+            let drawn_only = inst.skin.is_some() || !inst.ui.is_empty() || inst.ui_folder.is_some();
+            if inst.controls.is_empty() && inst.script.is_none() && !drawn_only {
                 serde_json::to_string(inst).ok()?.hash(&mut h);
             } else {
                 let mut x = inst.clone();
+                x.skin = None;
+                x.ui.clear();
+                x.ui_folder = None;
                 for c in x.controls.values_mut() {
                     c.value = 0.0;
                 }

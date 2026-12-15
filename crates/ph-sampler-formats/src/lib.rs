@@ -103,6 +103,9 @@ pub struct Imported {
     /// Every sample its zones play, by the `SampleRef::File` name the zones use.
     pub samples: Vec<ImportedSample>,
     pub report: ImportReport,
+    /// The skin's image files (M3b/T4), by the `ui/...` name the skin uses; the caller
+    /// copies them into the instrument's `ui/` folder. Empty for formats without skins.
+    pub ui: Vec<ImportedSample>,
 }
 
 /// One sample an imported instrument plays.

@@ -97,6 +97,11 @@ paths cannot be resolved). It returns `Imported`:
   | `Chunk { container, offset, length, encoding, sample_rate, channels }` | a byte range of a container file | cuts it out into the project: `Pcm16Le`, `Pcm24Le`, `F32Le` (interleaved frames) become a float WAV; `EmbeddedFile` and `OggVorbis` ranges are written as they are, so the zone name's extension must match |
   | `Generated(..)` | the SFZ built-in generators | writes the generated WAV |
 
+- **`ui`** (M3b/T4): the panel files the instrument's skin uses (images), one
+  `ImportedSample { name, source }` per entry of `instrument.ui`, named `ui/<path>`
+  ([haus-skin.md](haus-skin.md)). `sampler.import` copies them into the instrument (or, for a
+  linked import, into the project and sets `ui_folder`). Leave it empty when the format has no
+  panel. **Break:** a struct literal of `Imported` needs `ui: Vec::new()`.
 - **`report`**: `ImportReport` with `format`, `file`, group and zone counts, and the rules
   below.
 

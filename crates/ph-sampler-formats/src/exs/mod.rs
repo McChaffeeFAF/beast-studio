@@ -969,6 +969,7 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
         presets: Vec::new(),
     };
     Ok(Imported {
+        ui: Vec::new(),
         instrument: inst,
         samples: imported,
         report,

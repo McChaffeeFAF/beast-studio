@@ -20,13 +20,22 @@ global **settings**. The same model lives in two places:
 <Name>/
   instrument.toml   the zone map and settings (this document)
   samples/          the audio files the zones play
-  ui/               skin files (images, layouts) named by `ui` (version 2); never
-                    interpreted by the file code
+  ui/               skin files (images, layouts) named by `ui` (version 2); the layout
+                    `ui/skin.toml` (M3b/T4) is read into the model, the rest are
+                    copied as they are
   scripts/          the script named by `[script]` (version 2): `main.luau` or `main.ksp`
 
 `sampler.save_native`, `sampler.collect` and `sampler.load` with `collect` copy the skin files
 under the same paths as the samples' folder; `save_instrument` writes the script file.
 ```
+
+- **Skins (M3b/T4).** An instrument's own panel is the file `ui/skin.toml`, specified in
+  [haus-skin.md](haus-skin.md). When the instrument has a skin, `save_instrument` writes it
+  and lists it first in `ui`; `load_instrument` reads it into `HausInstrument.skin` and
+  takes it out of `ui` (a file that does not parse stays in `ui`, with a warning).
+  `instrument.toml` keeps version 2 and gains no key. In a project, `ui_folder`
+  (project-only, never written to `instrument.toml`) names the project folder that holds
+  the `ui/` files of an instrument whose samples stay in a library.
 
 - Sample paths in `instrument.toml` are **relative to the folder**, with forward slashes, no
   `..`, no drive or root (`samples/piano_C4_f.wav`). Anything else is refused on load, so an

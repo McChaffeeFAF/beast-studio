@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use xml::Element;
 
+mod skin;
 mod ui;
 
 /// Bumped whenever the importer changes what it maps.
@@ -1674,7 +1675,14 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
             .collect(),
         origins,
     };
-    ui::controls_from_ui(&root, &cx, &mut inst, &mut notes);
+    let control_names = ui::controls_from_ui(&root, &cx, &mut inst, &mut notes);
+    // and the panel is drawn from its own images (M3b/T4)
+    let mut ui_files = Vec::new();
+    if let Some((sk, files)) = skin::skin_from_ui(&root, &control_names, &inst, dir, &mut notes) {
+        inst.skin = Some(sk);
+        inst.ui = files.iter().map(|f| f.name.clone()).collect();
+        ui_files = files;
+    }
     // names relative to the folder the samples share
     let mut root_dir: Option<PathBuf> = None;
     for p in &zone_files {
@@ -1728,6 +1736,7 @@ pub fn import_bytes(bytes: &[u8], file: &str, dir: Option<&Path>) -> Result<Impo
             })
             .collect(),
         report,
+        ui: ui_files,
     })
 }
 

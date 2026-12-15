@@ -27,6 +27,7 @@ mod m2_agent_tests;
 mod mcp;
 mod node_params;
 mod probe;
+pub mod skin_view;
 pub mod userdirs;
 mod views;
 mod views_m2;
@@ -498,6 +499,8 @@ mod plugin_tests;
 mod record_tests;
 #[cfg(test)]
 mod sampler_agent_tests;
+#[cfg(test)]
+mod skin_agent_tests;
 #[cfg(test)]
 mod t12_tests;
 #[cfg(test)]

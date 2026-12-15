@@ -6,6 +6,7 @@ pub mod examples;
 pub mod exs;
 pub mod phtxt;
 pub mod sf2;
+pub mod skins;
 pub mod vorbis;
 
 pub use exs::{BeSignature, ExsBuilder, ExsGroup, ExsSample, ExsZone};

@@ -209,6 +209,7 @@ fn import_bytes(bytes: &[u8], file: &str, choice: &PresetChoice) -> Result<Impor
         presets: listing(Some(chosen)),
     };
     Ok(Imported {
+        ui: Vec::new(),
         instrument,
         samples: mapped.samples,
         report,

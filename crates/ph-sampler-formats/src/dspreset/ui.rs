@@ -482,16 +482,17 @@ enum Translation {
 }
 
 /// Turns `<ui>` into controls on `inst` (bindings resolved through `cx`), learns the CCs
-/// that [`cc_controls`] matched, and reports what has no target. Returns how many controls
-/// it made.
+/// that [`cc_controls`] matched, and reports what has no target. Returns, per control
+/// element of `<ui>` in document order, the name of the control it became (`None` when it
+/// was skipped), for the skin (M3b/T4).
 pub(super) fn controls_from_ui(
     root: &Element,
     cx: &Context,
     inst: &mut HausInstrument,
     notes: &mut Notes,
-) -> usize {
+) -> Vec<Option<String>> {
     let Some(ui) = root.child("ui") else {
-        return 0;
+        return Vec::new();
     };
     let ccs = cc_controls(root);
     let cc_numbers: Vec<Option<u8>> = root
@@ -593,7 +594,7 @@ pub(super) fn controls_from_ui(
         }
         made.push(c);
     }
-    let count = made.len();
+    let mut out = Vec::with_capacity(made.len());
     let mut next = inst.controls.keys().map(|k| k.0 + 1).max().unwrap_or(0);
     for mut c in made {
         c.bindings.truncate(MAX_BINDINGS);
@@ -602,10 +603,12 @@ pub(super) fn controls_from_ui(
                 "ui:control",
                 format!("{}: a control the sampler cannot hold was skipped", c.name),
             );
+            out.push(None);
             continue;
         }
         c.id = ControlId(next);
         next += 1;
+        out.push(Some(c.name.clone()));
         inst.controls.insert(c.id, c);
     }
     if !ccs.is_empty() {
@@ -614,7 +617,7 @@ pub(super) fn controls_from_ui(
             "a controller whose bindings match a UI control's moves that control over its range (the control's mapping, not the controller's own range)",
         );
     }
-    count
+    out
 }
 
 fn no_target(notes: &mut Notes, b: &Element, label: &str) {
