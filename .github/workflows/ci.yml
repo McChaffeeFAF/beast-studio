@@ -81,6 +81,10 @@ jobs:
         run: |
           cargo test -p ph-cli --test acceptance_m3_cc -- --nocapture
           cargo test -p ph-engine --lib cc_lanes
+      - name: M3b acceptance (criterion 1, MCP only) and the script oracles (criterion 2)
+        run: |
+          cargo test -p ph-control --lib -- script_agent_tests:: controls_agent_tests:: --nocapture
+          cargo test -p ph-engine --lib m3b_
       - name: golden renders, oracle and round trip (criteria 4, 6, 8)
         run: cargo xtask golden
       - run: cargo test --workspace

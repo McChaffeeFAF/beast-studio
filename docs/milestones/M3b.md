@@ -1,6 +1,6 @@
 # Milestone 3b: Scripts, controls and skins
 
-Status: **approved 2026-12-14, not started.** Nothing below is built yet. The plan implements DESIGN.md as decided: §8 (scripting, the KSP compatibility layer, declarative skins), plus the parts of §4, §5 and §9 that they touch. These three items were moved out of M3 into M3b (M3.md, decision 1). The 96% weekly usage stop still applies.
+Status: **built, in review (M3b/T7, 2026-12-15).** T0-T6 are done; the acceptance evidence is at the end ("Acceptance evidence (M3b/T7)"). The tag `v0.4.0-m3b` waits for the owner's OK. Approved 2026-12-14. The plan implements DESIGN.md as decided: §8 (scripting, the KSP compatibility layer, declarative skins), plus the parts of §4, §5 and §9 that they touch. These three items were moved out of M3 into M3b (M3.md, decision 1). The 96% weekly usage stop still applies.
 
 **Standing rules carried over:**
 - At most two local agents at a time.
@@ -154,6 +154,102 @@ M3b is done when all of these hold on `main`, with CI green on Windows, Linux an
 9. **By hand (owner).**
    - Load one of your own Pianobook DecentSampler libraries and use its panel.
    - Optionally, a Kontakt library through your private importer, outside the repository: its script runs, or each unsupported line is reported.
+
+## Acceptance evidence (M3b/T7)
+
+Status per criterion: **met** (by the named tests, which run in CI on Windows, Linux and macOS, and were run on the development machine, Windows 11, Ryzen 7 7800X3D, on branch `m3b/t7-qa`, which holds T2-T6), or **needs the owner** (with what to do). "On `main`, with CI green" still waits for PRs #13 (T5) and #14 (T6) and this branch to merge.
+
+| # | Criterion | Status |
+|---|---|---|
+| 1 | Agent acceptance test (MCP only) | **met** by `controls_agent_tests` and `script_agent_tests` |
+| 2 | Determinism and real-time safety | **met** by the `m3b_*` engine oracles and the no-allocation runs |
+| 3 | Sandbox | **met** by the Luau and KSP sandbox tests |
+| 4 | KSP subset | **met** by the fixtures, the fuzzer and the importer-hook test |
+| 5 | Skins and the script editor | **met** by the offscreen `ph-ui` tests and `skin_agent_tests` |
+| 6 | Native format | **met** by `native_format_tests` |
+| 7 | Performance, 30% with a scripted 64-voice instrument | **met** on this machine; the owner re-runs it on the reference machine |
+| 8 | Coverage and parity | **met** by the coverage guard and the two parity tables |
+| 9 | By hand (owner) | **needs the owner** |
+
+1. **Agent acceptance test.** **Evidence (met):** CI step "M3b acceptance (criterion 1, MCP only) and the script oracles (criterion 2)". Both tests drive a `Studio` only through the agent's MCP tool layer (`Agent`, the same tools `beast-studio-cli mcp --headless` serves, called in process).
+   - **Controls:** `ph-control` `controls_agent_tests::an_agent_reads_sets_and_automates_imported_controls`. It imports a generated DecentSampler preset whose `<ui>` has a volume knob and a tone knob bound to a group effect's cutoff, reads both with `get_state { view: controls }` (value, bindings, not automated), sets the volume to 0.5, and automates the tone over 8 bars with a two-point clip, which the view then reports. It exports, and the export equals the offline oracle sample for sample, with sound in it.
+   - **Luau:** `script_agent_tests::an_agent_scripts_legato_humanize_and_harmony_and_the_export_matches_the_oracle`. It loads the native `LegatoHarmony` example (legato, humanize and a harmony note), reads `sampler.script_log` (running, no errors), breaks one line with `sampler.script_set` and reads the error on that line, changes the line back with an edit, and writes a 16-bar part. The export is 16 bars and equals the offline oracle; the live run is bit-identical with zero script underruns; and `analyze` reads the chord the script adds, bar by bar, where the unscripted render reads only the played notes.
+2. **Determinism and real-time safety.** **Evidence (met):** `ph-engine` `tests::m3b_scripts`, `m3b_luau`, `m3b_ksp` and `m3b_controls`, all with the simulated device at several buffer sizes against the offline render.
+   - **Live equals offline:** `a_scripted_instrument_renders_live_exactly_as_offline`, `a_luau_script_renders_live_exactly_as_offline`, `a_luau_script_loops_and_wraps_identically`, `controller_lanes_reach_the_script_identically_live_and_offline`, `scripted_loops_mutes_and_loop_moves_match_live_and_offline` and `ksp_waits_random_and_overruns_render_live_exactly_as_offline`. These cover script notes, seeded randomness, `wait` timers and loops.
+   - **Overruns and runaways:** `an_overrun_is_dropped_identically_live_and_offline` and `a_luau_budget_overrun_is_dropped_identically_live_and_offline` (dropped the same way live and offline); `a_runaway_allocation_stops_the_script_not_the_playback`.
+   - **The audio thread never waits:** `a_starved_script_never_makes_the_audio_thread_wait`, `a_starved_luau_script_never_makes_the_audio_thread_wait` and `a_starved_link_counts_underruns`.
+   - **No allocation:** every engine pull in these tests runs under `assert_no_alloc`. M3b/T7 added two named runs, `luau_scripts_running_never_allocate_on_the_audio_thread` and `ksp_scripts_running_never_allocate_on_the_audio_thread`. Each has a script with controls, live notes, a control move, a script edit and a stop/play, at buffers 256 on one thread and 64 on four; each asserts zero script underruns.
+   - **Zero underruns:** the oracle tests and the criterion-1 Luau test assert `script_underruns == 0`.
+3. **Sandbox.** **Evidence (met):**
+   - **Luau:** `ph-script` `files_the_os_the_network_and_modules_are_not_there` and `instruments_cannot_reach_each_other`. Each access is a plain error, and the script keeps running.
+   - **KSP:** `ph-script` `tests/ksp_sandbox.rs` (M3b/T7).
+     - `ksp_file_functions_are_logged_with_their_line_and_touch_nothing`: `load_array`, `save_array`, `save_array_str`, `load_midi_file`, `save_midi_file` and `get_folder` are each logged with their line, the script goes on, and a file of the same name is untouched.
+     - `ksp_has_no_way_to_the_os_or_the_network`: an unknown command is a compile error on its line.
+     - `ksp_instruments_cannot_reach_each_other`.
+4. **KSP subset.** **Evidence (met):**
+   - **Fixtures:** `ph-script` `tests/ksp_fixtures.rs` has 31 generated fixtures, each with its expected events, and `parity_rows_match_the_engine`. Through the engine: `ph-engine` `every_ksp_fixture_plays_through_the_engine` and `ksp_fixtures_match_their_model_oracles`.
+   - **Unsupported built-ins are logged:** each is logged as "unsupported: name (line n)". The parity table's 230 "logged" rows are checked by the fixtures, and `ksp_sandbox.rs` checks the file functions.
+   - **Fuzzing:** `ksp_fuzz` runs 400 cases in the normal test run. The CI job `ksp-fuzz` runs 200 000 generated and mutated scripts.
+   - **Through the importer hook:** `ph-cli` `importer_hook::a_kspbox_script_plays_and_matches_its_oracle` (the test importer supplies KSP text, which runs end to end and matches its oracle) and `ksp_text_is_kept_as_a_script_and_protected_scripts_are_a_note`.
+5. **Skins and the script editor.** **Evidence (met):**
+   - **Format:** documented in [`docs/formats/haus-skin.md`](../formats/haus-skin.md).
+   - **Offscreen renders:** `ph-ui` `tests/skins.rs`. `skins_render_to_their_reference_images_in_both_themes` renders a generated skin and a generated DecentSampler `<ui>` on the CPU, offscreen, against reference images in both themes. `an_instrument_without_a_skin_shows_the_generic_panel_and_the_toggle_reaches_it` and `a_missing_image_falls_back_to_the_apps_own_widget` cover the generic panel and the fallback.
+   - **Agents:** `ph-control` `skin_agent_tests::an_agent_reads_sees_and_drives_an_imported_skin` reads every skin control, snapshots the panel and drives the controls.
+   - **Script editor:** `ph-ui` `tests/sampler_script.rs` `the_editor_applies_during_playback_shows_errors_on_their_line_and_undoes`.
+6. **Native format.** **Evidence (met):** `ph-control` `native_format_tests::scripted_controlled_skinned_instruments_reopen_identically_and_version_1_migrates` (M3b/T7).
+   - **Version 2:** an instrument with controls, the `LegatoHarmony` Luau script and a skin, with a knob moved, is saved, reopened and saved again. The model, `instrument.toml`, `ui/skin.toml` and the script file are identical, and the render is bit-identical (and differs from the unscripted render).
+   - **Version 1:** the M3 fixture `ph-formats/tests/fixtures/m3-instrument` opens and renders identically after a version-2 resave.
+   - **Also covered:** `ph-formats` `instrument::tests` (`version_two_round_trips_controls_scripts_and_skins`, `a_skin_saves_to_ui_skin_toml_and_reopens_identically`, `version_one_files_load_unchanged`, `bad_version_two_parts_are_refused`) and `tests/migration.rs`.
+7. **Performance.** **Evidence:** `cargo xtask perf --report`, 48 kHz / 256 frames, median of 5 runs of 2000 blocks per report, measured 2026-12-15 on this development machine with nothing else running or building. Base (`origin/main` 3871b71, which already has the T3 scripted-piano bench) and head (this branch, T2-T7) were run alternately, three times each, 14:40 to 15:05. Every run is listed. All loads are the mean DSP load in percent of the buffer, adjusted for the simulated device's prefetch and script waits unless marked (see M3 criterion 6 for why); the script thread's own load is its busy time divided by the audio time, reported separately.
+
+   | load | base-1 | head-1 | base-2 | head-2 | base-3 | head-3 |
+   |---|---|---|---|---|---|---|
+   | reference, all cores | 8.79 | 8.79 | 8.75 | 8.67 | 8.78 | 8.78 |
+   | + stretched + automation, all cores | 9.29 | 9.29 | 9.24 | 9.25 | 9.28 | 9.29 |
+   | + 64-voice piano, all cores | 12.31 | 12.22 | 12.33 | 12.22 | 12.31 | 12.25 |
+   | + piano with lanes, all cores | 12.56 | 12.50 | 12.54 | 12.47 | 12.53 | 12.48 |
+   | + piano with lanes and Luau, all cores (adj) | 12.72 | 12.64 | 12.71 | 12.67 | 12.76 | 12.67 |
+   |   same, as measured | 19.97 | 20.01 | 20.35 | 20.19 | 20.37 | 20.35 |
+   |   same, worst block (adj) | 25.11 | 27.29 | 24.42 | 26.03 | 26.96 | 23.96 |
+   |   script thread, all cores | 0.22 | 0.22 | 0.21 | 0.22 | 0.22 | 0.22 |
+   | + piano with lanes, one thread | 54.41 | 54.38 | 54.48 | 54.24 | 54.31 | 54.46 |
+   | + piano with lanes and Luau, one thread | 54.56 | 54.78 | 54.53 | 54.30 | 54.34 | 54.49 |
+   |   script thread, one thread | 0.26 | 0.28 | 0.26 | 0.26 | 0.26 | 0.27 |
+
+   **Criterion 7: 12.67% (head, median; 12.64-12.67) against the 30% target**, 20.0-20.4% as measured. The Luau script adds about 0.2 points over the same piano with lanes unscripted (12.48%), and the script thread's own load is **0.22%** of real time on all cores (0.26-0.28% on one thread). Head is within run-to-run noise of base on every load (all differences under 0.1 points, mostly in head's favour), so T5-T7 cost nothing measurable. Worst blocks (24-27%) sit at each bar's 64-note burst, as in M3. `perf/baseline-7800x3d.json` is **not** changed; the reference-machine run and `--update` are the owner's.
+8. **Coverage and parity.** **Evidence (met):**
+   - **Commands:** `ph-control` `coverage::every_m3b_command_is_called_by_a_behaviour_test_and_refuses_unknown_params` covers all eight M3b commands (`sampler.control_add`, `control_set`, `control_bind`, `control_remove`, `script_set`, `script_log`, `script_persist`, `skin_set`). Each is run by a behaviour test and refuses unknown parameters. `every_served_command_passes_the_schema_test` gives every command its schema test.
+   - **[`docs/parity/ksp.md`](../parity/ksp.md):** 390 rows, every column filled. The scope column reads 90 planned, 67 accepted, 5 proposed, 199 unsupported, 3 deprecated alias and 26 no-spec. The results are 148 supported, 12 approximated and 230 logged.
+   - **[`docs/parity/haus-sampler.md`](../parity/haus-sampler.md):** 144 rows, every one with a test. The M3b rows cover controls, CC-triggered regions, `first`/`legato` and `amplitude_onccN`, scripts and panels.
+9. **By hand (owner).** Run [`M3b-owner.md`](../manual-tests/M3b-owner.md):
+   - a Pianobook DecentSampler library: its panel, skinned and generic;
+   - automating a control;
+   - a scripted instrument played live, and its latency readout;
+   - optionally, a Kontakt library through your private importer.
+
+   The checklist says what to expect, for example that non-PNG skin images fall back to the app's own widgets.
+
+### Also checked in M3b/T7
+
+- **Race sweep.** Studio tests read two snapshots that trail a command. They now read them through one shared helper, `ph-control` `src/test_util.rs`:
+  - `wait_for` polls with a single 20 s deadline;
+  - `committed` reads the session's committed project, which is synchronous;
+  - `settled` waits until the engine runs that project and every script instance is made.
+
+  Twelve test modules changed (`catalogue_tests`, `cc_agent_tests`, `controls_agent_tests`, `ksp_ui_agent_tests`, `m2_agent_tests`, `plugin_tests`, `record_tests`, `sampler_agent_tests`, `script_agent_tests`, `skin_agent_tests`, `tests.rs`, `test_util.rs`). Six local copies of a wait loop were removed, and four reads of the bridge's lagging snapshot became `committed` reads. The `plugin_tests` checks for "no instance yet" now wait for the engine to settle first, so they no longer pass before the engine has built anything. `ph-cli`'s async `wait_for` and `ph-ui`'s harness `settle` serve other kinds of test and stay where they are.
+- **A control move straight after a script change (verdict: a bug, fixed).**
+  - **The bug:** when a control move came in while the plan with the new script was still waiting for the audio thread, the engine compiled the move into a fresh plan and dropped the waiting one. The new instance then started with the moved value as its starting value, so KSP `on ui_control` (and Luau `on_control`) never heard the move. Whether the script heard it depended on thread timing.
+  - **The fix:** the engine now carries the values the script was told (`Carried`, from the dropped plan's shadow) into the plan that replaces it, so the move reaches the script as a move (`ph-sampler` `set_script_baseline`).
+  - **The test** has no timing wait: `ph-engine` `a_control_moved_before_the_new_script_runs_still_reaches_on_ui_control` asserts that an edit and a move in the same block give the same messages as an edit and a move 256 frames apart. It fails without the fix. The `ksp_ui_agent_tests` move tests now move at once, with no wait for the plan.
+  - **The contract:** [`script-host.md`](../formats/script-host.md) §2, and a contract-log row in `AGENTS.md`.
+- **Full checks** (clean, own target dir): FULL_CHECKS
+
+### Owner sign-off items
+
+1. **Criterion 9:** the checklist [`M3b-owner.md`](../manual-tests/M3b-owner.md), with your own Pianobook library, MIDI keyboard and audio device; optionally, a Kontakt library through your private importer.
+2. **Criterion 7:** on the reference machine, quiet, run `cargo xtask perf --report`. If the figures hold, `cargo xtask perf --update` records the M3b loads (`piano_luau_*`) in the baseline. That was not run here: `perf/baseline-7800x3d.json` is unchanged.
+3. **Merging:** PRs #13 (T5) and #14 (T6), then this branch, with CI green on all three platforms.
+4. **The tag `v0.4.0-m3b`** needs your OK. The notes are ready in [`docs/releases/v0.4.0-m3b.md`](../releases/v0.4.0-m3b.md), and `CHANGELOG.md` has its `[v0.4.0-m3b]` section. The workspace version is now 0.4.0.
 
 ## Risks
 

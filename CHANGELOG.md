@@ -6,6 +6,121 @@ All notable changes to Beast Studio (formerly Patternhaus). Versions follow the 
 
 Nothing yet.
 
+## [v0.4.0-m3b] - Milestone 3b: scripts, controls and skins
+
+Milestone 3b release, pre-alpha. Beast Sampler instruments can now be **more than zones**: they
+have named controls you can turn, automate and give to an agent, scripts that react to what you
+play, and panels drawn from their own images. A person in the UI, or an agent through MCP alone,
+can use all of it.
+
+This release builds on `v0.3.0-m3`.
+
+### Added
+
+- **Instrument controls.** An instrument has named knobs, sliders, menus, buttons and switches,
+  each with a range, a default, a unit or labels, and bindings to what it moves: a group's or a
+  zone's volume, pan and tuning, envelope stages, the filter, LFO rate and depth, and group
+  effect parameters, with a linear, exponential or drawn curve. Controls are parameters like
+  any other: automate them with a clip, draw them on a controller lane, or let a MIDI CC move
+  them. They are shown on the sampler window's **Instrument** tab (the generic panel), and a
+  right-click on one offers an automation clip and its controller lane.
+  - DecentSampler `<ui>` knobs, sliders, menus and buttons become controls bound to what the
+    library binds, and its `<midi>` CC bindings become the controls' learned CCs.
+- **Scripts in Luau.** An instrument can carry a script (in its `scripts/` folder) that reacts to
+  notes, releases, controllers, control moves and timers: it can play and release notes, ignore
+  them, change their tune, volume and pan, set group and zone parameters (volume, pan, tune,
+  filter, attack, release) and move controls. Legato, humanize, strum, chords, round robins and
+  articulation logic are all a few lines; four example scripts come with the sampler
+  (legato with glide, humanize, strum, and a legato line with a harmony note). The API is
+  [`docs/formats/luau-api.md`](../formats/luau-api.md).
+  - **Deterministic:** a script runs in sample time, ahead of the audio for notes from the song,
+    so playback, an export and an agent's render are bit-identical, seeded randomness and
+    timers included.
+  - **Safe:** a script runs on its own thread and the audio never waits for it. It is sandboxed
+    (no files, OS, network, modules or other instruments), and a runaway loop or an allocation
+    over its memory cap is stopped and reported while playback continues.
+  - **Live:** a scripted instrument played from a keyboard adds one audio buffer of latency
+    (about 5 ms at 256 samples, 2.7 ms at 128, at 48 kHz), shown next to the instrument
+    ("+5.3 ms live, scripted"). Notes from the song and unscripted instruments add none.
+- **The script editor.** The sampler window's **Script** tab has an editor with Luau and KSP
+  highlighting, errors marked on their line, the script's log, and **Apply** (Ctrl+Enter)
+  without stopping playback. One apply is one undo step and shows in History, like an agent's
+  change. Unapplied edits are kept per instrument while the window is open.
+- **A KSP compatibility layer.** A clean-room interpreter, written from NI's public KSP
+  reference manual, runs a named subset of KSP: the main callbacks (`on init`, `on note`,
+  `on release`, `on controller`, `on ui_control`, `on persistence_changed`), variables and
+  arrays, `if`/`select`/`while`, functions, integer and real maths, `wait`, the event commands,
+  group selection, `ui_knob`/`ui_slider`/`ui_menu`/`ui_button`/`ui_switch`/`ui_label` widgets,
+  persistent values and the core engine parameters. Every row of the manual is listed in
+  [`docs/parity/ksp.md`](../parity/ksp.md) (390 rows: 148 supported, 12 approximated, the rest
+  logged). Anything outside the subset is **logged with its line**, never silently ignored.
+  - KSP text reaches the layer through the importer hook, so an importer built outside this
+    project supplies it and gets the layer for free. A protected or encrypted script is
+    reported plainly and never unlocked.
+  - A KSP script's widgets become the instrument's controls; widgets it positions get a
+    generated panel; what it makes persistent is written when you save.
+- **Skins.** An instrument's panel can be drawn from a layout file (`ui/skin.toml`,
+  [`docs/formats/haus-skin.md`](../formats/haus-skin.md)) with its own images: backgrounds,
+  knob and slider image strips, image buttons, labels, menus and a keyboard coloured by
+  keyswitch and range. DecentSampler `<ui>` panels are drawn from their own images. **Show
+  generic panel** always gets you the app's own controls, and an instrument without a skin
+  keeps the generic panel.
+- **Library features that now play:** CC-triggered regions (SFZ `on_loccN`/`on_hiccN`,
+  DecentSampler `onLoCCN`/`onHiCCN`), the `first` and `legato` triggers, and SFZ
+  `amplitude_onccN`.
+- **Agents** can do all of it: `sampler.control_add`, `control_set`, `control_bind` and
+  `control_remove`; `sampler.script_set` (write or replace a script, one undo step; the script
+  restarts and playback keeps going), `sampler.script_log` (the log and each error with its
+  line) and `sampler.script_persist`; `sampler.skin_set`; `get_state { view: controls }` (every
+  control, its value, automation, lanes and where it sits on the skin); and `snapshot` of kind
+  `skin` (the panel as an image).
+
+### Changed
+
+- **Version 0.4.0.** The crates and the app report 0.4.0.
+- **Instrument files are version 2** (`instrument.toml`: controls, a script, a skin). Version 1
+  files from M3 open unchanged, but **an M3 build cannot open an instrument saved by this
+  release** ("update Beast Studio"). Project files are still format 3.
+- A control moved straight after a script change still reaches the script (KSP
+  `on ui_control`, Luau `on_control`); before, a move that came in while the new script was
+  starting could be folded into its restart.
+- Saving a project writes what a running KSP script made persistent into the saved files,
+  without adding an undo step.
+
+### Quality
+
+- The agent acceptance tests, through MCP tools only: an agent loads a generated DecentSampler
+  instrument whose panel has knobs, reads, sets and automates them over 8 bars; and loads a
+  native instrument whose Luau script does legato, humanize and a harmony note, changes one line,
+  reads the log and writes a 16-bar part. Both exports match the offline oracle bit for bit, and
+  `analyze` hears the harmony the script adds.
+- Scripted instruments play live bit-identically to the offline render (script notes, seeded
+  randomness, timers and a budget overrun included), with no allocation on the audio thread and
+  zero script underruns, for Luau and KSP.
+- Every supported KSP row has a generated fixture with a reference; the interpreter is fuzzed
+  in CI (200 000 generated and mutated scripts).
+- Skins render offscreen to reference images in two themes; the script editor is tested
+  offscreen (edit during playback, an error on its line, undo).
+- 12.7% mean DSP load for the M3 reference project plus the 64-voice streamed piano with controller lanes running a realistic Luau script (48 kHz, 256 frames, all cores, Ryzen 7 7800X3D; 20.2% before taking the test device's waits off), against the 30% target; the script adds about 0.2 points, and the script thread itself is busy 0.22% of real time.
+
+### Known limitations
+
+- **KSP is a subset.** Multi scripts, `on pgs_changed`, the `ui_table`/`ui_xy`/`ui_waveform`
+  family, file functions (`load_array`, `save_array` and the like) and engine parameters with
+  no Beast Sampler equivalent are logged and skipped. How much of a real Kontakt library runs
+  can only be measured with a private importer, on your own machine.
+- Luau scripts have no persistent values (KSP's do).
+- Skins: text uses the app's font, images are stretched to their boxes, and non-PNG images
+  are not drawn (the app's own widget is shown instead). Some DecentSampler elements
+  (`rectangle`, `line`, `xyPad`, `oscilloscope`, `drawbars`, cover art) are not drawn; each
+  one is listed in the import report.
+- A scripted instrument played live is one audio buffer late (above); its live output matches
+  the offline render for a given buffer size, not across buffer sizes.
+- A hosted plugin's extra output ports are not routed to the mixer yet; only its main output is.
+- Encrypted or licence-locked libraries are refused with a plain message, never opened.
+- The macOS and Linux builds come from CI; the QA pass on this release ran on Windows.
+- The macOS binaries are not signed.
+
 ## [v0.3.0-m3] - Milestone 3: Beast Sampler
 
 Third milestone release, pre-alpha. This is the release where Patternhaus becomes **Beast Studio**,
