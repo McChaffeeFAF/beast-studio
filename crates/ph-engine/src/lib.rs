@@ -668,6 +668,39 @@ impl Engine {
     }
 
     /// Frames live input to a scripted instrument is heard late (one block, M3b).
+    /// Waits, for at most `limit`, until the engine runs `project` (the bridge from the
+    /// session hands changes over on its own thread, so a query right after an edit can
+    /// arrive first) and the script thread has made every script instance in it. Returns
+    /// whether both happened in time. For queries about script instances
+    /// (`sampler.script_log`), so an agent that sets a script and reads its log at once sees
+    /// the new instance and not an empty or not-yet-started one (M3b/T3).
+    pub fn settle_scripts(&self, project: &Project, limit: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + limit;
+        loop {
+            let ready = {
+                let g = self.lock();
+                *g.project == *project
+                    && g.ctl
+                        .audio
+                        .script
+                        .logs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .values()
+                        .filter(|l| Arc::strong_count(l) > 1)
+                        .all(|l| l.made())
+            };
+            if ready {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            // the script thread makes instances within one of its 5 ms rounds
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     pub fn script_latency_frames(&self) -> u32 {
         let g = self.lock();
         ph_sampler::script::live_latency_frames(true, g.ctl.settings.max_frames as u32)

@@ -80,6 +80,9 @@ pub struct ScriptLog {
     /// The script runs (false before it is made, when it could not be made, or after its
     /// memory cap stopped it).
     running: AtomicBool,
+    /// The script thread has tried to make the script (whether or not it could): until then
+    /// `running` is false only because the instance is new.
+    made: AtomicBool,
 }
 
 #[derive(Default)]
@@ -116,6 +119,12 @@ impl ScriptLog {
     /// True while the script runs.
     pub fn running(&self) -> bool {
         self.running.load(Relaxed)
+    }
+
+    /// True once the script thread has tried to make the script (it then runs, or the log
+    /// says why it could not).
+    pub fn made(&self) -> bool {
+        self.made.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn clear(&self) {
@@ -169,6 +178,9 @@ impl Worker {
         };
         self.log.push(host.take_log());
         self.log.running.store(host.running(), Relaxed);
+        self.log
+            .made
+            .store(true, std::sync::atomic::Ordering::Release);
         self.covered.store(host.covered(), Release);
         Some(host)
     }

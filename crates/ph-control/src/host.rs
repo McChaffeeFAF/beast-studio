@@ -180,6 +180,10 @@ impl Host for EngineHost {
         instrument: ph_core::InstrumentId,
     ) -> CmdResult<ScriptStatus> {
         let e = &self.engine;
+        // the change that set the script may still be on its way to the engine (the bridge
+        // thread), and the script thread makes a new instance a moment later: wait for both,
+        // bounded (a project the engine rejected never arrives)
+        e.settle_scripts(project, std::time::Duration::from_secs(2));
         let underruns = e.stats().script_underruns;
         let latency = e.script_latency_frames();
         let playing: Vec<ph_core::ChannelId> =
