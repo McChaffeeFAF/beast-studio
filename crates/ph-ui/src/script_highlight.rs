@@ -343,9 +343,8 @@ fn luau(text: &str) -> Vec<Span> {
                 while j < b.len() {
                     let d = b[j];
                     let exp_sign = matches!(d, b'+' | b'-') && matches!(b[j - 1], b'e' | b'E');
-                    if d.is_ascii_digit() || d == b'_' || d == b'.' || matches!(d, b'e' | b'E') {
-                        j += 1;
-                    } else if exp_sign {
+                    let part = d.is_ascii_digit() || matches!(d, b'_' | b'.' | b'e' | b'E');
+                    if part || exp_sign {
                         j += 1;
                     } else {
                         break;
