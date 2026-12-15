@@ -309,6 +309,8 @@ impl ScriptThread {
             let shared = self.shared.clone();
             let handle = std::thread::Builder::new()
                 .name("beast-script".into())
+                // KSP checks and evaluates expression trees recursively (height capped)
+                .stack_size(8 << 20)
                 .spawn(move || run(shared))
                 .expect("spawn the script thread");
             let _ = self.shared.thread.set(handle.thread().clone());

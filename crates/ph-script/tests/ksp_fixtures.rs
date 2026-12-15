@@ -11,6 +11,8 @@ use ph_script::*;
 use std::collections::HashMap;
 
 const SR: f64 = 48_000.0;
+/// The 23 fixtures of M3b/T1b and the ones T5 added (24 on).
+const FIXTURES: u32 = 26;
 
 fn fixture(n: u32) -> (String, String) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ksp");
@@ -358,7 +360,7 @@ fn check(n: u32, actions: &[&str], log: &[&str]) {
 /// Every fixture gives the same actions however the input is cut into blocks.
 #[test]
 fn every_fixture_plays_the_same_at_every_block_size() {
-    for n in 1..=23 {
+    for n in 1..=FIXTURES {
         let (name, src) = fixture(n);
         let info = instrument(n);
         let ev = input(&src, &info);
@@ -777,4 +779,146 @@ fn f23_unsupported_engine_par() {
             "@0 warn L9 unsupported: $ENGINE_PAR_SEND_EFFECT_TYPE (line 9)",
         ],
     );
+}
+
+#[test]
+fn f24_random_wait() {
+    let (name, p) = play(24);
+    let a = trace(&p.actions);
+    // the note itself, then three seeded notes 100 ms apart, each 50 ms long
+    assert_eq!(a.len(), 8, "{name}: {a:#?}");
+    assert_eq!(a[0], "@0 on 60 v100 n1");
+    let mut keys = Vec::new();
+    for (k, t) in [(1usize, 0u32), (3, 100), (5, 200)] {
+        let ScriptAction::NoteOn { key, velocity, .. } = p.actions[k].item else {
+            panic!("{a:#?}")
+        };
+        assert_eq!(ms(p.actions[k].time), t.to_string());
+        assert!((60..=72).contains(&key), "{key}");
+        assert_eq!((velocity * 127.0).round(), 90.0);
+        assert!(
+            matches!(p.actions[k + 1].item, ScriptAction::NoteOff { key: k2, .. } if k2 == key)
+        );
+        assert_eq!(ms(p.actions[k + 1].time), (t + 50).to_string());
+        keys.push(key);
+    }
+    // a different seed picks other notes; the same seed the same ones
+    let (_, again) = play(24);
+    assert_eq!(again.actions, p.actions);
+    let (_, src) = fixture(24);
+    let info = instrument(24);
+    let ev = input(&src, &info);
+    let other = {
+        let engine = Box::new(KspEngine::new(&src).unwrap());
+        let mut c = cfg();
+        c.seed = script_seed(8);
+        let mut h = ScriptHost::with_instrument(engine, c, Some(&info));
+        let mut out = Vec::new();
+        for e in &ev {
+            h.input(Input::Event(*e), &mut out);
+        }
+        h.input(Input::Horizon(96_000), &mut out);
+        out
+    };
+    assert_ne!(other, p.actions, "the seed decides: {keys:?}");
+}
+
+#[test]
+fn f25_overrun() {
+    let (name, src) = fixture(25);
+    let info = instrument(25);
+    let ev = input(&src, &info);
+    let p = play_with(
+        &src,
+        &info,
+        &ev,
+        256,
+        Budget {
+            interrupts: 10_000,
+            ..Budget::default()
+        },
+    );
+    assert_eq!(
+        trace(&p.actions),
+        ["@0 on 60 v100 n1", "@200 off 60 n1"],
+        "{name}"
+    );
+    assert_eq!(
+        log_lines(&p.log),
+        [
+            "@0 error the note callback ran past its budget of 10000 interrupt points and was stopped; what it did is dropped",
+            "@300 info L13 still here",
+        ]
+    );
+    assert_eq!(p.host.overruns(), 1);
+    assert!(p.host.running());
+}
+
+#[test]
+fn f26_sustain_pedal() {
+    check(26, &["@10 on 60 v100 n1", "@300 off 60 n1"], &[]);
+}
+
+/// A script that does not compile: one error with its line, the script stops, and notes
+/// play unscripted.
+#[test]
+fn a_compile_error_has_its_line_and_the_instrument_plays_unscripted() {
+    let src = "on init\n    declare $x\nend on\non note\n    $x := 1.5\nend on\n";
+    let engine = ksp::create(src).unwrap();
+    let mut h = ScriptHost::with_instrument(engine, cfg(), Some(&instrument(0)));
+    let mut out = Vec::new();
+    let ev = Stamped {
+        time: 0,
+        item: ScriptEvent::NoteOn {
+            id: 1,
+            key: 60,
+            velocity: 0.5,
+            pan: 0.0,
+            tune: 0.0,
+        },
+    };
+    h.input(Input::Event(ev), &mut out);
+    h.input(Input::Horizon(1000), &mut out);
+    let log = h.take_log();
+    let err = log.iter().find(|l| l.level == LogLevel::Error).unwrap();
+    assert_eq!(err.line, Some(5), "{log:#?}");
+    assert!(
+        err.message.contains("does not compile") && err.message.contains("(line 5)"),
+        "{}",
+        err.message
+    );
+    assert!(!h.running());
+    assert_eq!(trace(&out), ["@0 on 60 v64 n1"]);
+}
+
+/// An `on init` that fails never writes the defaults over the saved values.
+#[test]
+fn a_failed_init_writes_nothing_back() {
+    let src = "on init\n    declare $keep\n    make_persistent($keep)\n    $keep := 5\n    while (1 = 1)\n    end while\nend on\n";
+    let mut info = instrument(0);
+    info.persistent = vec![("keep".into(), PersistentValue::Int(42))];
+    let engine = Box::new(KspEngine::new(src).unwrap());
+    let mut c = cfg();
+    c.budget.interrupts = 1000;
+    let mut h = ScriptHost::with_instrument(engine, c, Some(&info));
+    let mut out = Vec::new();
+    h.input(Input::Horizon(1000), &mut out);
+    assert_eq!(h.take_persistent(), None);
+}
+
+/// Long operator chains are refused with their line, not a stack overflow.
+#[test]
+fn a_very_long_expression_is_a_compile_error() {
+    let chain = vec!["1"; 5000].join(" + ");
+    let src = format!("on init\n    declare $x\n    $x := {chain}\nend on\n");
+    let e = KspEngine::new(&src).err().unwrap();
+    assert_eq!(e.line, 3);
+    assert!(
+        e.message.contains("more than 400 operators"),
+        "{}",
+        e.message
+    );
+    let nested = format!("{}1{}", "(".repeat(5000), ")".repeat(5000));
+    let src = format!("on init\n    declare $x\n    $x := {nested}\nend on\n");
+    assert_eq!(KspEngine::new(&src).err().unwrap().line, 3);
 }

@@ -146,6 +146,8 @@ pub struct KspEngine {
     carried: Option<(Vec<(String, PersistentValue)>, HashMap<u32, f32>)>,
     stopped: Option<String>,
     reported: bool,
+    /// The script did not compile: init fails with this (and its line).
+    broken: Option<CompileError>,
 }
 
 impl KspEngine {
@@ -160,7 +162,23 @@ impl KspEngine {
             carried: None,
             stopped: None,
             reported: false,
+            broken: None,
         })
+    }
+
+    /// An engine for a script that does not compile: its init fails with the error and its
+    /// line, so the script log shows the line, and the instrument plays unscripted.
+    pub fn broken(error: CompileError) -> KspEngine {
+        KspEngine {
+            prog: Rc::new(compile::Program::default()),
+            info: Rc::new(InstrumentInfo::default()),
+            vm: None,
+            budget: Budget::default(),
+            carried: None,
+            stopped: None,
+            reported: true,
+            broken: Some(error),
+        }
     }
 
     /// The widgets declared (after init has run).
@@ -219,6 +237,16 @@ impl ScriptEngine for KspEngine {
     }
 
     fn init(&mut self, ctx: &mut Ctx<'_>) -> Result<(), ScriptError> {
+        if let Some(e) = &self.broken {
+            self.stopped = Some("it does not compile".into());
+            return Err(ScriptError::new(
+                Some(e.line),
+                format!(
+                    "the KSP script does not compile: {} (line {})",
+                    e.message, e.line
+                ),
+            ));
+        }
         self.report(ctx);
         let carried = self.carried.is_some();
         let (saved, controls) = match self.carried.take() {
@@ -268,7 +296,9 @@ impl ScriptEngine for KspEngine {
     /// A transport reset makes the instance new: variables return to their declarations,
     /// waiting callbacks are dropped; persistent variables and control values carry over.
     fn reset(&mut self) {
-        if let Some(vm) = self.vm.take() {
+        if let Some(vm) = self.vm.take()
+            && vm.restored()
+        {
             self.carried = Some((vm.persistent_values(), vm.controls.clone()));
         }
     }
@@ -300,7 +330,7 @@ impl ScriptEngine for KspEngine {
 
 /// The engine for `create_engine("ksp", …)`: a compile error is the reason, with its line.
 pub fn create(source: &str) -> Result<Box<dyn ScriptEngine>, String> {
-    KspEngine::new(source)
-        .map(|e| Box::new(e) as Box<dyn ScriptEngine>)
-        .map_err(|e| format!("the KSP script does not compile: {e}"))
+    Ok(Box::new(
+        KspEngine::new(source).unwrap_or_else(KspEngine::broken),
+    ))
 }

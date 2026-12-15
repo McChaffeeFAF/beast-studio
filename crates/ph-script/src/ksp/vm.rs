@@ -26,6 +26,9 @@ pub const MAX_STRING: usize = 320;
 pub const MAX_EVENTS: usize = 4096;
 /// Most callbacks parked in `wait()` at once.
 pub const MAX_PARKED: usize = 4096;
+/// Most values (variables and array cells) that may be persistent: each write-back copies
+/// them all.
+pub const MAX_PERSISTENT_CELLS: usize = 1 << 16;
 /// Deepest chain of `call`s.
 const MAX_CALL_DEPTH: usize = 64;
 /// Most items one menu holds.
@@ -114,6 +117,7 @@ struct Ev {
     key: u8,
     orig_key: u8,
     vel: u8,
+    orig_vel: u8,
     rel_vel: u8,
     tune: i32,
     vol: i32,
@@ -128,6 +132,10 @@ struct Ev {
     /// Released by `note_off()` (its `on release` already ran).
     script_released: bool,
     ignored: bool,
+    /// Its release was ignored in `on release` (the note sounds on, ksp.md §2.2).
+    release_ignored: bool,
+    /// Its key-up arrived.
+    key_released: bool,
     runs: u32,
     start: SampleTime,
     orig_tune: f32,
@@ -214,6 +222,8 @@ pub struct Vm {
     releases: Vec<i32>,
     /// The control values were carried over a transport reset (they win over on init).
     pub carried_controls: bool,
+    /// The saved values were restored (only then is anything written back).
+    restored: bool,
 }
 
 fn us_to_frames(us: i64, sr: f64) -> u64 {
@@ -298,6 +308,7 @@ impl Vm {
             stopped: None,
             releases: Vec::new(),
             carried_controls: false,
+            restored: false,
         })
     }
 
@@ -450,9 +461,16 @@ impl Vm {
         self.in_init = true;
         let r = self.run_cb(Cb::Init, None, ctx);
         self.in_init = false;
-        r?;
+        if let Err(e) = r {
+            // nothing is written back: the saved values were never restored
+            self.persistent_dirty = false;
+            self.restored = false;
+            return Err(e);
+        }
         self.restore_all(ctx);
+        self.restored = true;
         self.bind_controls(ctx);
+        // the snapshot after a load is what was saved (write-back compares before patching)
         self.persistent_dirty = true;
         self.run_cb(Cb::PersistenceChanged, None, ctx)?;
         self.mem_check()
@@ -629,6 +647,8 @@ impl Vm {
     }
 
     pub fn on_event(&mut self, event: &ScriptEvent, ctx: &mut Ctx<'_>) -> Result<(), ScriptError> {
+        let mark = self.next_ev;
+        let controls = self.controls.clone();
         let r = self.on_event_inner(event, ctx);
         // `note_off()` of incoming notes: their `on release` runs now, in this budget
         let mut r2 = Ok(());
@@ -636,13 +656,63 @@ impl Vm {
             let e = self.releases.remove(0);
             if self.events.contains_key(&e) {
                 r2 = self.run_cb(Cb::Release, Some(e), ctx);
+                // its key-up already passed (an ignored release): the note is over now
+                if self.events.get(&e).is_some_and(|x| x.key_released) {
+                    self.release_event(e);
+                }
             }
         }
         self.releases.clear();
+        if r.is_err() || r2.is_err() {
+            self.roll_back(event, mark, controls);
+        }
         self.gc(ctx.now());
         r?;
         r2?;
         self.mem_check()
+    }
+
+    /// The host dropped what a failed callback did (its notes, changes and control moves):
+    /// the event table and the controls follow. Variables keep what the callback wrote
+    /// before it stopped (ksp.md Part 7).
+    fn roll_back(&mut self, event: &ScriptEvent, mark: i32, controls: HashMap<u32, f32>) {
+        let born: Vec<i32> = self
+            .events
+            .iter()
+            .filter(|(k, e)| {
+                let new = if self.next_ev >= mark {
+                    **k >= mark && **k < self.next_ev
+                } else {
+                    **k >= mark || **k < self.next_ev
+                };
+                e.generated && new
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for k in born {
+            if let Some(e) = self.events.remove(&k) {
+                self.by_note.remove(&e.note);
+            }
+        }
+        self.controls = controls;
+        if let ScriptEvent::NoteOn { id, .. } = *event
+            && let Some(&k) = self.by_note.get(&id)
+            && let Some(e) = self.events.get_mut(&k)
+        {
+            // it plays unscripted
+            e.key = e.orig_key;
+            e.vel = e.orig_vel;
+            e.groups = ALL_GROUPS;
+            e.ignored = false;
+            e.tune = 0;
+            e.vol = 0;
+            e.pan = 0;
+            e.vol_zone = true;
+            e.pan_zone = true;
+            e.marks = 0;
+            e.pars = [0; 4];
+            e.poly.iter_mut().for_each(|p| *p = 0);
+        }
     }
 
     fn on_event_inner(
@@ -675,6 +745,7 @@ impl Vm {
                 };
                 let skip = match self.events.get_mut(&e) {
                     Some(ev) => {
+                        ev.key_released = true;
                         ev.rel_vel = (velocity * 127.0).round().clamp(0.0, 127.0) as u8;
                         ev.script_released
                     }
@@ -685,6 +756,13 @@ impl Vm {
                 } else {
                     self.run_cb(Cb::Release, Some(e), ctx)
                 };
+                // an ignored release: the note sounds on until a note_off()
+                if let Some(ev) = self.events.get_mut(&e)
+                    && ev.release_ignored
+                {
+                    ev.release_ignored = false;
+                    return r;
+                }
                 self.release_event(e);
                 if let Some(k) = self.events.get(&e).map(|v| v.orig_key) {
                     self.key_start[k as usize & 127] = None;
@@ -790,6 +868,7 @@ impl Vm {
                 key,
                 orig_key: key,
                 vel,
+                orig_vel: vel,
                 rel_vel: 0,
                 tune: 0,
                 vol: 0,
@@ -803,6 +882,8 @@ impl Vm {
                 released: false,
                 script_released: false,
                 ignored: false,
+                release_ignored: false,
+                key_released: false,
                 runs: 0,
                 start: now,
                 orig_tune: 0.0,
@@ -843,6 +924,11 @@ impl Vm {
         }
     }
 
+    /// On init finished and the saved values were restored.
+    pub fn restored(&self) -> bool {
+        self.restored
+    }
+
     pub fn reset_parked(&mut self) {
         self.parked.clear();
     }
@@ -851,11 +937,18 @@ impl Vm {
 
     /// The persistent values when they changed since the last call.
     pub fn take_persistent(&mut self) -> Option<Vec<(String, PersistentValue)>> {
-        if !self.persistent_dirty {
+        if !self.persistent_dirty || !self.restored {
             return None;
         }
         self.persistent_dirty = false;
         Some(self.persistent_values())
+    }
+
+    fn persistent_cells(&self) -> usize {
+        self.persistent
+            .iter()
+            .map(|&d| self.prog.decls[d].len.unwrap_or(1))
+            .sum()
     }
 
     pub fn persistent_values(&self) -> Vec<(String, PersistentValue)> {
@@ -1063,6 +1156,9 @@ impl Vm {
                 self.assign(&lv, v, run, ctx, line)?;
             }
             Some(n) => {
+                // filling is work too: one point per 16 cells
+                ctx.charge(n as u64 / 16)
+                    .map_err(|_| ScriptError::overrun())?;
                 // a shorter list fills the rest with its last value (ksp.md §1.2)
                 let last = vs.last().cloned().unwrap_or(V::I(0));
                 for i in 0..n {
@@ -1855,6 +1951,16 @@ impl Vm {
                     );
                 } else if f == Fn::ReadPersistentVar {
                     self.restore(d, ctx);
+                } else if !self.persistent.contains(&d)
+                    && self.persistent_cells() + self.prog.decls[d].len.unwrap_or(1)
+                        > MAX_PERSISTENT_CELLS
+                {
+                    self.error(
+                        ctx,
+                        line,
+                        "persist",
+                        format!("at most {MAX_PERSISTENT_CELLS} values can be persistent; this variable is not saved"),
+                    );
                 } else if !self.persistent.contains(&d) {
                     self.persistent.push(d);
                     self.persistent.sort_unstable();
@@ -1973,7 +2079,11 @@ impl Vm {
             if ctx.event_id() == Some(e.note) && run.ev == Some(k) {
                 ctx.ignore_event();
                 if let Some(e) = self.events.get_mut(&k) {
-                    e.ignored = true;
+                    if run.cb == Cb::Release {
+                        e.release_ignored = true;
+                    } else {
+                        e.ignored = true;
+                    }
                 }
             } else {
                 self.warn(

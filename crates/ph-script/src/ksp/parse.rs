@@ -6,6 +6,9 @@ use super::lex::{Tok, Token};
 /// Deepest nesting of expressions and blocks the parser accepts (a fuzzed script cannot
 /// overflow the stack).
 pub const MAX_DEPTH: usize = 200;
+/// Most operators in one expression (the checker and the interpreter walk expression trees
+/// recursively, so their size is capped; ksp.md Part 7).
+pub const MAX_OPERATORS: usize = 400;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BinOp {
@@ -163,6 +166,7 @@ pub fn parse(tokens: &[Token]) -> Result<Vec<Item>, CompileError> {
         t: tokens,
         i: 0,
         depth: 0,
+        ops: 0,
     };
     p.program()
 }
@@ -171,6 +175,8 @@ struct Parser<'a> {
     t: &'a [Token],
     i: usize,
     depth: usize,
+    /// Operators in the expression being read.
+    ops: usize,
 }
 
 fn is_kw(t: &Tok, kw: &str) -> bool {
@@ -553,10 +559,24 @@ impl Parser<'_> {
     }
 
     pub fn expr(&mut self) -> Result<Expr, CompileError> {
+        if self.depth == 0 {
+            self.ops = 0;
+        }
         self.deeper()?;
         let e = self.binary(0);
         self.depth -= 1;
         e
+    }
+
+    /// Counts one operator of the expression being read.
+    fn operator(&mut self) -> Result<(), CompileError> {
+        self.ops += 1;
+        if self.ops > MAX_OPERATORS {
+            return self.err(format!(
+                "this expression has more than {MAX_OPERATORS} operators; split it over several lines"
+            ));
+        }
+        Ok(())
     }
 
     /// Precedence levels, loosest first (ksp.md §1.3, Beast decision).
@@ -590,6 +610,7 @@ impl Parser<'_> {
             if is_kw(self.peek(), "not") {
                 let line = self.line();
                 self.next();
+                self.operator()?;
                 self.deeper()?;
                 let e = self.binary(3)?;
                 self.depth -= 1;
@@ -604,6 +625,7 @@ impl Parser<'_> {
         while let Some(op) = Self::level_op(level, self.peek()) {
             let line = self.line();
             self.next();
+            self.operator()?;
             let right = self.binary(level + 1)?;
             left = Expr::Bin(op, Box::new(left), Box::new(right), line);
         }
@@ -615,17 +637,25 @@ impl Parser<'_> {
         match self.peek() {
             Tok::Minus => {
                 self.next();
+                // the one literal that exists only negated
+                if *self.peek() == Tok::Int(2_147_483_648) {
+                    self.next();
+                    return Ok(Expr::Int(-2_147_483_648, line));
+                }
+                self.operator()?;
                 self.deeper()?;
                 let e = self.unary()?;
                 self.depth -= 1;
                 Ok(match e {
-                    Expr::Int(v, l) => Expr::Int(-v, l),
+                    // -(-2147483648) wraps at run time, like every 32-bit overflow
+                    Expr::Int(v, l) if -v <= i32::MAX as i64 => Expr::Int(-v, l),
                     Expr::Real(v, l) => Expr::Real(-v, l),
                     e => Expr::Unary(UnOp::Neg, Box::new(e), line),
                 })
             }
             Tok::BitNot => {
                 self.next();
+                self.operator()?;
                 self.deeper()?;
                 let e = self.unary()?;
                 self.depth -= 1;

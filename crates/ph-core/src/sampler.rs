@@ -1238,7 +1238,7 @@ pub fn ksp_script_from_extra(inst: &mut HausInstrument) -> bool {
         inst.import_notes.push(ImportNote {
             kind: ImportNoteKind::Kept,
             what: KSP_SCRIPT_KEY.into(),
-            detail: "KSP script kept as the instrument's script (scripts/main.ksp); it runs once the KSP layer lands (M3b/T5)".into(),
+            detail: "KSP script kept as the instrument's script (scripts/main.ksp); it runs in Beast's KSP layer, which logs and skips what it does not support".into(),
             count: 1,
         });
         inst.script = Some(InstrumentScript::new(ScriptLanguage::Ksp, &text));

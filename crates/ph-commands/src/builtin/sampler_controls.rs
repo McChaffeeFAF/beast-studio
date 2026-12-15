@@ -1,7 +1,7 @@
 //! `sampler.control_*` and `sampler.script_*` (M3b/T0): instrument controls and the
 //! instrument script. Controls and the script are project objects
 //! (`instrument/<i>/control/<c>`, `instrument/<i>/script`), so every edit here is an
-//! ordinary undoable, author-attributed patch set. Luau scripts run since M3b/T3; KSP runs from
+//! ordinary undoable, author-attributed patch set. Luau scripts run since M3b/T3; KSP since
 //! M3b/T5. `sampler.script_set` stores them and `sampler.script_log` reads what
 //! the engine's script host logged. See `docs/formats/script-host.md`.
 
@@ -213,7 +213,7 @@ struct ControlBind {
     /// volume, pan, tune and fine; instrument targets other than those apply to every
     /// group. Envelope stages apply to the next notes; the rest follow sounding notes.
     /// Script-variable bindings have no effect yet (a Luau script hears controls through
-    /// on_control; KSP variables are M3b/T5).
+    /// on_control; a KSP widget variable is bound to the control of its name).
     #[serde(default)]
     add: Vec<ControlBinding>,
 }
@@ -299,7 +299,9 @@ struct ScriptSet {
 fn runs_from(l: ScriptLanguage) -> &'static str {
     match l {
         ScriptLanguage::Luau => "Luau scripts run from M3b/T3",
-        ScriptLanguage::Ksp => "KSP scripts run from M3b/T5",
+        ScriptLanguage::Ksp => {
+            "KSP scripts run since M3b/T5 (unsupported names are logged and skipped)"
+        }
     }
 }
 
