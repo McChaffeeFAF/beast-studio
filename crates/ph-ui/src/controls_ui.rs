@@ -92,6 +92,11 @@ pub fn panel(ui: &mut Ui, core: &mut AppCore, inst: &HausInstrument, ch: Channel
     for r in reqs {
         core.send(r);
     }
+    take_lane_request(ui, core);
+}
+
+/// Opens the controller lane a control's right-click menu asked for this frame, if any.
+pub(crate) fn take_lane_request(ui: &Ui, core: &mut AppCore) {
     let lane = ui.ctx().data_mut(|d| {
         let r = d.get_temp::<LaneRequest>(lane_key());
         d.remove::<LaneRequest>(lane_key());
@@ -120,7 +125,7 @@ fn show_lane(core: &mut AppCore, ch: ChannelId, cc: u8) {
 }
 
 /// The lane entry of a control's right-click menu.
-fn lane_entry(ui: &mut Ui, ch: ChannelId, cc: Option<u8>) {
+pub(crate) fn lane_entry(ui: &mut Ui, ch: ChannelId, cc: Option<u8>) {
     match cc {
         Some(n) => {
             let label = format!("Show CC {n} lane");
@@ -140,13 +145,13 @@ fn lane_entry(ui: &mut Ui, ch: ChannelId, cc: Option<u8>) {
 }
 
 /// The value to show: the automated one while a clip drives the control and the song plays.
-fn shown(ui: &Ui, t: &ParamPath, value: f64) -> (f64, bool) {
+pub(crate) fn shown(ui: &Ui, t: &ParamPath, value: f64) -> (f64, bool) {
     let st = crate::automation::knob_state(ui.ctx(), t);
     (st.value.unwrap_or(value), st.automated)
 }
 
 /// The right-click menu of a menu, switch or button: lane, then the shared entries.
-fn menu(
+pub(crate) fn menu(
     resp: &egui::Response,
     ch: ChannelId,
     c: &Control,

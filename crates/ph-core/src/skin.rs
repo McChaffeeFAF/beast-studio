@@ -136,7 +136,9 @@ impl StripOrientation {
 }
 
 /// An image the app generates itself, for skins written without image files (agents).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum BuiltinImage {
     /// A plain knob strip, 64 frames, vertical, 64 × 64 pixels a frame.
@@ -684,6 +686,19 @@ pub fn skin_warnings(inst: &HausInstrument) -> Vec<String> {
         }
     }
     out
+}
+
+impl HausInstrument {
+    /// Where a `ui` file (`ui/knob.png`) lives: under [`HausInstrument::ui_folder`], else
+    /// [`HausInstrument::folder`] (relative to the project folder unless absolute).
+    pub fn ui_reference(&self, file: &str) -> String {
+        match self.ui_folder.as_ref().or(self.folder.as_ref()) {
+            Some(dir) if !dir.is_empty() => {
+                format!("{}/{}", dir.trim_end_matches(['/', '\\']), file)
+            }
+            _ => file.to_string(),
+        }
+    }
 }
 
 fn bad<T>(msg: String) -> ModelResult<T> {

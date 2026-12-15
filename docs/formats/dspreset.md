@@ -379,7 +379,42 @@ M3b/T2 **[PH]** (`crates/ph-sampler-formats/src/dspreset/ui.rs`):
 - The saved values apply at load, as DecentSampler's `triggerOnLoad` does: the instrument
   renders with its knobs where the preset left them.
 - `<keyboard><color>` ranges become keyboard colour hints in the zone map.
-- The whole `<ui>` subtree is still kept verbatim in `extra["dspreset.ui"]` for skins.
+- The whole `<ui>` subtree is still kept verbatim in `extra["dspreset.ui"]`.
+
+M3b/T4 **[PH]** (`crates/ph-sampler-formats/src/dspreset/skin.rs`): the `<ui>` is also
+drawn from its own images, as a skin ([haus-skin.md](haus-skin.md)). Attributes read
+[S, DS-UI]:
+- `<ui width height bgColor bgImage>` → the panel size (default 812 × 375, the guide's
+  recommended size), background colour and image. The player's keyboard is added under the
+  panel (80 px) **[PH]**, so the skin is `height + 80` tall. `coverArt` is not drawn.
+- `labeled-knob`/`control` with a `custom_skin_*` style: `customSkinImage` (a strip of
+  `customSkinNumFrames` frames, `customSkinImageOrientation` `horizontal` or the default
+  vertical) and `customSkinHoverImage`. Other styles are drawn as the app's own knob or
+  slider (`ui:skin:<element>.style`, approximated). `showLabel` (default true for
+  `labeled-knob`), `label`, `textColor`, `textSize` (12) → a label inside the bottom of the
+  knob's box **[PH]**.
+- `button style="image"`: each `<state mainImage>` is a state image; the first state's
+  `hoverImage` and `clickImage` are the hover and pressed images (shown on the first state
+  only: `ui:skin:button.hoverImage`). A text button shows its state names joined with " / "
+  (`ui:skin:button.state`, approximated).
+- `menu`: `textColor`, `backgroundColor`, `textSize`, `hAlign`; the current option's name is
+  drawn.
+- `label`: `text`, `textColor`, `textSize`, `hAlign`; `outlineColor` and a vertical
+  `orientation` are not drawn (approximated).
+- `image`: `path` (stretched; `aspectRatioMode` other than stretch is approximated);
+  `multiFrameImage`: the first frame of its `numFrames` strip (`sourceFormat`
+  `horizontal_image_strip` or vertical); animation is not played (approximated).
+- `<keyboard><color loNote hiNote color>`: coloured over the keys at a quarter of their
+  alpha (the player's 75 % transparency); `centerNote` is not used (approximated).
+- Each control widget names the control M3b/T2 made for its element; an element whose
+  control was skipped is not drawn.
+- Images are copied into the instrument's `ui/` under their path in the preset's folder
+  (`images/knob.png` → `ui/images/knob.png`; a linked import copies them into the project and
+  sets `ui_folder`). A path outside the preset's folder, a missing file and a file over
+  16 MiB are skipped (`ui:skin:<element>`), and the widget falls back to the app's own. A
+  non-PNG image is copied but not drawn (`ui:skin:image.<ext>`).
+- `rectangle`, `line`, `oscilloscope`, `xyPad`, `drawbars` and anything else are not drawn
+  (`ui:skin:<element>`, skipped).
 
 ### 5.3 `<midi>` and keyswitches [S, DS-MIDI, DS-KS]
 
@@ -490,4 +525,5 @@ Fixtures are XML written by test code, with soundgen samples.
 | F-DS-15 ui 2 (M3b/T2) | an integer knob on `GROUP_TUNING` with a matching `<cc>` (and one over another range, which stays a route), a `<cc>` naming the menu by control index, a duplicate label as a vertical slider on `ENV_ATTACK` and a group filter's reversed `FX_FILTER_RESONANCE`, a three-option menu of fixed group volumes, a two-state pan button | controls, tables, learned CC |
 | F-DS-12 modulators | voice LFO to group tuning, global LFO to filter, envelope, midiCC, random | modulation matrix |
 | F-DS-13 misc | tags with polyphony, `outputNTarget` to AUX, oscillator (skipped), noteSequences (kept), unknown element, Windows-case path | report and data retention |
+| F-DS-16 ui skin (M3b/T4) | generated images: a 32-frame horizontal knob strip on a `labeled-knob`, a `linear_vertical` slider, a label, a menu with a background colour, an image button with two state images, a `rectangle`, two keyboard colour ranges; also with paths outside the folder and a missing image | skin, images copied, fallbacks, report |
 | F-DS-14 bundle | a `.dsbundle` folder with `DSLibraryInfo.xml` and two presets | containers |

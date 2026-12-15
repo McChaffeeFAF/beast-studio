@@ -371,7 +371,7 @@ fn control_widgets(skin: &mut Skin, cx: &mut Cx, e: &Element, c: &Control) {
                     if states.len() > 1 && (w.hover.is_some() || w.pressed.is_some()) {
                         cx.notes.approx(
                             "ui:skin:button.hoverImage",
-                            "a button's hover and click images are its first state's for every state",
+                            "a button's hover and click images are its first state's, shown on the first state only",
                         );
                     }
                 }
