@@ -576,7 +576,7 @@ impl Vm {
                 }
                 if self.carried_controls {
                     self.controls.insert(id, v);
-                    let x = self.from_control(i, v);
+                    let x = self.control_to_value(i, v);
                     self.store.ints[decl.slot] = x;
                 } else {
                     let x = self.to_control(i, self.store.ints[decl.slot]);
@@ -590,7 +590,7 @@ impl Vm {
     }
 
     /// A control value as the widget's variable value.
-    fn from_control(&self, w: usize, v: f32) -> i32 {
+    fn control_to_value(&self, w: usize, v: f32) -> i32 {
         let kind = self.prog.widgets[w].kind;
         match kind {
             WidgetKind::Menu => {
@@ -800,7 +800,7 @@ impl Vm {
                 let decl = self.prog.widgets[w].decl;
                 let slot = self.prog.decls[decl].slot;
                 if self.prog.widgets[w].kind != WidgetKind::Label {
-                    let x = self.from_control(w, value);
+                    let x = self.control_to_value(w, value);
                     self.store.ints[slot] = x;
                     if self.persistent.contains(&decl) {
                         self.persistent_dirty = true;
@@ -1354,7 +1354,7 @@ impl Vm {
             E::BVar(b, _) => V::I(self.bvar(*b, run, ctx)),
             E::BElem(a, i, line) => {
                 let i = self.eval(i, run, ctx)?.int();
-                match self.index(i, a.len(), ctx, *line) {
+                match self.index(i, a.cells(), ctx, *line) {
                     None => V::I(0),
                     Some(i) => V::I(match a {
                         BArr::Cc => self.cc[i],
@@ -2718,7 +2718,7 @@ impl Vm {
             .ok()
             .and_then(|g| self.info.groups.get(g));
         // the value the curve gives for the current Beast parameter
-        let v = match (par, g) {
+        match (par, g) {
             (ep::VOLUME, Some(g)) => volume_value(g.volume_db),
             (ep::VOLUME, None) => 630_000,
             (ep::PAN | ep::TUNE, _) => 500_000,
@@ -2745,8 +2745,7 @@ impl Vm {
                 );
                 0
             }
-        };
-        v
+        }
     }
 }
 

@@ -137,13 +137,16 @@ pub fn declared_widgets(source: &str, info: &InstrumentInfo) -> Result<Vec<Widge
 }
 
 /// One KSP script instance.
+/// What a transport reset carries over: persistent values and control values by id.
+type Carried = (Vec<(String, PersistentValue)>, HashMap<u32, f32>);
+
 pub struct KspEngine {
     prog: Rc<compile::Program>,
     info: Rc<InstrumentInfo>,
     vm: Option<vm::Vm>,
     budget: Budget,
     /// Values carried over a transport reset (persistent variables and control values).
-    carried: Option<(Vec<(String, PersistentValue)>, HashMap<u32, f32>)>,
+    carried: Option<Carried>,
     stopped: Option<String>,
     reported: bool,
     /// The script did not compile: init fails with this (and its line).
@@ -187,7 +190,7 @@ impl KspEngine {
     }
 
     /// Every unsupported name with its line, in line order (the load report).
-    pub fn unsupported(&self) -> &[(String, u32)] {
+    pub fn load_report(&self) -> &[(String, u32)] {
         &self.prog.report
     }
 

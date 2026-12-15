@@ -6,10 +6,11 @@ touch. This is the contract the Luau host (M3b/T3) and the KSP layer (M3b/T5) im
 M3b/T0 defines it and proves it with a Rust test engine. Code: `crates/ph-script`
 (re-exported as `ph_sampler::script`), the engine side in `crates/ph-engine/src/script.rs`.
 
-**Luau scripts run since M3b/T3** (the API for authors: [`luau-api.md`](luau-api.md)). A
-KSP script is stored, saved and loaded with its instrument, and the instrument plays
-unscripted with a warning until M3b/T5. `sampler.script_log` says when each language
-runs.
+**Luau scripts run since M3b/T3** (the API for authors: [`luau-api.md`](luau-api.md)); **KSP
+scripts since M3b/T5** (the subset and every Beast decision: [`ksp.md`](ksp.md), what runs:
+[`../parity/ksp.md`](../parity/ksp.md)). A KSP name outside the subset is logged with its line
+and skipped; a script that does not compile is a script error with its line, and the
+instrument plays unscripted. `sampler.script_log` says when each language runs.
 
 ## 1. Time
 
@@ -134,7 +135,8 @@ Each callback has a budget of **interrupt points** (`Budget::interrupts`, defaul
 1 000 000; settled in T3, see "The numbers" below). The engine counts them through
 `Ctx::charge`: for Luau, the interrupt hook's firings (calls, returns, loop back-edges and
 string pattern-matching steps, **not** single instructions); for the KSP layer, one per
-statement or loop iteration. The count is deterministic only with the **Luau compiler
+instruction executed (each statement, and each pass of a loop: its test and its jump back),
+plus one per 16 cells an array initializer fills (M3b/T5, [`ksp.md`](ksp.md) Part 8). The count is deterministic only with the **Luau compiler
 optimisation level pinned** (T1 used level 1) and may change with a Luau upgrade (a golden
 re-render then shows it).
 
@@ -201,7 +203,7 @@ thread through preallocated rings; it never allocates, locks or waits on a real 
 |---|---|
 | script text and language | `instrument/<i>/script` (`InstrumentScript`): one patch, author-attributed, one undo step (`sampler.script_set`) |
 | saved form | `instrument.toml` `[script] language, file`; the text in `scripts/<file>` |
-| persistent values | `InstrumentScript.persistent` (by variable name; numbers, strings, booleans or lists of them), saved as `[script.persistent]`. The host is to write them back as an ordinary patch of `instrument/<i>/script`, never from the audio thread; **not done in T3** (Luau has no persistence call, and a Luau instance is new at every reset), so this is KSP's `make_persistent` in T5. They are excluded from the node's identity, so writing them does not rebuild the node or restart the script. Trade-off: a write-back re-patches the whole script object (text included) into history; T3 may give them their own path if that proves heavy. |
+| persistent values | `InstrumentScript.persistent` (by variable name; numbers, strings, booleans or lists of them), saved as `[script.persistent]`. The host is to write them back as an ordinary patch of `instrument/<i>/script`, never from the audio thread. Done in M3b/T5 for KSP: the engine reports an instance's values (`ScriptInstanceStatus.persistent`, from `ScriptHost::take_persistent`, after each callback that changed them and after each load), and the command `sampler.script_persist` writes them as one undoable patch, only when they differ. Nothing writes them on its own: an agent or the UI calls the command (the owner's call when to; T6 may do it on save). An `on init` that fails reports nothing, so saved values are never overwritten with defaults. Luau has no persistence call. They are excluded from the node's identity, so writing them does not rebuild the node or restart the script. Trade-off: a write-back re-patches the whole script object (text included) into history; T3 may give them their own path if that proves heavy. |
 | log | per instance, the latest 500 lines, read by `sampler.script_log` |
 | underrun counter | `EngineStats.script_underruns` (engine-wide) |
 | latency | `live_latency_frames`: one block when scripted, else 0 |
@@ -220,10 +222,23 @@ KSP widget kinds map to control kinds (settles T1's open point):
 | `ui_label` | `label` |
 
 Other widgets (`ui_value_edit`, `ui_table`, `ui_xy`, `ui_waveform`, `ui_level_meter`,
-`ui_file_selector`, `ui_text_edit`) have no control kind in T0; the KSP layer (T5) keeps them
-script-only and notes them in the import report. A control's `name` is the KSP variable
-name (identifier rules: letters, digits and `_`, not starting with a digit, at most 64);
-bindings to script variables use the same rule.
+`ui_file_selector`, `ui_text_edit`) have no control kind in T0; the KSP layer (T5) logs them
+as unsupported at load (with their line) and skips the declaration. A control's `name` is the
+KSP variable name (identifier rules: letters, digits and `_`, not starting with a digit, at
+most 64); bindings to script variables use the same rule.
+
+**How T5 ties them (M3b/T5).** A widget is bound to the instrument control whose name is its
+variable name without the prefix (exact, else ignoring case). Moving the control runs
+`on ui_controls`, then that widget's `on ui_control`, with the widget's variable already set
+(a menu's control value is the entry's index). The script moves the control with
+`set_control` when it assigns the widget after `on init` or sets `$CONTROL_PAR_VALUE`; the
+other control parameters it sets (label, unit, range, position, hiding, …) are kept in the
+engine for the UI. **Seam for T6:** `ph_script::ksp::declared_widgets(source, info)` returns
+every declared widget (`ksp::Widget`: kind, range, value, default, menu entries, label,
+text, unit, help, automation, hiding, persistence, bound control and line) as `on init`
+leaves them, without a running instance; T6 builds and draws controls from it. Known gap: a
+non-persistent widget starts from its declaration at every load while the model's control
+keeps its saved value ([`ksp.md`](ksp.md) Part 8).
 
 ## 9. Protected scripts
 

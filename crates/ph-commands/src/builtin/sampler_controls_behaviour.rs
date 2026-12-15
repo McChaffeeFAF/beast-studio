@@ -358,7 +358,7 @@ fn script_persist_writes_reported_values_back_once() {
         null: NullHost::default(),
         values: None,
     };
-    let mut run = |h: &mut PersistHost, s: &mut Session| {
+    let run = |h: &mut PersistHost, s: &mut Session| {
         s.execute(
             &Caller::human(),
             Request::new("sampler.script_persist", json!({ "instrument": 0 })),

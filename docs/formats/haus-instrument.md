@@ -195,7 +195,7 @@ in all of them. An instrument without articulations plays every group.
 | `effects` | array of tables | built-in insert chain: `{ name, params = { id = value }, bypass = false, mix = 1.0 }`; names and parameter ids as the mixer's built-in effects | empty |
 | `articulations` | array of integers | articulation ids this group plays in | empty = all |
 | `volume_db` | float | dB, -144..=24 | 0.0 |
-| `extra` | table of strings | opaque M3b data, as the instrument's | empty |
+| `extra` | table of strings | opaque M3b data, as the instrument's; a KSP script reads two keys: `ksp.amp_env` and `ksp.filter_env` name the group's amplitude and filter envelopes for `get_mod_idx()` (M3b/T5, [`ksp.md`](ksp.md) Part 8) | empty |
 
 #### 4.6.1 Envelopes
 
@@ -305,7 +305,7 @@ over the control's range (`(value − min) / (max − min)`, 0 for an empty rang
 | `{ kind = "zone", zone, param }` | `gain`, `volume`, `pan`, `tune`, `fine` |
 | `{ kind = "lfo", group, lfo, param }` | LFO `lfo` (0..=3) of the group: `rate` (Hz) or `depth` (a factor on every route from that LFO) |
 | `{ kind = "effect", group, slot, param }` | the parameter `param` (the effect's own parameter id, as `node_params` lists it) of the group's effect number `slot` (0-based in `effects`) |
-| `{ kind = "script", variable }` | a script variable: no effect yet; a Luau script hears the control through `on_control` (M3b/T3) and reads no bound variable; KSP variable bindings are M3b/T5 |
+| `{ kind = "script", variable }` | a script variable: no effect yet; a Luau script hears the control through `on_control` (M3b/T3) and reads no bound variable; a KSP widget is tied to the control **by the control's name** (M3b/T5, [`script-host.md`](script-host.md) §8), not through this binding |
 
 **Combining.** `gain` bindings and LFO `depth` bindings multiply (several controls can each
 scale a level); every other target takes the last value written, in control id order and then
@@ -343,9 +343,11 @@ without them read and write exactly as before.
 The text lives in the file, never in `instrument.toml`; saving writes it there through a
 temporary file. In a project the script is the object `instrument/<i>/script` (text included,
 one undoable patch: `sampler.script_set`). How it runs: `docs/formats/script-host.md`. Luau
-scripts run since M3b/T3 ([`luau-api.md`](luau-api.md)); KSP from M3b/T5 (until then a KSP
-instrument plays unscripted with a warning). `[script.persistent]` is kept and saved, but no
-Luau script writes it yet (Luau has no persistence call; KSP's `make_persistent` is T5).
+scripts run since M3b/T3 ([`luau-api.md`](luau-api.md)); KSP since M3b/T5 ([`ksp.md`](ksp.md);
+what it does not support is logged and skipped). `[script.persistent]` holds what a KSP script
+made persistent (`make_persistent`), keyed by the variable name without its prefix; the running
+instance reports the values and `sampler.script_persist` writes them here. No Luau script
+writes it (Luau has no persistence call).
 
 ### 4.10 KSP text from importers
 

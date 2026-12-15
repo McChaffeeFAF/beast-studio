@@ -308,7 +308,8 @@ pub enum BArr {
 }
 
 impl BArr {
-    pub fn len(self) -> usize {
+    /// The number of cells.
+    pub fn cells(self) -> usize {
         match self {
             BArr::Cc | BArr::CcTouched => 130,
             BArr::KeyDown | BArr::NoteDuration => 128,
