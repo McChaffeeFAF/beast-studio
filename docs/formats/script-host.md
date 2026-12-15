@@ -203,7 +203,7 @@ thread through preallocated rings; it never allocates, locks or waits on a real 
 |---|---|
 | script text and language | `instrument/<i>/script` (`InstrumentScript`): one patch, author-attributed, one undo step (`sampler.script_set`) |
 | saved form | `instrument.toml` `[script] language, file`; the text in `scripts/<file>` |
-| persistent values | `InstrumentScript.persistent` (by variable name; numbers, strings, booleans or lists of them), saved as `[script.persistent]`. The host is to write them back as an ordinary patch of `instrument/<i>/script`, never from the audio thread. Done in M3b/T5 for KSP: the engine reports an instance's values (`ScriptInstanceStatus.persistent`, from `ScriptHost::take_persistent`, after each callback that changed them and after each load), and the command `sampler.script_persist` writes them as one undoable patch, only when they differ. Nothing writes them on its own: an agent or the UI calls the command (the owner's call when to; T6 may do it on save). An `on init` that fails reports nothing, so saved values are never overwritten with defaults. Luau has no persistence call. They are excluded from the node's identity, so writing them does not rebuild the node or restart the script. Trade-off: a write-back re-patches the whole script object (text included) into history; T3 may give them their own path if that proves heavy. |
+| persistent values | `InstrumentScript.persistent` (by variable name; numbers, strings, booleans or lists of them), saved as `[script.persistent]`. The host is to write them back as an ordinary patch of `instrument/<i>/script`, never from the audio thread. Done in M3b/T5 for KSP: the engine reports an instance's values (`ScriptInstanceStatus.persistent`, from `ScriptHost::take_persistent`, after each callback that changed them and after each load), and the command `sampler.script_persist` writes them as one undoable patch, only when they differ. **Every save writes them too** (owner decision 2026-12-15, M3b/T6): `file.save` and `file.save_as` write the reported values into what they save (and `sampler.save_native` into the instrument it writes), not into the session, so a save adds no undo step and the history stays as the person made it; the output's `script_persistent` lists the instruments written. `sampler.script_set` keeps the reported values, else the saved ones. `sampler.collect` writes no instrument file. An `on init` that fails reports nothing, so saved values are never overwritten with defaults. Luau has no persistence call. They are excluded from the node's identity, so writing them does not rebuild the node or restart the script. Trade-off: a write-back re-patches the whole script object (text included) into history; T3 may give them their own path if that proves heavy. |
 | log | per instance, the latest 500 lines, read by `sampler.script_log` |
 | underrun counter | `EngineStats.script_underruns` (engine-wide) |
 | latency | `live_latency_frames`: one block when scripted, else 0 |
@@ -236,9 +236,12 @@ other control parameters it sets (label, unit, range, position, hiding, …) are
 engine for the UI. **Seam for T6:** `ph_script::ksp::declared_widgets(source, info)` returns
 every declared widget (`ksp::Widget`: kind, range, value, default, menu entries, label,
 text, unit, help, automation, hiding, persistence, bound control and line) as `on init`
-leaves them, without a running instance; T6 builds and draws controls from it. Known gap: a
-non-persistent widget starts from its declaration at every load while the model's control
-keeps its saved value ([`ksp.md`](ksp.md) Part 8).
+leaves them, without a running instance (and `position`, M3b/T6), with
+`ksp::skipped_widgets(source)` for the widgets without a control kind. **M3b/T6** builds the
+controls and a generated skin from it on import and on `sampler.script_set`
+(`ph_sampler_formats::ksp_ui`), and settles the load rule: a bound widget always takes its
+control's value, so the model's control and the script never disagree ([`ksp.md`](ksp.md)
+Part 8).
 
 ## 9. Protected scripts
 

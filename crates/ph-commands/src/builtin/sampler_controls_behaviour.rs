@@ -397,3 +397,238 @@ fn script_persist_writes_reported_values_back_once() {
             .contains("unknown field")
     );
 }
+
+// ------------------------------------------------- KSP widgets become controls (M3b/T6)
+
+const F19: &str = include_str!("../../../ph-script/tests/fixtures/ksp/19_ui_widgets.ksp");
+
+fn set_ksp(r: &mut Rig, src: &str) -> Value {
+    r.run(
+        "sampler.script_set",
+        json!({ "instrument": 0, "language": "ksp", "source": src }),
+    )
+}
+
+fn named<'a>(r: &'a Rig, name: &str) -> &'a Control {
+    r.inst()
+        .control_named(name)
+        .unwrap_or_else(|| panic!("a control {name}"))
+}
+
+#[test]
+fn ksp_widgets_become_controls_in_the_scripts_undo_step() {
+    let mut r = Rig::new();
+    let steps = r.s.history().len();
+    let out = set_ksp(&mut r, F19);
+    let c = &out["controls"];
+    assert_eq!(
+        c["created"],
+        json!(["Spread", "Depth", "Mode", "Hold", "Trigger", "Info"]),
+        "{out}"
+    );
+    assert_eq!(c["skin"], "none", "nothing is placed: the generic panel");
+    let spread = named(&r, "Spread");
+    assert_eq!(spread.kind, ControlKind::Knob);
+    assert_eq!(
+        (spread.min, spread.max, spread.default, spread.value),
+        (0.0, 100.0, 20.0, 20.0)
+    );
+    assert_eq!(spread.display.unit, ControlUnit::Percent);
+    assert_eq!(spread.display.steps, Some(101), "integer positions");
+    let depth = named(&r, "Depth");
+    assert_eq!(
+        (depth.kind, depth.min, depth.max, depth.value),
+        (ControlKind::Slider, -50.0, 50.0, 0.0)
+    );
+    let mode = named(&r, "Mode");
+    assert_eq!(mode.kind, ControlKind::Menu);
+    assert_eq!(mode.display.labels, ["Narrow", "Wide", "Huge"]);
+    assert_eq!((mode.min, mode.max, mode.value), (0.0, 2.0, 0.0));
+    assert_eq!(named(&r, "Hold").kind, ControlKind::Switch);
+    assert_eq!(named(&r, "Trigger").kind, ControlKind::Button);
+    let info = named(&r, "Info");
+    assert_eq!(info.kind, ControlKind::Label);
+    assert_eq!(info.label, "ready", "set_text in on persistence_changed");
+    // the knob's display ratio has no place in the model: a note
+    let notes = c["skipped"].to_string();
+    assert!(notes.contains("divided by 10"), "{notes}");
+    assert_eq!(
+        r.s.history().len(),
+        steps + 1,
+        "script and controls: one step"
+    );
+    r.s.undo(&Author::Human).unwrap().unwrap();
+    assert!(r.inst().controls.is_empty() && r.inst().script.is_none());
+    r.s.redo(&Author::Human).unwrap().unwrap();
+    assert_eq!(r.inst().controls.len(), 6);
+}
+
+#[test]
+fn reapplying_a_ksp_script_keeps_control_values_ids_and_controllers() {
+    let mut r = Rig::new();
+    set_ksp(&mut r, F19);
+    let spread = named(&r, "Spread").id;
+    let mode = named(&r, "Mode").id;
+    r.run(
+        "sampler.control_set",
+        json!({ "instrument": 0, "control": spread, "value": 70, "set": { "cc": 74 } }),
+    );
+    r.run(
+        "sampler.control_set",
+        json!({ "instrument": 0, "control": mode, "value": 2 }),
+    );
+    let depth = named(&r, "Depth").id;
+    r.run(
+        "sampler.control_set",
+        json!({ "instrument": 0, "control": depth, "value": 40 }),
+    );
+    // the same script with Depth narrowed, Hold gone and a new knob
+    let src = F19
+        .replace("ui_slider $Depth (-50, 50)", "ui_slider $Depth (-10, 10)")
+        .replace(
+            "    declare ui_switch $Hold\n",
+            "    declare ui_knob $Air (0, 10, 1)\n",
+        )
+        .replace("    make_persistent($Hold)\n", "")
+        .replace(
+            "on ui_control ($Hold)\n    message(\"hold \" & $Hold)\nend on\n",
+            "",
+        );
+    let out = set_ksp(&mut r, &src);
+    let c = &out["controls"];
+    assert_eq!(c["created"], json!(["Air"]), "{out}");
+    assert_eq!(c["no_longer_declared"], json!(["Hold"]), "{out}");
+    let s = named(&r, "Spread");
+    assert_eq!((s.id, s.value, s.cc), (spread, 70.0, Some(74)), "kept");
+    assert_eq!((named(&r, "Mode").id, named(&r, "Mode").value), (mode, 2.0));
+    let d = named(&r, "Depth");
+    assert_eq!((d.id, d.min, d.max, d.value), (depth, -10.0, 10.0, 10.0));
+    assert!(
+        r.inst().control_named("Hold").is_some(),
+        "never removed by a re-apply"
+    );
+    // a control that differs only in case is the widget's (the script binds it that way)
+    let mut r = Rig::new();
+    r.run(
+        "sampler.control_add",
+        json!({ "instrument": 0, "name": "spread", "kind": "knob", "min": 0, "max": 100,
+                "default": 5 }),
+    );
+    let out = set_ksp(&mut r, F19);
+    assert_eq!(out["controls"]["updated"][0], "spread", "{out}");
+    assert!(r.inst().control_named("Spread").is_none());
+    assert_eq!(named(&r, "spread").value, 5.0, "the control's value wins");
+}
+
+#[test]
+fn ksp_widgets_without_a_control_kind_are_reported() {
+    let mut r = Rig::new();
+    let out = set_ksp(
+        &mut r,
+        "on init\n  declare ui_table %Steps[8] (2, 2, 100)\n  declare ui_xy ?Pad[2]\n  declare ui_menu $Empty\n  declare ui_knob $Ok (0, 10, 1)\nend on\n",
+    );
+    let c = &out["controls"];
+    assert_eq!(c["created"], json!(["Ok"]), "{out}");
+    let notes = c["skipped"].as_array().unwrap();
+    let whats: Vec<&str> = notes.iter().map(|n| n["what"].as_str().unwrap()).collect();
+    assert_eq!(whats, ["ksp:ui_table", "ksp:ui_xy", "ksp:ui_menu"], "{out}");
+    assert!(notes.iter().all(|n| n["kind"] == "skipped"), "{out}");
+    assert!(notes[0]["detail"].as_str().unwrap().starts_with("line 2:"));
+    // a script that does not compile is stored; the controls stay as they were
+    let out = set_ksp(&mut r, "on init\n  declare ui_knob $Ok (0, 10\nend on\n");
+    assert!(out["controls"]["error"].is_string(), "{out}");
+    assert_eq!(r.inst().controls.len(), 1);
+}
+
+const PLACED: &str = "on init
+    declare ui_knob $Cut (0, 1000, 1)
+    declare ui_button $Go
+    declare ui_slider $Mix (0, 100)
+    declare ui_label $Title (3, 1)
+    set_text($Title, \"Filter\")
+    set_control_par(get_ui_id($Cut), $CONTROL_PAR_POS_X, 20)
+    set_control_par(get_ui_id($Cut), $CONTROL_PAR_POS_Y, 40)
+    set_control_par(get_ui_id($Go), $CONTROL_PAR_POS_X, 120)
+    set_control_par(get_ui_id($Go), $CONTROL_PAR_POS_Y, 40)
+    set_control_par(get_ui_id($Go), $CONTROL_PAR_WIDTH, 80)
+    set_control_par(get_ui_id($Title), $CONTROL_PAR_POS_X, 20)
+    set_control_par(get_ui_id($Title), $CONTROL_PAR_POS_Y, 8)
+end on
+";
+
+#[test]
+fn a_ksp_script_that_places_its_widgets_gets_a_generated_skin() {
+    let mut r = Rig::new();
+    let out = set_ksp(&mut r, PLACED);
+    assert_eq!(out["controls"]["skin"], "generated", "{out}");
+    let skin = r.inst().skin.clone().expect("a skin");
+    assert_eq!(skin.extra["generated"], json!("ksp"));
+    validate_skin(&skin).unwrap();
+    let at = |name: &str| {
+        skin.widgets
+            .iter()
+            .find(|w| w.control.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("a widget for {name}"))
+    };
+    let cut = at("Cut");
+    assert_eq!(
+        (cut.kind.clone(), cut.x, cut.y, cut.width, cut.height),
+        (WidgetKind::Knob, 20.0, 40.0, 64.0, 64.0)
+    );
+    assert_eq!(
+        cut.image.as_ref().unwrap().builtin,
+        Some(BuiltinImage::Knob)
+    );
+    let go = at("Go");
+    assert_eq!((go.x, go.y, go.width, go.height), (120.0, 40.0, 80.0, 32.0));
+    assert_eq!(go.text.as_deref(), Some("Go"));
+    let title = skin
+        .widgets
+        .iter()
+        .find(|w| w.text.as_deref() == Some("Filter"))
+        .unwrap();
+    assert_eq!(
+        (
+            title.kind.clone(),
+            title.x,
+            title.y,
+            title.width,
+            title.height
+        ),
+        (WidgetKind::Label, 20.0, 8.0, 288.0, 24.0),
+        "three grid units"
+    );
+    // the slider the script did not place: a row under the placed ones
+    let mix = at("Mix");
+    assert!(mix.y >= cut.y + cut.height, "{mix:?}");
+    assert!(skin.width >= go.x + go.width && skin.height >= mix.y + mix.height);
+    // without positions the generated skin goes: the generic panel shows the controls
+    let plain = PLACED
+        .lines()
+        .filter(|l| !l.contains("POS_") && !l.contains("WIDTH"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let out = set_ksp(&mut r, &plain);
+    assert_eq!(out["controls"]["skin"], "removed", "{out}");
+    assert!(r.inst().skin.is_none());
+    // a skin the person writes (even from the generated one) is theirs: a re-apply keeps it
+    set_ksp(&mut r, PLACED);
+    let mut own = r.inst().skin.clone().unwrap();
+    own.widgets.retain(|w| w.control.as_deref() != Some("Mix"));
+    r.run(
+        "sampler.skin_set",
+        json!({ "instrument": 0, "skin": serde_json::to_value(&own).unwrap() }),
+    );
+    assert!(
+        !r.inst()
+            .skin
+            .as_ref()
+            .unwrap()
+            .extra
+            .contains_key("generated")
+    );
+    let kept = r.inst().skin.clone();
+    let out = set_ksp(&mut r, &format!("{PLACED}\n"));
+    assert_eq!(out["controls"]["skin"], "kept", "{out}");
+    assert_eq!(r.inst().skin, kept);
+}

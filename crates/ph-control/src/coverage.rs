@@ -173,6 +173,7 @@ pub(crate) const M3B_COMMANDS: &[&str] = &[
     "sampler.control_remove",
     "sampler.script_set",
     "sampler.script_log",
+    "sampler.script_persist",
     "sampler.skin_set",
 ];
 

@@ -669,7 +669,7 @@ impl Engine {
                     total,
                     persistent: l.persistent().map(|p| {
                         p.into_iter()
-                            .map(|(k, v)| (k, plan::persistent_json(&v)))
+                            .map(|(k, v)| (k, ph_sampler::script_info::persistent_json(&v)))
                             .collect()
                     }),
                 }

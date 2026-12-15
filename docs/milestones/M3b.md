@@ -93,7 +93,7 @@ A person in the UI, or an agent through MCP alone, can play instruments that are
 
 ## KSP: the named subset that defines "done"
 
-The full list goes in `docs/parity/ksp.md`, one row per callback and built-in, marked supported, approximated or unsupported. T1b checked every name against the public reference manual (Kontakt 8.0 edition) and corrected the list; `docs/parity/ksp.md` has 390 rows. Rows marked "proposed" there (real arrays `?`, `polyphonic` variables and others) are outside M3b unless the owner adds them.
+The full list goes in `docs/parity/ksp.md`, one row per callback and built-in, marked supported, approximated or unsupported. T1b checked every name against the public reference manual (Kontakt 8.0 edition) and corrected the list; `docs/parity/ksp.md` has 390 rows. The owner accepted (2026-12-15) the 67 proposed rows T5 implemented (real arrays `?`, `polyphonic` variables, `inc`/`dec`, `message` and others; 61 supported, 6 approximated): they are marked "accepted" there and are part of M3b. The rows still marked "proposed" (5 that T5 logs, and 26 with no spec yet) are outside M3b unless the owner adds them.
 
 **Supported in M3b:**
 - **Callbacks:** `on init`, `on note`, `on release`, `on controller`, `on ui_control`, `on persistence_changed`.

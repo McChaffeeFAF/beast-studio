@@ -416,6 +416,12 @@ pub(crate) fn save_native(ctx: &mut CommandCtx<'_>, p: SaveNative) -> CmdResult<
         }
     }
     let mut out = inst.clone();
+    // what the running script made persistent is saved with it (M3b/T6), as a project save
+    if let Some(values) = super::file::live_persistent(ctx.host, ctx.project, p.instrument)
+        && let Some(s) = out.script.as_mut()
+    {
+        s.persistent = values;
+    }
     out.id = InstrumentId(0);
     out.folder = None;
     let mut c = Copier::new(target.clone());
@@ -634,6 +640,18 @@ pub(crate) fn import(ctx: &mut CommandCtx<'_>, p: Import) -> CmdResult<CommandOu
     // KSP text an importer kept becomes the instrument's script; a protected script is a
     // note, never unlocked (M3b; `ph_core::ksp_script_from_extra`)
     if ph_core::ksp_script_from_extra(&mut imported.instrument) {
+        // its widgets become controls, placed widgets a generated skin (M3b/T6); widgets
+        // without a control kind are in the report
+        let i = &mut imported.instrument;
+        match ph_sampler_formats::ksp_ui::apply(i) {
+            Ok(r) => i.import_notes.extend(r.notes),
+            Err(e) => i.import_notes.push(ImportNote {
+                kind: ImportNoteKind::Skipped,
+                what: "ksp:ui".into(),
+                detail: format!("the script's widgets were not made into controls: {e}"),
+                count: 1,
+            }),
+        }
         imported.report.notes = imported.instrument.import_notes.clone();
     }
     let mut inst = imported.instrument.clone();

@@ -343,20 +343,79 @@ fn script_set(ctx: &mut CommandCtx<'_>, p: ScriptSet) -> CmdResult<CommandOutput
         (None, Some(o)) if o.language == language => o.file.clone(),
         _ => language.default_file().to_string(),
     };
+    // the values the running script reported are the ones to keep (M3b/T6): the saved copy
+    // can be older than what the person moved since
+    let persistent = match ctx.host.script_status(ctx.project, p.instrument) {
+        Ok(st) => st.instances.into_iter().find_map(|i| i.persistent),
+        Err(_) => None,
+    }
+    .or_else(|| old.map(|s| s.persistent.clone()))
+    .unwrap_or_default();
+    let before = ph_sampler_formats::ksp_ui::declared_names(inst);
     let script = InstrumentScript {
         language,
         file: file.clone(),
         source,
-        persistent: old.map(|s| s.persistent.clone()).unwrap_or_default(),
+        persistent,
     };
     let bytes = script.source.len();
     ed.set_script(p.instrument, Some(script))?;
+    let mut out = json!({ "instrument": p.instrument, "language": language, "file": file,
+                          "bytes": bytes, "note": runs_from(language) });
+    if language == ScriptLanguage::Ksp {
+        out["controls"] = ksp_controls(&mut ed, p.instrument, &before)?;
+    }
     Ok(CommandOutput::from_edit(
         ed,
-        json!({ "instrument": p.instrument, "language": language, "file": file,
-                "bytes": bytes, "note": runs_from(language) }),
+        out,
         format!("set the {} script of {name} ({file})", language.name()),
     ))
+}
+
+/// Makes the instrument's controls (and generated skin) match its KSP script's widgets, in
+/// `ed` (M3b/T6, `ph_sampler_formats::ksp_ui`): what was made, updated, left out, and the
+/// names `before` (the old script's widgets) that the new script no longer declares (their
+/// controls stay).
+pub(crate) fn ksp_controls(
+    ed: &mut Edit,
+    instrument: InstrumentId,
+    before: &[String],
+) -> CmdResult<Value> {
+    let old = ed.project().instrument(instrument)?.clone();
+    let mut inst = old.clone();
+    let r = match ph_sampler_formats::ksp_ui::apply(&mut inst) {
+        Ok(r) => r,
+        Err(e) => {
+            return Ok(json!({ "error": e,
+                "note": "the script's widgets were not made into controls; the controls are as they were" }));
+        }
+    };
+    for c in inst.controls.values() {
+        match old.controls.get(&c.id) {
+            Some(o) if o == c => {}
+            Some(_) => {
+                let c = c.clone();
+                ed.update_control(instrument, c.id, |x| *x = c)?;
+            }
+            None => {
+                ed.add_control(instrument, c.clone())?;
+            }
+        }
+    }
+    if inst.skin != old.skin {
+        let skin = inst.skin.clone();
+        ed.update_instrument(instrument, |i| i.skin = skin)?;
+    }
+    let now = ph_sampler_formats::ksp_ui::declared_names(&inst);
+    let gone: Vec<&String> = before
+        .iter()
+        .filter(|n| !now.iter().any(|m| m.eq_ignore_ascii_case(n)))
+        .filter(|n| inst.control_named(n).is_some())
+        .collect();
+    Ok(
+        json!({ "created": r.created, "updated": r.updated, "skipped": r.notes,
+               "no_longer_declared": gone, "skin": r.skin.name() }),
+    )
 }
 
 // --------------------------------------------------------------------- script_persist
