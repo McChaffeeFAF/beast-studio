@@ -286,6 +286,13 @@ fn merge(
     if after == current && !(cx.touched)(ptr) {
         return before.cloned(); // nobody changed it since: plain revert
     }
+    if top && before.is_none() && current.is_some() && !(cx.touched)(ptr) {
+        // The transaction created the object and no one else has touched it since: undoing
+        // the creation removes it, whatever the owner's own later edits left. Those are
+        // normally reverted first, but a revert the model refuses (a binding to a group
+        // someone else has deleted since) would otherwise keep the owner's object alive.
+        return None;
+    }
     if before == current {
         // Somebody already put it back. Except: the transaction created an object that
         // someone else has since deleted; that is reported, as DESIGN §3 asks.
@@ -464,7 +471,11 @@ mod tests {
         let mut c = Vec::new();
         let obj = json!({"v": 1});
         // Created by me, modified by someone else.
-        let r = merge(None, Some(&obj), Some(&json!({"v": 2})), "", &TOP, &mut c);
+        let other = Ctx {
+            touched: &|_| true,
+            ..TOP
+        };
+        let r = merge(None, Some(&obj), Some(&json!({"v": 2})), "", &other, &mut c);
         assert_eq!(r, Some(json!({"v": 2})));
         assert_eq!(c, vec![""]);
         // Created by me, deleted by someone else.
@@ -475,6 +486,11 @@ mod tests {
         // Untouched since: removed cleanly.
         let mut c = Vec::new();
         let r = merge(None, Some(&obj), Some(&obj), "", &TOP, &mut c);
+        assert_eq!((r, c.len()), (None, 0));
+        // Created by me and changed since only by me (an edit whose own revert the model
+        // refused): removed, no conflict.
+        let mut c = Vec::new();
+        let r = merge(None, Some(&obj), Some(&json!({"v": 3})), "", &TOP, &mut c);
         assert_eq!((r, c.len()), (None, 0));
         // Deleted by me, nobody touched it: restored.
         let mut c = Vec::new();
