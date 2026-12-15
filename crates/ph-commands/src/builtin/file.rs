@@ -116,7 +116,9 @@ fn write_project(ctx: &mut CommandCtx<'_>, path: &str) -> CmdResult<CommandOutpu
 
 /// The project with the persistent values its running scripts reported, where they differ
 /// from the saved ones (`None` when none do), and the instruments that changed. What
-/// `sampler.script_persist` writes as an undo step, a save writes on its own.
+/// `sampler.script_persist` writes as an undo step, a save writes on its own. A persistent
+/// KSP widget bound to a control also gives the saved control its value (the script may
+/// have set it), so it comes back on reopen (M3b/T6).
 pub(crate) fn with_live_persistent(
     host: &dyn Host,
     project: &Project,
@@ -128,11 +130,15 @@ pub(crate) fn with_live_persistent(
             continue;
         };
         let p = copy.get_or_insert_with(|| project.clone());
-        if let Some(s) = std::sync::Arc::make_mut(&mut p.instruments)
-            .get_mut(id)
-            .and_then(|i| i.script.as_mut())
+        if let Some(inst) = std::sync::Arc::make_mut(&mut p.instruments).get_mut(id)
+            && let Some(s) = inst.script.as_mut()
         {
             s.persistent = values;
+            for (c, v) in ph_sampler_formats::ksp_ui::persistent_control_values(inst) {
+                if let Some(c) = inst.controls.get_mut(&c) {
+                    c.value = v;
+                }
+            }
             changed.push(*id);
         }
     }

@@ -10,7 +10,7 @@
 
 use super::*;
 use ph_commands::{Author, Grant, Scope, UndoMode};
-use ph_core::{ControlId, ControlKind, InstrumentId};
+use ph_core::{ControlId, ControlKind, HausInstrument, InstrumentId};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -84,12 +84,15 @@ fn write_sfz(dir: &Path) -> std::path::PathBuf {
     sfz
 }
 
-/// A knob whose `on ui_control` turns the notes down (by 0.4 dB a step) and counts the
-/// moves, a menu, and a persistent count of the instances the script ran in (set by the
+/// A knob whose `on ui_control` turns the notes down (by 0.4 dB a step), counts the moves and
+/// copies the value into a persistent knob of its own (`$Peak`: a bound widget the script
+/// sets), a menu, and a persistent count of the instances the script ran in (set by the
 /// script itself, in `on persistence_changed`, after the saved value is restored).
 const LEVEL: &str = "on init
     declare ui_knob $Level (0, 100, 1)
     declare ui_menu $Shape
+    declare ui_knob $Peak (0, 100, 1)
+    make_persistent($Peak)
     add_menu_item($Shape, \"Soft\", 5)
     add_menu_item($Shape, \"Hard\", 9)
     declare $quiet
@@ -99,10 +102,11 @@ const LEVEL: &str = "on init
 end on
 on persistence_changed
     inc($runs)
-    message(\"start level \" & $Level & \" shape \" & $Shape & \" runs \" & $runs)
+    message(\"start level \" & $Level & \" shape \" & $Shape & \" peak \" & $Peak & \" runs \" & $runs)
 end on
 on ui_control ($Level)
     $quiet := $Level
+    $Peak := $Level
     inc($moves)
     message(\"level \" & $Level & \" moves \" & $moves)
 end on
@@ -110,6 +114,19 @@ on note
     change_vol($EVENT_ID, -$quiet * 400, 1)
 end on
 ";
+
+/// The id of instrument 0's control `name`.
+fn inst_control(a: &Agent, name: &str) -> u64 {
+    let v = call(a, "get_state", json!({ "view": "controls" }));
+    v["instruments"][0]["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("{name}: {v}"))["id"]
+        .as_u64()
+        .unwrap()
+}
 
 /// Imports the tone, applies [`LEVEL`]; returns (channel, Level's id, Shape's id).
 fn scripted(a: &Agent, dir: &Path) -> (Value, u64, u64) {
@@ -126,7 +143,7 @@ fn scripted(a: &Agent, dir: &Path) -> (Value, u64, u64) {
     );
     assert_eq!(
         out["controls"]["created"],
-        json!(["Level", "Shape"]),
+        json!(["Level", "Shape", "Peak"]),
         "{out}"
     );
     let v = call(a, "get_state", json!({ "view": "controls" }));
@@ -183,22 +200,51 @@ fn simulated(dir: &Path) -> (ph_engine::Engine, ph_engine::SimulatedDevice) {
     .unwrap()
 }
 
-/// Pulls blocks from a simulated engine until its script log has a line with `text`.
-fn heard(engine: &ph_engine::Engine, dev: &mut ph_engine::SimulatedDevice, text: &str) {
+/// Waits until the audio thread runs the plan the engine compiled last (its nodes have
+/// timings): a control move from then on reaches the running script instance.
+fn plan_running(s: &Studio) {
     let t = Instant::now();
-    loop {
-        let lines: Vec<String> = engine
-            .script_instances()
-            .iter()
-            .flat_map(|i| i.lines.iter().map(|l| l.message.clone()))
-            .collect();
-        if lines.iter().any(|l| l.contains(text)) {
-            return;
-        }
-        assert!(t.elapsed() < Duration::from_secs(20), "{text}: {lines:?}");
-        dev.pull(256);
+    while !s
+        .handle()
+        .engine
+        .stats()
+        .nodes
+        .iter()
+        .any(|n| n.micros > 0.0)
+    {
+        assert!(t.elapsed() < Duration::from_secs(20), "the plan never ran");
         std::thread::yield_now();
     }
+}
+
+/// Moves control `id` as `who` and waits until the Studio's script ran `on ui_control` with
+/// the value. A move that reaches the engine together with a plan the audio thread has not
+/// installed yet remakes the script instance at the new value instead (it starts there, no
+/// callback), so each try first waits for the plan to run; a value the restart took anyway
+/// moves on to the next one. Returns the value heard.
+fn moved(s: &Studio, a: &Agent, who: &Caller, id: u64, values: &[i64]) -> i64 {
+    for &v in values {
+        plan_running(s);
+        s.handle()
+            .execute(
+                who,
+                Request::new(
+                    "sampler.control_set",
+                    json!({ "instrument": 0, "control": id, "value": v }),
+                ),
+            )
+            .unwrap();
+        let heard = format!("\"level {v} moves");
+        let restarted = format!("start level {v} ");
+        let l = log_until(a, &heard, |l| {
+            let t = l["instances"].to_string();
+            t.contains(&heard) || t.contains(&restarted)
+        });
+        if l["instances"].to_string().contains(&heard) {
+            return v;
+        }
+    }
+    panic!("no move was heard by on ui_control: {values:?}");
 }
 
 #[test]
@@ -207,40 +253,18 @@ fn ksp_controls_run_on_ui_control_from_an_agent_a_person_and_automation() {
     let s = studio(dir.path(), Project::empty("ksp ui"));
     let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
     let (ch, level, _) = scripted(&a, dir.path());
-    logged(&a, "start level 0 shape 5 runs 1");
+    logged(&a, "start level 0 shape 5 peak 0 runs 1");
 
-    // an engine on a simulated device plays what the session holds after each move
-    let (engine, mut dev) = simulated(dir.path());
-    engine
-        .set_project(s.handle().session.project().unwrap())
-        .unwrap();
-    engine.transport(ph_engine::TransportCommand::Play);
-    heard(&engine, &mut dev, "start level 0 shape 5");
-    // an agent moves the knob
-    run(
-        &a,
-        "sampler.control_set",
-        json!({ "instrument": 0, "control": level, "value": 30 }),
+    // an agent moves the knob, then a person (the panel sends the same request as the
+    // human caller); the Studio's own engine runs the script
+    let agent = Caller::agent("claude", Grant(vec![Scope::Full]));
+    let v = moved(&s, &a, &agent, level, &[30, 31, 32, 33]);
+    let p = moved(&s, &a, &Caller::human(), level, &[10, 11, 12, 13]);
+    assert_eq!(
+        (v, p),
+        (30, 10),
+        "heard at the first try once the plan runs"
     );
-    engine
-        .set_project(s.handle().session.project().unwrap())
-        .unwrap();
-    heard(&engine, &mut dev, "level 30 moves 1");
-    // a person: the panel sends this request as the human caller
-    s.handle()
-        .execute(
-            &Caller::human(),
-            Request::new(
-                "sampler.control_set",
-                json!({ "instrument": 0, "control": level, "value": 0 }),
-            ),
-        )
-        .unwrap();
-    engine
-        .set_project(s.handle().session.project().unwrap())
-        .unwrap();
-    heard(&engine, &mut dev, "level 0 moves 2");
-    drop(engine);
 
     // automation: one note a bar for four bars, the knob automated up to 100 before the first
     let pat =
@@ -302,38 +326,32 @@ fn ksp_controls_run_on_ui_control_from_an_agent_a_person_and_automation() {
 #[test]
 fn ksp_controls_and_persistent_values_survive_a_save_and_a_reopen() {
     let dir = tempfile::tempdir().unwrap();
+    let agent = Caller::agent("claude", Grant(vec![Scope::Full]));
     let runs = {
         let s = studio(dir.path(), Project::empty("ksp ui"));
         let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
         let (_, level, shape) = scripted(&a, dir.path());
-        logged(&a, "start level 0 shape 5 runs 1");
-        run(
-            &a,
-            "sampler.control_set",
-            json!({ "instrument": 0, "control": level, "value": 70 }),
-        );
+        logged(&a, "start level 0 shape 5 peak 0 runs 1");
+        // the knob's on ui_control sets $Peak: the script's own value, live only
+        assert_eq!(moved(&s, &a, &agent, level, &[70]), 70);
         run(
             &a,
             "sampler.control_set",
             json!({ "instrument": 0, "control": shape, "value": 1 }),
         );
-        // item 3 on the restart path: an instrument edit rebuilds the node and remakes the
-        // script; the knob and the menu start from their controls' values
-        run(
-            &a,
-            "sampler.zone_set",
-            json!({ "instrument": 0, "zones": [0], "set": { "volume_db": -1.0 } }),
-        );
-        let l = logged(&a, "start level 70 shape 9");
+        let l = log_until(&a, "the reported values", |l| {
+            l["instances"][0]["persistent"]["Peak"] == json!(70)
+        });
         let runs = l["instances"][0]["persistent"]["runs"].as_i64().unwrap();
-        assert!(runs >= 1, "{l}");
         let model = |s: &Studio| {
-            s.handle().session.project().unwrap().instruments[&InstrumentId(0)]
-                .script
-                .clone()
-                .unwrap()
+            s.handle().session.project().unwrap().instruments[&InstrumentId(0)].clone()
         };
-        assert!(model(&s).persistent.is_empty(), "not written yet");
+        let peak = |i: &HausInstrument| i.control_named("Peak").unwrap().value;
+        assert!(
+            model(&s).script.unwrap().persistent.is_empty(),
+            "not written yet"
+        );
+        assert_eq!(peak(&model(&s)), 0.0, "the model's Peak is the person's");
 
         let steps = s.handle().session.history().unwrap().len();
         let out = run(&a, "file.save", json!({}));
@@ -344,34 +362,29 @@ fn ksp_controls_and_persistent_values_survive_a_save_and_a_reopen() {
             "a save adds no undo step"
         );
         assert!(
-            model(&s).persistent.is_empty(),
+            model(&s).script.unwrap().persistent.is_empty() && peak(&model(&s)) == 0.0,
             "the session is as the person left it"
         );
-        // the person's own steps still undo cleanly: the zone edit, then the menu move
-        for _ in 0..2 {
-            let r = s
-                .handle()
-                .session
-                .undo(&Author::Agent("claude".into()), UndoMode::Stop)
-                .unwrap()
-                .expect("an undo");
-            assert!(r.conflicts.is_empty());
-        }
-        let p = s.handle().session.project().unwrap();
-        let c = &p.instruments[&InstrumentId(0)].controls;
-        assert_eq!(c[&ControlId(shape as u32)].value, 0.0);
-        assert_eq!(c[&ControlId(level as u32)].value, 70.0);
+        // the person's own steps still undo cleanly: the menu move
+        let r = s
+            .handle()
+            .session
+            .undo(&Author::Agent("claude".into()), UndoMode::Stop)
+            .unwrap()
+            .expect("an undo");
+        assert!(r.conflicts.is_empty());
+        let m = model(&s);
+        assert_eq!(m.controls[&ControlId(shape as u32)].value, 0.0);
+        assert_eq!(m.controls[&ControlId(level as u32)].value, 70.0);
         runs
     };
 
     // reopen what was saved
     let saved = ph_formats::load_project(dir.path()).unwrap();
     let inst = &saved.instruments[&InstrumentId(0)];
-    assert_eq!(
-        inst.script.as_ref().unwrap().persistent["runs"],
-        json!(runs),
-        "written by the save"
-    );
+    let persistent = &inst.script.as_ref().unwrap().persistent;
+    assert_eq!(persistent["runs"], json!(runs), "written by the save");
+    assert_eq!(persistent["Peak"], json!(70));
     let level = inst.control_named("Level").unwrap();
     assert_eq!(
         (level.kind, level.min, level.max, level.value),
@@ -386,10 +399,29 @@ fn ksp_controls_and_persistent_values_survive_a_save_and_a_reopen() {
             1.0
         )
     );
+    assert_eq!(
+        inst.control_named("Peak").unwrap().value,
+        70.0,
+        "the saved control has the value the script gave its widget"
+    );
     let s = studio(dir.path(), saved);
     let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
-    // the script's own value came back (and counted this instance)
-    logged(&a, &format!("start level 70 shape 9 runs {}", runs + 1));
+    // the script's own values came back (and this instance counted itself)
+    let first = format!("start level 70 shape 9 peak 70 runs {}", runs + 1);
+    logged(&a, &first);
+
+    // item 3 on the restart path: an instrument edit rebuilds the node and remakes the
+    // script; every bound widget starts from its control's value again. (The live $Peak the
+    // move set, 71, is the script's own until a save writes it: the restart starts it from
+    // its control, 70.)
+    let level = inst_control(&a, "Level");
+    assert_eq!(moved(&s, &a, &agent, level, &[71]), 71);
+    run(
+        &a,
+        "sampler.zone_set",
+        json!({ "instrument": 0, "zones": [0], "set": { "volume_db": -1.0 } }),
+    );
+    logged(&a, "start level 71 shape 9 peak 70");
     // re-applying the same script keeps every control as it is
     let out = run(
         &a,

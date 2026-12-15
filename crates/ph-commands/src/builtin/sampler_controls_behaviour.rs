@@ -535,6 +535,13 @@ fn ksp_widgets_without_a_control_kind_are_reported() {
     assert!(notes.iter().all(|n| n["kind"] == "skipped"), "{out}");
     assert!(notes[0]["detail"].as_str().unwrap().starts_with("line 2:"));
     // a script that does not compile is stored; the controls stay as they were
+    // a parameter this build does not know (`_GRID_*`) is logged, not a compile error
+    let out = set_ksp(
+        &mut r,
+        "on init\n  declare ui_knob $Ok (0, 10, 1)\n  set_control_par(get_ui_id($Ok), $CONTROL_PAR_GRID_X, 2)\nend on\n",
+    );
+    assert!(out["controls"]["error"].is_null(), "{out}");
+    assert_eq!(out["controls"]["updated"], json!([]), "{out}");
     let out = set_ksp(&mut r, "on init\n  declare ui_knob $Ok (0, 10\nend on\n");
     assert!(out["controls"]["error"].is_string(), "{out}");
     assert_eq!(r.inst().controls.len(), 1);
@@ -564,6 +571,11 @@ fn a_ksp_script_that_places_its_widgets_gets_a_generated_skin() {
     let skin = r.inst().skin.clone().expect("a skin");
     assert_eq!(skin.extra["generated"], json!("ksp"));
     validate_skin(&skin).unwrap();
+    // saved and loaded (ui/skin.toml), it is still the generated skin
+    let text = ph_formats::skin::skin_to_toml(&skin).unwrap();
+    let (back, _) = ph_formats::skin::skin_from_toml(&text).unwrap();
+    assert_eq!(back, skin);
+    assert!(ph_sampler_formats::ksp_ui::is_generated(&back));
     let at = |name: &str| {
         skin.widgets
             .iter()

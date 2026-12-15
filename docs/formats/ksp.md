@@ -864,10 +864,11 @@ distinct value that the command receiving it logs by name.
   nothing, so saved values are never overwritten with defaults.
 - **Settled (M3b/T6):** T5 let a widget that is not persistent start from its declaration on
   every load while the model's control kept its saved value; the rule above replaces that.
-  Trade-off: a persistent widget's value now comes from its control, so a value the script
-  itself gave a bound widget after `on init` lasts until the next start (the model's control
-  is the person's). A rebuild restores plain persistent variables from the last saved values
-  (a save or `sampler.script_persist` writes them).
+  A value the script itself gives a persistent bound widget after `on init` moves the control
+  live only; a **save** writes it into the saved control (and the persistent value), so it
+  comes back on reopen. Until a save, a restart (rebuild after an instrument edit, re-apply)
+  starts the widget from the model's control, and plain persistent variables from the last
+  saved values (a save or `sampler.script_persist` writes them).
 - **Widgets become controls (M3b/T6).** On `sampler.import` (a kept script) and on
   `sampler.script_set` with a KSP script, Beast runs `on init` without an instance
   (`ph_script::ksp::declared_widgets`) and makes one control per widget

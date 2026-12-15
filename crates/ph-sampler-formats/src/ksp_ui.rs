@@ -107,6 +107,58 @@ pub fn declared_names(inst: &HausInstrument) -> Vec<String> {
     }
 }
 
+/// The control values `inst`'s saved persistent values give its persistent KSP widgets that
+/// are bound to controls, where they differ from the controls' (a bound widget takes its
+/// control's value at every start, so a save writes these into the saved controls: what the
+/// script itself set comes back on reopen). Empty without a KSP script or when it does not
+/// run.
+pub fn persistent_control_values(inst: &HausInstrument) -> Vec<(ControlId, f32)> {
+    let Some(script) = inst
+        .script
+        .as_ref()
+        .filter(|s| s.language == ScriptLanguage::Ksp)
+    else {
+        return Vec::new();
+    };
+    // run on init with the saved values and no controls: the widgets take the saved values
+    let mut bare = inst.clone();
+    bare.controls.clear();
+    let Ok(widgets) = ksp::declared_widgets(&script.source, &script_info(&bare)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for w in widgets.iter().filter(|w| w.persistent && w.kind != "label") {
+        if !script.persistent.contains_key(&w.name) {
+            continue;
+        }
+        let Some(c) = inst
+            .controls
+            .values()
+            .find(|c| c.name == w.name)
+            .or_else(|| {
+                inst.controls
+                    .values()
+                    .find(|c| c.name.eq_ignore_ascii_case(&w.name))
+            })
+        else {
+            continue;
+        };
+        let v = match w.kind {
+            "menu" => match w.menu.iter().position(|m| m.1 == w.value) {
+                Some(i) => i as f32,
+                None => continue,
+            },
+            "button" | "switch" => w.value.clamp(0, 1) as f32,
+            _ => w.value as f32,
+        };
+        let v = c.snap(v);
+        if v != c.value {
+            out.push((c.id, v));
+        }
+    }
+    out
+}
+
 /// Makes `inst`'s controls (and generated skin) match the widgets its KSP script declares.
 /// Does nothing for an instrument without a KSP script. `Err` is the script's compile or
 /// `on init` error: the controls are left as they are.

@@ -421,6 +421,11 @@ pub(crate) fn save_native(ctx: &mut CommandCtx<'_>, p: SaveNative) -> CmdResult<
         && let Some(s) = out.script.as_mut()
     {
         s.persistent = values;
+        for (c, v) in ph_sampler_formats::ksp_ui::persistent_control_values(&out) {
+            if let Some(c) = out.controls.get_mut(&c) {
+                c.value = v;
+            }
+        }
     }
     out.id = InstrumentId(0);
     out.folder = None;
