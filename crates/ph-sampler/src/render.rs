@@ -49,6 +49,10 @@ pub struct Controls {
     pub sample_rate: f64,
     /// What instrument controls set (M3b/T2; empty tables = nothing bound).
     pub bound: crate::bind::Live,
+    /// Per group and per zone, what the instrument's script set (M3b/T3; empty without a
+    /// script).
+    pub script_group: Box<[crate::scripted::ScriptMods]>,
+    pub script_zone: Box<[crate::scripted::ScriptMods]>,
 }
 
 impl Default for Controls {
@@ -61,6 +65,8 @@ impl Default for Controls {
             pan: 0.0,
             sample_rate: 48_000.0,
             bound: crate::bind::Live::default(),
+            script_group: Box::new([]),
+            script_zone: Box::new([]),
         }
     }
 }
@@ -349,7 +355,10 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     if m.amp != 1.0 {
         vol *= m.amp;
     }
-    let mut p = v.note_pan + ctl.pan + m.pan;
+    // what the script changed (M3b/T3)
+    let (s_gain, s_pan, s_tune) = crate::scripted::offsets(v, ctl);
+    vol *= s_gain;
+    let mut p = v.note_pan + ctl.pan + m.pan + s_pan;
     if bpan != 0.0 {
         p += bpan;
     }
@@ -371,7 +380,7 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     } else {
         ctl.bend * plan.bend_down
     };
-    let mut semis = v.glide + bend as f64 + m.pitch as f64 / 100.0;
+    let mut semis = v.glide + s_tune + bend as f64 + m.pitch as f64 / 100.0;
     if bpitch != 0.0 {
         semis += bpitch;
     }
@@ -390,15 +399,24 @@ pub fn control(v: &mut Voice, plan: &Plan, ctl: &Controls) {
     }
     // filter
     if let Some(f) = &g.filter {
-        let (fc, res) = match gb {
-            Some(b) if b.cutoff.is_some() || b.resonance.is_some() || b.env_depth.is_some() => {
-                let mut f = f.clone();
+        // what the script set (M3b/T3) wins over a control binding (M3b/T2)
+        let sg = ctl.script_group.get(v.group);
+        let s_cut = sg.and_then(|s| s.cutoff);
+        let s_res = sg.and_then(|s| s.resonance);
+        let bound =
+            gb.filter(|b| b.cutoff.is_some() || b.resonance.is_some() || b.env_depth.is_some());
+        let (fc, res) = if bound.is_some() || s_cut.is_some() || s_res.is_some() {
+            let mut f = f.clone();
+            if let Some(b) = bound {
                 f.cutoff = b.cutoff.unwrap_or(f.cutoff);
                 f.resonance = b.resonance.unwrap_or(f.resonance);
                 f.env_depth = b.env_depth.unwrap_or(f.env_depth);
-                (cutoff_hz(&f, v.key, v.fenv.level(), m.cutoff), f.resonance)
             }
-            _ => (cutoff_hz(f, v.key, v.fenv.level(), m.cutoff), f.resonance),
+            f.cutoff = s_cut.unwrap_or(f.cutoff);
+            f.resonance = s_res.unwrap_or(f.resonance);
+            (cutoff_hz(&f, v.key, v.fenv.level(), m.cutoff), f.resonance)
+        } else {
+            (cutoff_hz(f, v.key, v.fenv.level(), m.cutoff), f.resonance)
         };
         let k = res_db_to_k(res + m.resonance);
         let gg = tpt_g(fc, sr as f32);

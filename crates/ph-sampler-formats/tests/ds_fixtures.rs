@@ -245,8 +245,10 @@ fn fixtures() -> Vec<Fixture> {
                     r2.release_decay_db
                 );
                 assert_eq!(zone_of(i, "cont.wav").trigger, ZoneTrigger::Attack);
-                has_note(i, "trigger:first");
-                has_note(i, "trigger:legato");
+                assert_eq!(zone_of(i, "first.wav").trigger, ZoneTrigger::First);
+                assert_eq!(zone_of(i, "leg.wav").trigger, ZoneTrigger::Legato);
+                lacks_note(i, "trigger:first");
+                lacks_note(i, "trigger:legato");
                 has_note(i, "sample:previousNotes");
                 has_note(i, "sample:legatoInterval");
             },
@@ -277,7 +279,13 @@ fn fixtures() -> Vec<Fixture> {
                     zone_of(i, "half.wav").cc_conditions.is_empty(),
                     "both ends must be set"
                 );
-                has_note(i, "sample:onLoCC");
+                let t = zone_of(i, "pedal.wav")
+                    .cc_trigger
+                    .clone()
+                    .expect("a CC trigger");
+                assert_eq!(t.controller, 64);
+                assert!(close(t.lo, 64.0 / 127.0) && close(t.hi, 1.0));
+                lacks_note(i, "sample:onLoCC");
             },
         },
         Fixture {
@@ -983,4 +991,73 @@ fn malformed_presets_are_refused_never_panic() {
         let i = DecentSampler.import(ImportInput::Path(&p)).unwrap();
         validate(&i).unwrap();
     }
+}
+
+/// M3b/T3, heard through the importer: a DecentSampler `trigger="legato"` sample sounds only
+/// over a held key, `trigger="first"` only alone, and an `onLoCC64` sample when CC 64 enters
+/// its range (a pattern lane), never from a note.
+#[test]
+fn ds_triggers_and_controller_samples_play_end_to_end() {
+    let preset = r#"<DecentSampler><groups><group>
+  <sample path="note.wav" rootNote="60" loNote="60" hiNote="60"/>
+  <sample path="leg.wav" rootNote="62" loNote="62" hiNote="62" trigger="legato"/>
+  <sample path="first.wav" rootNote="64" loNote="64" hiNote="64" trigger="first"/>
+  <sample path="pedal.wav" rootNote="60" loNote="100" hiNote="100" onLoCC64="64" onHiCC64="127"/>
+</group></groups></DecentSampler>"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    write_samples(
+        &src,
+        &[s("note.wav"), s("leg.wav"), s("first.wav"), s("pedal.wav")],
+    );
+    let path = src.join("t.dspreset");
+    std::fs::write(&path, preset).unwrap();
+    let imported = DecentSampler.import(ImportInput::Path(&path)).unwrap();
+    let folder = tmp.path().join("inst");
+    collect(&imported, &folder);
+    let mut inst = imported.instrument.clone();
+    inst.folder = Some("inst".into());
+    let p = project(
+        &inst,
+        &[
+            (60, 0, 6, 0.8),
+            (62, 2, 1, 0.8),
+            (64, 4, 1, 0.8),
+            (100, 6, 1, 0.8), // the pedal's key: a note never starts it
+            (62, 10, 1, 0.8),
+            (64, 12, 1, 0.8),
+        ],
+    );
+    let mut e = Edit::new(&p);
+    let pat = *e.project().patterns.keys().next().unwrap();
+    let ch = *e.project().channels.keys().next().unwrap();
+    for (step, value) in [(0u64, 0.0), (8, 1.0)] {
+        e.add_cc_point(
+            pat,
+            ch,
+            CcPointSpec {
+                controller: Controller::Cc(64),
+                tick: step * STEP,
+                value,
+                curve: CurveKind::Hold,
+                tension: 0.0,
+            },
+        )
+        .unwrap();
+    }
+    let a = render(&e.finish().0, tmp.path());
+    let rms = |from: f64, to: f64| {
+        let c = &a.channels[0][(from * 6000.0) as usize..(to * 6000.0) as usize];
+        (c.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / c.len() as f64).sqrt()
+    };
+    let loud = |r: f64| r > 0.01;
+    assert!(loud(rms(2.2, 3.8)), "legato over a held key");
+    assert!(!loud(rms(4.3, 5.8)), "no first over a held key");
+    assert!(!loud(rms(6.3, 7.9)), "the pedal waits for its CC");
+    assert!(
+        loud(rms(8.2, 9.8)),
+        "CC 64 entering the range sounds the pedal"
+    );
+    assert!(!loud(rms(10.3, 11.8)), "no legato alone");
+    assert!(loud(rms(12.2, 13.8)), "first alone");
 }

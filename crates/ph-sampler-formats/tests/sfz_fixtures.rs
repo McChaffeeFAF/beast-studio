@@ -304,8 +304,9 @@ fn fixtures() -> Vec<Fixture> {
                     (ZoneTrigger::Release, 10.0, true)
                 );
                 assert_eq!(zone(i, "att.wav").trigger, ZoneTrigger::Attack);
-                has_note(i, "opcode:trigger=first");
-                has_note(i, "opcode:trigger=legato");
+                assert_eq!(zone(i, "first.wav").trigger, ZoneTrigger::First);
+                assert_eq!(zone(i, "leg.wav").trigger, ZoneTrigger::Legato);
+                assert!(!notes(i).iter().any(|n| n.starts_with("opcode:trigger=")));
             },
         },
         Fixture {
@@ -761,6 +762,29 @@ fn fixtures() -> Vec<Fixture> {
             },
         },
         Fixture {
+            id: "F-SFZ-18",
+            sfz: "<region> sample=note.wav key=60
+                  <region> sample=pedal.wav lokey=-1 hikey=-1 pitch_keycenter=60 on_locc64=64 on_hicc64=127
+                  <region> sample=two.wav key=62 on_locc1=100 on_locc2=0 on_hicc2=10
+                  <region> sample=hd.wav lokey=-1 on_lohdcc64=0.5
+",
+            texts: vec![],
+            samples: vec![s("note.wav"), s("pedal.wav"), s("two.wav"), s("hd.wav")],
+            phrase: vec![(60, 0, 4, 0.8), (62, 6, 2, 0.8)],
+            check: |i| {
+                let t = zone(i, "pedal.wav").cc_trigger.clone().expect("a CC trigger");
+                assert_eq!(t.controller, 64);
+                assert!((t.lo - 64.0 / 127.0).abs() < 1e-6 && t.hi == 1.0);
+                assert_eq!(zone(i, "pedal.wav").keys, KeyRange::ALL);
+                let two = zone(i, "two.wav").cc_trigger.clone().expect("a CC trigger");
+                assert_eq!((two.controller, two.hi), (1, 1.0));
+                assert!(zone(i, "note.wav").cc_trigger.is_none());
+                assert_eq!(zones(i).len(), 3, "the high-definition trigger is skipped");
+                has_note(i, "opcode:on_loccN");
+                has_note(i, "opcode:on_lohdccN");
+            },
+        },
+        Fixture {
             id: "F-SFZ-17",
             sfz: "<global> sw_lokey=24 sw_hikey=25 sw_default=24\n\
                   <master> sw_last=24 sw_label=Sustain\n\
@@ -1091,4 +1115,76 @@ fn malformed_fixtures_never_panic() {
             }
         }
     }
+}
+
+/// RMS of the left channel over steps `a..b` (16th notes at 120 BPM: 6000 frames).
+fn rms_steps(x: &AudioBuffer, a: f64, b: f64) -> f64 {
+    let f = |s: f64| (s * 6000.0) as usize;
+    let c = &x.channels[0][f(a)..f(b)];
+    (c.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / c.len() as f64).sqrt()
+}
+
+/// M3b/T3, heard through the importer: an SFZ `trigger=legato` region sounds only over a
+/// held key, `trigger=first` only alone, and an `on_locc64` region when CC 64 enters its
+/// range (a pattern lane), never from a note.
+#[test]
+fn sfz_triggers_and_controller_regions_play_end_to_end() {
+    let f = Fixture {
+        id: "triggers",
+        sfz: "<region> sample=note.wav key=60\n\
+              <region> sample=leg.wav key=62 trigger=legato\n\
+              <region> sample=first.wav key=64 trigger=first\n\
+              <region> sample=pedal.wav lokey=-1 hikey=-1 pitch_keycenter=60 on_locc64=64 on_hicc64=127\n",
+        texts: vec![],
+        samples: vec![s("note.wav"), s("leg.wav"), s("first.wav"), s("pedal.wav")],
+        phrase: vec![
+            (60, 0, 6, 0.8),
+            (62, 2, 1, 0.8),  // over the held 60: legato sounds
+            (64, 4, 1, 0.8),  // over the held 60: first is silent
+            (62, 10, 1, 0.8), // alone: legato is silent
+            (64, 12, 1, 0.8), // alone: first sounds
+        ],
+        check: |_| {},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let main = write_fixture(&f, tmp.path());
+    let imported = Sfz.import(ImportInput::Path(&main)).unwrap();
+    let folder = folder_of(&imported);
+    let mut inst = imported.instrument.clone();
+    inst.folder = Some(
+        folder
+            .strip_prefix(tmp.path())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/"),
+    );
+    let p = project(&inst, &f.phrase);
+    let mut e = Edit::new(&p);
+    let pat = *e.project().patterns.keys().next().unwrap();
+    let ch = *e.project().channels.keys().next().unwrap();
+    for (step, value) in [(0u64, 0.0), (8, 1.0)] {
+        e.add_cc_point(
+            pat,
+            ch,
+            CcPointSpec {
+                controller: Controller::Cc(64),
+                tick: step * STEP,
+                value,
+                curve: CurveKind::Hold,
+                tension: 0.0,
+            },
+        )
+        .unwrap();
+    }
+    let a = render(&e.finish().0, tmp.path());
+    let loud = |r: f64| r > 0.01;
+    assert!(loud(rms_steps(&a, 2.2, 3.8)), "legato over a held key");
+    assert!(!loud(rms_steps(&a, 4.3, 5.8)), "no first over a held key");
+    assert!(!loud(rms_steps(&a, 6.5, 7.9)), "the pedal waits for its CC");
+    assert!(
+        loud(rms_steps(&a, 8.2, 9.8)),
+        "CC 64 entering the range sounds the pedal"
+    );
+    assert!(!loud(rms_steps(&a, 10.3, 11.8)), "no legato alone");
+    assert!(loud(rms_steps(&a, 12.2, 13.8)), "first alone");
 }

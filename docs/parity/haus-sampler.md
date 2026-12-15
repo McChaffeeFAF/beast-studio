@@ -54,7 +54,7 @@ opcode onto; the importer reports it, and a model change is needed to support it
 | Sample paths, `default_path`, case-insensitive fallback | §3.4 | must | 2026-11-05 (case fixed per path component, reported) | | | F-SFZ-12, F-SFZ-15 |
 | Built-in samples `*sine`, `*silence` / others | §3.4 | must / skip | `*sine` (looped 375 Hz table, tuned to the root), `*silence` | | other generators (reported, regions skipped) | F-SFZ-15 |
 | Key and velocity mapping, `key=` expansion, channel range | §4.1 | must | 2026-11-05 (regions not on channel 1 skipped and reported) | | `lokey=-1` regions (controller-triggered only) | F-SFZ-01 |
-| Triggers `attack`, `release`, `release_key`, `first`, `legato` | §4.2 | must | `attack`, `release`, `release_key` (release regions one-shot) | `first`, `legato` played as attack (model gap) | | F-SFZ-05 |
+| Triggers `attack`, `release`, `release_key`, `first`, `legato` | §4.2 | must | `attack`, `release`, `release_key` (release regions one-shot); `first` (no other key held) and `legato` (another key held) since M3b/T3 | | | F-SFZ-05, `ph-sampler` `first_and_legato_zones_follow_the_held_keys` |
 | `rt_decay` | §4.2 | must | 2026-11-05 | | `rt_dead` accepted, ignored (reported) | F-SFZ-05 |
 | Round robin `seq_length` / `seq_position` | §4.3 | must | 2026-11-05 (zone positions; the group's sequential cycle) | | | F-SFZ-04 |
 | Random `lorand` / `hirand` (seeded) | §4.3 | must | | the group's seeded random round robin (equal chances, never the same twice; reported) | with a sequence in the same region (reported) | F-SFZ-04 |
@@ -63,7 +63,7 @@ opcode onto; the importer reports it, and a model change is needed to support it
 | CC conditions `loccN/hiccN`, HD CCs, bend, channel aftertouch | §4.5 | must | `loccN`/`hiccN`, `lohdccN`/`hihdccN` (CC 0–127) | | bend and aftertouch conditions, extended-CC conditions (model gap, reported) | F-SFZ-07 |
 | Poly aftertouch, program, bpm, timer conditions | §4.5 | skip | | | reported | `opcodes::leftover` |
 | `set_ccN`, sustain opcodes | §4.5 | must | 2026-11-29 (M3/T8): `set_ccN` (0-127) and `set_hdccN` (0-1) start the controller at that value (`settings.initial_cc`, also kept in `extra["sfz.control"]`); a reset returns to it | | `sustain_sw=off`, `sustain_cc`, `sustain_lo` (model gap, reported) | F-SFZ-07 (sound checked at CC 1 = 64); ph-sampler `initial_controller_values_start_and_reset_the_controllers` |
-| CC-triggered regions `on_loccN/on_hiccN` | §4.6 | must | | | regions skipped and reported (model gap: zones trigger from notes only) | `region` mapper |
+| CC-triggered regions `on_loccN/on_hiccN` | §4.6 | must | `on_loccN`/`on_hiccN` since M3b/T3: the region starts when the CC enters the range, at its root key, as a one-shot (`lokey=-1` allowed) | a region on several controllers is triggered by the first (reported) | `on_lohdccN`/`on_hihdccN` and controllers above 127 skipped (reported) | F-SFZ-18, `ph-sampler` `controller_triggered_zones_start_on_entering_the_range` |
 | Extended CCs 128, 129, 131, 133, 135, 136 | §4.7 | must | as modulation sources: 128 bend, 129 aftertouch, 130 poly pressure, 131 velocity, 135 random | 133 (key) and 136 (bipolar random) through the nearest source (reported) | others (reported) | `cc_source` |
 | `offset`, `offset_random`, `offset_onccN`, `end` | §5 | must | 2026-11-05 (`end` inclusive; `end=0`/`-1` regions skipped) | | | F-SFZ-08 (sound checked) |
 | `delay`, `delay_random` | §5 | must | | `delay` added to the amp envelope's delay (reported) | `delay_random` (model gap, reported) | `region` mapper |
@@ -167,9 +167,9 @@ the Beast Sampler model has nothing to map onto; the importer reports it.
 | Volume in linear and dB | §3.2 | must | 2026-11-05 | | | F-DS-02 |
 | Sample mapping, start/end, tuning, pan, key tracking | §3.5 | must | 2026-11-05 (`end` inclusive; key tracking as a Key → pitch route) | tunings are applied in full under reduced key tracking (SPEC-GAP, reported) | | F-DS-01 |
 | `delay`, `delayUnit` | §3.5 | must | | played as the amp envelope's delay; beats at 120 BPM (reported) | | `dspreset::import_bytes` |
-| Triggers incl. `continuous`, `releaseTriggerDecay` | §3.5 | must | `attack`, `release`, `continuous`, dB decay | linear decay as a gain factor per second; `first`/`legato` play on every note (model gap, reported) | | F-DS-04 |
+| Triggers incl. `continuous`, `releaseTriggerDecay` | §3.5 | must | `attack`, `release`, `continuous`, dB decay; `first`/`legato` since M3b/T3 | linear decay as a gain factor per second | | F-DS-04 |
 | `previousNotes`, `legatoInterval` | §3.5 | must | | | model gap, reported (the sample plays without the condition) | F-DS-04 |
-| CC conditions and CC triggers | §3.5 | must | `loCCN`/`hiCCN` (both ends set) | | `onLoCCN`/`onHiCCN` CC-triggered samples (model gap, reported) | F-DS-05 |
+| CC conditions and CC triggers | §3.5 | must | `loCCN`/`hiCCN` (both ends set); `onLoCCN`/`onHiCCN` CC-triggered samples since M3b/T3 | a sample on several trigger controllers is triggered by the first (reported) | triggers on controllers above 127 (reported) | F-DS-05 |
 | Round robin (`seqMode` all four) | §3.5 | must | `always`, `round_robin`, `random` (positions from `seqPosition`; length kept) | `true_random` as random (never twice in a row; reported) | | F-DS-03 |
 | Loops, crossfade modes, `loopDuringRelease` | §3.5 | must | file markers, explicit points (inclusive end), crossfade, `loopDuringRelease=false` (loop exits) | linear crossfade mode with the sampler's curve (reported) | | F-DS-06 (sound checked) |
 | `ampEnvEnabled=false` (one-shot) | §3.4 | must | 2026-11-05 | | | F-DS-06 |
@@ -238,8 +238,7 @@ What the importers read but the Beast Sampler model does not play yet (M3/T8, 20
 **Cheap ones done in M3/T8:** initial controller values (`set_ccN`, `settings.initial_cc`, also settable with `sampler.set`), backward loops (SFZ `loop_type=backward`, EXS backward direction), and mono and legato groups returning to a key that is still held.
 
 **Playing and triggering:**
-- CC-triggered regions (SFZ `on_loccN`, DecentSampler `onLoCCN`): zones trigger from notes only.
-- `first` and `legato` triggers, and DecentSampler `previousNotes` and `legatoInterval`: they play as attack.
+- DecentSampler `previousNotes` and `legatoInterval`: the sample plays without the condition. (CC-triggered regions and the `first` and `legato` triggers play since M3b/T3.)
 - Bend and aftertouch conditions on zones, extended-CC (above 127) conditions, `sustain_sw`, `sustain_cc` and `sustain_lo`, `note_polyphony`, `delay_random`.
 - Key crossfades (SFZ). (`amplitude_onccN` plays from M3b/T2.)
 - SF2 velocity substitution, and the default modulators for vibrato depth by pressure and by mod wheel.

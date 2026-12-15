@@ -233,13 +233,13 @@ in all of them. An instrument without articulations plays every group.
 | `end` | integer | one past the last frame played | absent = the file's end |
 | `loop` | table | §4.7.1 | absent = no loop |
 | `reverse` | bool | plays `start..end` backwards | false |
-| `trigger` | string | `attack` (note-on), `release` (note-off, with the note's velocity), and from version 2 `first` (only a note-on with no other key held) and `legato` (only a note-on while another key is held); `first` and `legato` play as `attack` until M3b/T2, with a warning | `attack` |
+| `trigger` | string | `attack` (note-on), `release` (note-off, with the note's velocity), and from version 2 `first` (only a note-on with no other key held) and `legato` (only a note-on while another key is held); played since M3b/T3 | `attack` |
 | `one_shot` | bool | ignores note-off and plays to the end (drums) | false |
 | `release_decay_db` | float | release trigger only: dB quieter per second the note was held, 0..=200 | 0.0 |
 | `round_robin` | integer | position in its group's cycle, 0-based; the cycle length is the highest position + 1 | absent = plays every time |
 | `cc_conditions` | array of tables | `{ controller, lo, hi }` (0..1): plays only while every controller is in range | empty |
 | `crossfades` | array of tables | §4.7.2 | empty |
-| `cc_trigger` | table | version 2: `{ controller, lo, hi }` (controller 0..=127, `lo`..`hi` 0..1): the zone plays when that controller moves into the range, not from notes; model only until M3b/T2 (such zones are silent, with a warning) | absent |
+| `cc_trigger` | table | version 2: `{ controller, lo, hi }` (controller 0..=127, `lo`..`hi` 0..1): the zone plays when that controller moves into the range, not from notes; it plays at its root key with the last note's velocity, as a one-shot (since M3b/T3) | absent |
 
 #### 4.7.1 `loop`
 
@@ -305,7 +305,7 @@ over the control's range (`(value − min) / (max − min)`, 0 for an empty rang
 | `{ kind = "zone", zone, param }` | `gain`, `volume`, `pan`, `tune`, `fine` |
 | `{ kind = "lfo", group, lfo, param }` | LFO `lfo` (0..=3) of the group: `rate` (Hz) or `depth` (a factor on every route from that LFO) |
 | `{ kind = "effect", group, slot, param }` | the parameter `param` (the effect's own parameter id, as `node_params` lists it) of the group's effect number `slot` (0-based in `effects`) |
-| `{ kind = "script", variable }` | a script variable (M3b/T3) |
+| `{ kind = "script", variable }` | a script variable: no effect yet; a Luau script hears the control through `on_control` (M3b/T3) and reads no bound variable; KSP variable bindings are M3b/T5 |
 
 **Combining.** `gain` bindings and LFO `depth` bindings multiply (several controls can each
 scale a level); every other target takes the last value written, in control id order and then
@@ -342,9 +342,10 @@ without them read and write exactly as before.
 
 The text lives in the file, never in `instrument.toml`; saving writes it there through a
 temporary file. In a project the script is the object `instrument/<i>/script` (text included,
-one undoable patch: `sampler.script_set`). How it runs: `docs/formats/script-host.md`. **No
-script runs before M3b/T3 (Luau) and T5 (KSP)**; until then the instrument plays unscripted
-with a warning.
+one undoable patch: `sampler.script_set`). How it runs: `docs/formats/script-host.md`. Luau
+scripts run since M3b/T3 ([`luau-api.md`](luau-api.md)); KSP from M3b/T5 (until then a KSP
+instrument plays unscripted with a warning). `[script.persistent]` is kept and saved, but no
+Luau script writes it yet (Luau has no persistence call; KSP's `make_persistent` is T5).
 
 ### 4.10 KSP text from importers
 

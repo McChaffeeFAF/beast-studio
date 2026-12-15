@@ -29,6 +29,11 @@ pub struct Live {
     pub record: ph_engine::record::RecordStatus,
     /// An audio recording is running.
     pub recording: bool,
+    /// The running script instances, with their log (M3b/T3; refreshed about 10 times a
+    /// second, see [`SCRIPT_POLL_EVERY`]).
+    pub scripts: Vec<ph_engine::ScriptInstance>,
+    /// Live input to a scripted channel is heard this many frames late (one block).
+    pub script_latency_frames: u32,
 }
 
 impl Default for Live {
@@ -48,6 +53,8 @@ impl Default for Live {
             polls: 0,
             record: Default::default(),
             recording: false,
+            scripts: Vec::new(),
+            script_latency_frames: 0,
         }
     }
 }
@@ -131,6 +138,10 @@ pub enum Audition {
     InstrumentFile(std::path::PathBuf, ph_sampler_formats::Importers),
 }
 
+/// The script readouts are refreshed every this many polls (their log is a few hundred
+/// lines to copy; the panel does not need them at 120 Hz).
+pub const SCRIPT_POLL_EVERY: u64 = 12;
+
 /// Samples in the scope trace.
 pub const SCOPE_LEN: usize = 96;
 
@@ -209,6 +220,10 @@ fn run(engine: Arc<Engine>, ctx: Context, rx: Receiver<EngineMsg>, live: Arc<Mut
         let meters = engine.meters();
         let record = engine.record_status();
         let recording = engine.is_recording();
+        let polls = live.lock().unwrap().polls;
+        let scripts = polls
+            .is_multiple_of(SCRIPT_POLL_EVERY)
+            .then(|| (engine.script_instances(), engine.script_latency_frames()));
         // hold the peak briefly and let it fall ~ 20 dB/s
         let fall = 10f32.powf(-20.0 * dt / 20.0);
         peak.resize(meters.peak.len(), [0.0; 2]);
@@ -240,6 +255,10 @@ fn run(engine: Arc<Engine>, ctx: Context, rx: Receiver<EngineMsg>, live: Arc<Mut
             l.rms = meters.rms;
             l.scope = scope.iter().copied().collect();
             l.polls += 1;
+            if let Some((s, latency)) = scripts {
+                l.scripts = s;
+                l.script_latency_frames = latency;
+            }
             // keep the highest level seen since the UI last looked
             let held: Vec<_> = record
                 .inputs

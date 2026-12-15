@@ -44,6 +44,8 @@ pub mod env;
 pub mod plan;
 pub mod render;
 pub mod samples;
+pub mod scripted;
+mod triggers;
 pub mod voice;
 
 /// The script host (M3b): re-exported so the engine reaches it through the sampler.
@@ -221,6 +223,8 @@ pub struct HausSampler {
     /// Per key: (velocity, frame it started, note id) while held, for release triggers and
     /// for a mono or legato group's return to a key still down.
     held: [Option<(f32, u64, u32)>; 128],
+    /// The last note's velocity, for controller-triggered zones (M3b/T3; 1 before any note).
+    last_velocity: f32,
     /// Frames since the last reset.
     clock: u64,
     /// Per group, the round-robin position of the note being triggered (`u32::MAX` = not
@@ -239,6 +243,9 @@ pub struct HausSampler {
     scratch: Box<[f32]>,
     /// Control values (M3b), by index into [`Plan::controls`].
     controls: Box<[f64]>,
+    /// The control values the engine last set (its parameters): what a reset returns to
+    /// after the script moved a control (M3b/T3).
+    param_controls: Box<[f64]>,
     /// The instrument's script (M3b), when the host attached one.
     script: Option<Box<ScriptSide>>,
     /// Control bindings to effect parameters, resolved to chain slots (M3b/T2).
@@ -265,7 +272,26 @@ struct ScriptSide {
     pending: Option<(script::ScriptFactory, String, String)>,
     actions: Vec<script::Stamped<script::ScriptAction>>,
     events: Vec<Event>,
-    merged: Vec<Event>,
+    merged: Vec<ScriptItem>,
+    /// Per control (index into [`plan::Plan::controls`]), the value the script was last told
+    /// or set itself (M3b/T3: the control-changed callback).
+    controls: Box<[f32]>,
+}
+
+/// One step of a scripted block: an event for the sampler, or a script action at a frame.
+#[derive(Copy, Clone, Debug)]
+enum ScriptItem {
+    Event(Event),
+    Action(u32, script::ScriptAction),
+}
+
+impl ScriptItem {
+    fn frame(&self) -> u32 {
+        match self {
+            ScriptItem::Event(e) => e.frame,
+            ScriptItem::Action(f, _) => *f,
+        }
+    }
 }
 
 /// Room for one block's events and actions on a scripted sampler.
@@ -292,6 +318,7 @@ impl HausSampler {
             sinc: None,
             ctl: Controls::default(),
             held: [None; 128],
+            last_velocity: 1.0,
             clock: 0,
             rr_pos: vec![u32::MAX; groups].into_boxed_slice(),
             cut: vec![false; groups].into_boxed_slice(),
@@ -300,6 +327,7 @@ impl HausSampler {
             win: Box::new([]),
             chains: Chains::default(),
             scratch: Box::new([]),
+            param_controls: controls.clone(),
             controls,
             script: None,
             fx_binds: Vec::new(),
@@ -509,6 +537,7 @@ impl HausSampler {
             actions: Vec::with_capacity(SCRIPT_EVENTS),
             events: Vec::with_capacity(SCRIPT_EVENTS),
             merged: Vec::with_capacity(SCRIPT_EVENTS),
+            controls: self.controls.iter().map(|v| *v as f32).collect(),
         }));
     }
 
@@ -535,6 +564,23 @@ impl HausSampler {
         let t0 = self.clock;
         sc.port.begin();
         sc.events.clear();
+        // controls moved since the last block other than by this block's events (a project
+        // edit sets the parameter between blocks): the script hears of them at the block's
+        // start (M3b/T3)
+        for (i, told) in sc.controls.iter_mut().enumerate() {
+            if let (Some(v), Some(c)) = (self.controls.get(i), self.plan.controls.get(i))
+                && *v as f32 != *told
+            {
+                *told = *v as f32;
+                sc.port.live(
+                    t0,
+                    script::ScriptEvent::Control {
+                        control: c.control.id.0,
+                        value: *told,
+                    },
+                );
+            }
+        }
         for e in events {
             let at = t0 + e.frame as u64;
             match e.kind {
@@ -568,6 +614,18 @@ impl HausSampler {
                 ),
                 EventKind::AllNotesOff if e.frame == 0 => {}
                 _ => {
+                    // a control moved by its parameter or its controller: the script hears
+                    // of it on the one-block path (M3b/T3)
+                    let port = &mut sc.port;
+                    scripted::control_news(
+                        &self.plan,
+                        self.params.len(),
+                        &mut sc.controls,
+                        e,
+                        |control, value| {
+                            port.live(at, script::ScriptEvent::Control { control, value });
+                        },
+                    );
                     if sc.events.len() < sc.events.capacity() {
                         sc.events.push(*e);
                     }
@@ -582,43 +640,63 @@ impl HausSampler {
         let mut k = 0;
         for a in &sc.actions {
             let frame = (a.time.saturating_sub(t0) as usize).min(n.saturating_sub(1)) as u32;
-            let kind = match a.item {
+            let (item, then) = match a.item {
                 script::ScriptAction::NoteOn {
                     id,
                     key,
                     velocity,
                     tune,
+                    volume,
                     pan,
-                    ..
-                } => EventKind::NoteOn {
-                    note_id: id,
-                    key,
-                    velocity,
-                    pan,
-                    fine_pitch: tune * 100.0,
-                },
-                script::ScriptAction::NoteOff { id, key, velocity } => EventKind::NoteOff {
-                    note_id: id,
-                    key,
-                    velocity,
-                },
-                // per-note volume, pan and tune changes, group/zone parameters and control
-                // moves from scripts play from M3b/T2 and T3
-                _ => continue,
+                } => (
+                    ScriptItem::Event(Event {
+                        frame,
+                        kind: EventKind::NoteOn {
+                            note_id: id,
+                            key,
+                            velocity,
+                            pan,
+                            fine_pitch: tune * 100.0,
+                        },
+                    }),
+                    // the note's own volume change, once its voices exist
+                    (volume != 0.0).then_some(ScriptItem::Action(
+                        frame,
+                        script::ScriptAction::Volume {
+                            id,
+                            db: volume,
+                            relative: false,
+                        },
+                    )),
+                ),
+                script::ScriptAction::NoteOff { id, key, velocity } => (
+                    ScriptItem::Event(Event {
+                        frame,
+                        kind: EventKind::NoteOff {
+                            note_id: id,
+                            key,
+                            velocity,
+                        },
+                    }),
+                    None,
+                ),
+                other => (ScriptItem::Action(frame, other), None),
             };
             while k < sc.events.len() && sc.events[k].frame <= frame {
                 if sc.merged.len() < sc.merged.capacity() {
-                    sc.merged.push(sc.events[k]);
+                    sc.merged.push(ScriptItem::Event(sc.events[k]));
                 }
                 k += 1;
             }
-            if sc.merged.len() < sc.merged.capacity() {
-                sc.merged.push(Event { frame, kind });
+            for i in std::iter::once(item).chain(then) {
+                if sc.merged.len() < sc.merged.capacity() {
+                    sc.merged.push(i);
+                }
             }
         }
         while k < sc.events.len() {
             if sc.merged.len() < sc.merged.capacity() {
-                sc.merged.push(sc.events[k]);
+                sc.merged.push(ScriptItem::Event(sc.events[k]));
             }
             k += 1;
         }
@@ -650,9 +728,11 @@ impl HausSampler {
         self.rng.reset();
         self.reset_controllers();
         self.held = [None; 128];
+        self.last_velocity = 1.0;
         self.articulation = self.plan.default_articulation;
         self.clock = 0;
         self.chains.reset();
+        self.script_clear();
     }
 
     /// Starts the zones of `trigger` for one note. Real-time.
@@ -668,7 +748,44 @@ impl HausSampler {
         held_seconds: f64,
         mono_only: bool,
     ) {
+        if trigger == ZoneTrigger::Attack {
+            self.last_velocity = velocity;
+        }
+        self.start_zones(
+            None,
+            note_id,
+            key,
+            velocity,
+            pan,
+            fine,
+            trigger,
+            held_seconds,
+            mono_only,
+        );
+    }
+
+    /// [`Self::start_note`], or with `cc_zone` the one controller-triggered zone (M3b/T3).
+    /// Real-time.
+    #[allow(clippy::too_many_arguments)]
+    fn start_zones(
+        &mut self,
+        cc_zone: Option<u32>,
+        note_id: u32,
+        key: u8,
+        velocity: f32,
+        pan: f32,
+        fine: f32,
+        trigger: ZoneTrigger,
+        held_seconds: f64,
+        mono_only: bool,
+    ) {
         let vel7 = midi_velocity(velocity);
+        // the `first` and `legato` conditions (M3b/T3): is a key other than this one down?
+        let others_held = self
+            .held
+            .iter()
+            .enumerate()
+            .any(|(k, h)| k != key as usize && h.is_some());
         self.rr_pos.fill(u32::MAX);
         self.cut.fill(false);
         self.glided.fill(false);
@@ -680,9 +797,24 @@ impl HausSampler {
         } else {
             0.0
         };
-        for &zi in plan.zones_for(key, trigger) {
+        let one = cc_zone.map(|z| [z]);
+        let zones: &[u32] = match &one {
+            Some(z) => z,
+            None => plan.zones_for(key, trigger),
+        };
+        for &zi in zones {
             let z = &plan.zones[zi as usize];
             if vel7 < z.vel_lo || vel7 > z.vel_hi || !plan.group_plays(z.group, self.articulation) {
+                continue;
+            }
+            if cc_zone.is_none()
+                && trigger == ZoneTrigger::Attack
+                && match z.trigger {
+                    ZoneTrigger::First => others_held,
+                    ZoneTrigger::Legato => !others_held,
+                    _ => false,
+                }
+            {
                 continue;
             }
             if !z
@@ -808,7 +940,17 @@ impl HausSampler {
             ) else {
                 continue;
             };
-            let (amp, fenv) = self.shapes.get(gi).copied().unwrap_or_default();
+            let (mut amp, fenv) = self.shapes.get(gi).copied().unwrap_or_default();
+            if let Some(s) = self.ctl.script_group.get(gi) {
+                // the script's envelope stages (M3b/T3), for notes from now on
+                let frames = |sec: f32| (sec as f64 * self.sample_rate).round() as u32;
+                if let Some(a) = s.attack {
+                    amp.attack = frames(a);
+                }
+                if let Some(r) = s.release {
+                    amp.release = frames(r);
+                }
+            }
             let v = &mut self.pool.voices[slot];
             v.velocity = velocity;
             v.random = random;
@@ -938,7 +1080,12 @@ impl HausSampler {
             EventKind::Param { id, value } => self.set_param(id, value),
             EventKind::Cc { controller, value } => {
                 let c = controller as usize & 127;
+                let before = self.ctl.cc[c];
                 self.ctl.cc[c] = value;
+                // controller-triggered zones (M3b/T3)
+                if !self.plan.cc_zones.is_empty() {
+                    self.cc_triggers(controller, before, value);
+                }
                 for i in 0..self.plan.controls.len() {
                     let k = &self.plan.controls[i].control;
                     if k.cc == Some(controller) {
@@ -1090,6 +1237,7 @@ impl Processor for HausSampler {
         self.chains.activate(self.plan.groups.len(), info);
         self.size_fx_queues(info.max_frames);
         self.clear();
+        self.script_activate();
         self.apply_fx_now();
     }
 
@@ -1105,14 +1253,17 @@ impl Processor for HausSampler {
             self.script_events(n, io.events);
             let sc = self.script.as_deref_mut().expect("checked");
             let merged = std::mem::take(&mut sc.merged);
-            for e in &merged {
-                let f = (e.frame as usize).min(n);
+            for item in &merged {
+                let f = (item.frame() as usize).min(n);
                 if f > at {
                     self.render(io.outputs, at, f);
                     at = f;
                 }
                 self.frame = f as u32;
-                self.event(e);
+                match item {
+                    ScriptItem::Event(e) => self.event(e),
+                    ScriptItem::Action(_, a) => self.apply_script(*a),
+                }
             }
             if let Some(sc) = self.script.as_deref_mut() {
                 sc.merged = merged;
@@ -1165,7 +1316,11 @@ impl Processor for HausSampler {
     fn set_param(&mut self, id: ParamId, value: f64) {
         let i = id.0 as usize;
         if i >= self.params.len() {
-            self.set_control(i - self.params.len(), value);
+            let j = i - self.params.len();
+            self.set_control(j, value);
+            if let (Some(p), Some(v)) = (self.param_controls.get_mut(j), self.controls.get(j)) {
+                *p = *v;
+            }
         } else if let Some(p) = self.desc.params.get(i) {
             self.params[i] = p.clamp(value);
             self.sync_params();

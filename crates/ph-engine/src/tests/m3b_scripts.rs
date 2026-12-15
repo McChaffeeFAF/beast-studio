@@ -18,11 +18,17 @@ const HARMONY: &str = "interval=7 delay=100";
 
 /// One tone instrument (`gen:tone`, root 69) on channel 0, a melody over 4 bars, `script`
 /// as its Luau text (run by the test engine), and `controls` added to it.
-fn scripted_song(script: Option<&str>) -> Project {
+pub(super) fn scripted_song(script: Option<&str>) -> Project {
+    scripted_song_with(script, |_| {})
+}
+
+/// [`scripted_song`] with its one group changed by `group` first.
+pub(super) fn scripted_song_with(script: Option<&str>, group: impl FnOnce(&mut Group)) -> Project {
     let mut e = Edit::new(&Project::empty("scripted"));
     let i = e.add_instrument(HausInstrument::new("Lead")).unwrap();
     let mut g = Group::new("tone");
     g.amp_env.release = 0.05;
+    group(&mut g);
     let g = e.add_group(i, g).unwrap();
     e.add_zone(
         i,
@@ -57,7 +63,7 @@ fn scripted_song(script: Option<&str>) -> Project {
 
 /// A note edit (the node is kept) and an instrument edit (the node, and so the script
 /// instance, is rebuilt).
-fn note_edit(p: &Project) -> Project {
+pub(super) fn note_edit(p: &Project) -> Project {
     let mut e = Edit::new(p);
     let pat = *p.patterns.keys().next().unwrap();
     e.add_note(pat, ChannelId(0), NoteSpec::new(76, 7 * STEP, STEP))
@@ -65,7 +71,7 @@ fn note_edit(p: &Project) -> Project {
     e.finish().0
 }
 
-fn instrument_edit(p: &Project) -> Project {
+pub(super) fn instrument_edit(p: &Project) -> Project {
     let mut e = Edit::new(p);
     e.update_zone(InstrumentId(0), ZoneId(0), |z| z.volume_db = -2.0)
         .unwrap();
@@ -73,7 +79,7 @@ fn instrument_edit(p: &Project) -> Project {
 }
 
 /// `run_sim`, also returning the engine's script underruns.
-fn run_sim_counted(
+pub(super) fn run_sim_counted(
     initial: &Project,
     script: &[(usize, Act)],
     frames: usize,
@@ -107,7 +113,7 @@ fn run_sim_counted(
     (out, st.script_underruns, engine.script_instances())
 }
 
-fn check_live_matches_offline(
+pub(super) fn check_live_matches_offline(
     p: &Project,
     script: &[(usize, Act)],
     frames: usize,
@@ -165,7 +171,7 @@ fn a_scripted_instrument_renders_live_exactly_as_offline() {
     assert!(differs, "the script added notes");
 }
 
-fn script_without_edits() -> Vec<(usize, Act)> {
+pub(super) fn script_without_edits() -> Vec<(usize, Act)> {
     vec![(0, Act::T(TransportCommand::Play))]
 }
 
@@ -175,7 +181,8 @@ fn an_unscripted_note_path_is_untouched_by_a_failed_script() {
     // had none, bit for bit, and the log says why
     let frames = SR as usize * 2;
     let play = script_without_edits();
-    let bad = scripted_song(Some("function on_note(e) end"));
+    // (a syntax error: not test-engine text, and with the `luau` feature not Luau either)
+    let bad = scripted_song(Some("function on_note(e)"));
     let plain = scripted_song(None);
     let a = run_offline(&bad, &play, frames, 256, 1);
     let b = run_offline(&plain, &play, frames, 256, 1);
@@ -187,7 +194,7 @@ fn an_unscripted_note_path_is_untouched_by_a_failed_script() {
         inst[0]
             .lines
             .iter()
-            .any(|l| l.message.contains("cannot run")),
+            .any(|l| l.message.contains("cannot run") || l.message.contains("stopped")),
         "{:?}",
         inst[0].lines
     );
@@ -315,7 +322,7 @@ fn a_starved_link_counts_underruns() {
 
 /// The tone instrument with a `Level` knob bound to its group's gain (0..1), at `value`,
 /// learned to CC 11.
-fn controlled(value: f32) -> Project {
+pub(super) fn controlled(value: f32) -> Project {
     let p = scripted_song(None);
     let mut e = Edit::new(&p);
     let mut c = Control::new("Level", ControlKind::Knob, 0.0, 1.0);

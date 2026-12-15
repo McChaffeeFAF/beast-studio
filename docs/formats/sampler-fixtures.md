@@ -34,7 +34,7 @@ a reference, and that import → save as native → reopen renders identically.
 
 | Format | Fixtures | Defined in |
 |---|---|---|
-| SFZ | F-SFZ-01 … F-SFZ-17 | [`sfz.md` §18](sfz.md#18-fixture-plan-generated-never-copied) |
+| SFZ | F-SFZ-01 … F-SFZ-18 | [`sfz.md` §18](sfz.md#18-fixture-plan-generated-never-copied) |
 | SF2 / SF3 | F-SF2-01 … F-SF2-12, F-SF3-01, F-SF3-02 | [`sf2.md` §12](sf2.md#12-fixture-plan-generated-never-copied) |
 | DecentSampler | F-DS-01 … F-DS-15 | [`dspreset.md` §8](dspreset.md#8-fixture-plan-generated-never-copied) |
 | EXS24 | F-EXS-01 … F-EXS-10 | [`exs.md` §10](exs.md#10-fixture-plan-generated-never-copied) |

@@ -516,8 +516,48 @@ impl Mapper<'_> {
             }
         };
 
+        // ---- controller triggers (on_loccN/on_hiccN, M3b/T3): the region starts when the
+        // controller moves into the range; its key range does not matter (lokey=-1 is usual)
+        let mut cc_trigger = None;
+        let on: Vec<u32> = {
+            let mut v = o.numbered("on_locc");
+            v.extend(o.numbered("on_hicc"));
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        if let Some(&n) = on.first() {
+            let lo = o.num(&format!("on_locc{n}"), 0.0, 127.0).unwrap_or(0.0) / 127.0;
+            let hi = o.num(&format!("on_hicc{n}"), 0.0, 127.0).unwrap_or(127.0) / 127.0;
+            if n > 127 {
+                o.notes.skip(
+                    format!("opcode:on_locc{n}"),
+                    "triggers on extended controllers are not supported; the region was skipped",
+                );
+                return None;
+            }
+            if on.len() > 1 {
+                o.notes.approx(
+                    "opcode:on_loccN",
+                    "a region triggered by several controllers is triggered by the first only",
+                );
+            }
+            cc_trigger = Some(CcTrigger {
+                controller: n as u8,
+                lo: lo as f32,
+                hi: hi as f32,
+            });
+        }
+        if !o.numbered("on_lohdcc").is_empty() || !o.numbered("on_hihdcc").is_empty() {
+            o.notes.skip(
+                "opcode:on_lohdccN",
+                "high-definition controller triggers were skipped: the sampler triggers zones from MIDI CCs",
+            );
+            return None;
+        }
+
         // ---- mapping and conditions (§4.1, §4.5)
-        if o.raw("lokey") == Some("-1") || o.raw("hikey") == Some("-1") {
+        if cc_trigger.is_none() && (o.raw("lokey") == Some("-1") || o.raw("hikey") == Some("-1")) {
             o.notes.skip(
                 "region:lokey=-1",
                 "regions reached only through controller triggers were skipped",
@@ -530,7 +570,13 @@ impl Mapper<'_> {
                 .unwrap_or(d)
                 .clamp(0, 127) as u8
         };
-        let (klo, khi) = (key(&mut o, "lokey", 0), key(&mut o, "hikey", 127));
+        let (klo, khi) = if cc_trigger.is_some()
+            && (o.raw("lokey") == Some("-1") || o.raw("hikey") == Some("-1"))
+        {
+            (0, 127)
+        } else {
+            (key(&mut o, "lokey", 0), key(&mut o, "hikey", 127))
+        };
         let vlo = o.int("lovel", 0.0, 127.0).unwrap_or(1);
         let vhi = o.int("hivel", 0.0, 127.0).unwrap_or(127);
         if klo > khi || vlo > vhi {
@@ -551,18 +597,6 @@ impl Mapper<'_> {
             );
             return None;
         }
-        if !o.numbered("on_locc").is_empty()
-            || !o.numbered("on_hicc").is_empty()
-            || !o.numbered("on_lohdcc").is_empty()
-            || !o.numbered("on_hihdcc").is_empty()
-        {
-            o.notes.skip(
-                "opcode:on_loccN",
-                "controller-triggered regions were skipped: the sampler triggers zones from notes only",
-            );
-            return None;
-        }
-
         let mut zone = Zone::new(
             GroupId(0),
             SampleRef::File(String::new()),
@@ -573,16 +607,15 @@ impl Mapper<'_> {
             lo: if vlo <= 1 { 0 } else { vlo as u8 },
             hi: vhi as u8,
         };
+        zone.cc_trigger = cc_trigger;
 
         // ---- trigger (§4.2)
         let trig = o.kw("trigger");
         match trig.as_deref() {
             None | Some("attack") => {}
             Some("release") | Some("release_key") => zone.trigger = ZoneTrigger::Release,
-            Some(t @ ("first" | "legato")) => o.notes.approx(
-                format!("opcode:trigger={t}"),
-                "played as an attack trigger: the sampler has no first/legato note conditions",
-            ),
+            Some("first") => zone.trigger = ZoneTrigger::First,
+            Some("legato") => zone.trigger = ZoneTrigger::Legato,
             Some(t) => o.notes.skip(
                 format!("opcode:trigger={t}"),
                 "unknown trigger mode; played as attack",

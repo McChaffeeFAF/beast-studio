@@ -13,5 +13,9 @@ ph-node.workspace = true
 ph-dsp.workspace = true
 ph-script.workspace = true
 
+[features]
+# Luau scripts run (M3b/T3): forwards `ph-script/luau`. Off by default (see ph-script).
+luau = ["ph-script/luau"]
+
 [dev-dependencies]
 assert_no_alloc.workspace = true

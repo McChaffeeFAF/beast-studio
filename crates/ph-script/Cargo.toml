@@ -7,5 +7,14 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# The Luau engine (M3b/T3). Off by default so crates below the front ends (`ph-engine`, and
+# with it the Miri and loom jobs) never build the C++ Luau VM; `ph-control` switches it on.
+luau = ["dep:mlua"]
+
 [dependencies]
 rtrb.workspace = true
+# Luau through mlua (M3b/T1a conditions 1-7, docs/formats/m3b-dependencies.md): feature
+# `luau` only, no `send` (the state lives on the script thread). Pinned exactly: the Luau
+# version is part of the determinism contract (interrupt counts), see `luau::LUAU_VERSION`.
+mlua = { version = "=0.12.3", features = ["luau"], optional = true }

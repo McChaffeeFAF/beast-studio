@@ -47,10 +47,12 @@ pub enum Tab {
     Sound,
     Instrument,
     Report,
+    /// The script panel (M3b/T3, `sampler_script`).
+    Script,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 8] = [
         Tab::Zones,
         Tab::Groups,
         Tab::Articulations,
@@ -58,6 +60,7 @@ impl Tab {
         Tab::Sound,
         Tab::Instrument,
         Tab::Report,
+        Tab::Script,
     ];
 
     pub fn title(self) -> &'static str {
@@ -69,6 +72,7 @@ impl Tab {
             Tab::Sound => "Envelopes, filter, LFOs",
             Tab::Instrument => "Instrument",
             Tab::Report => "Import report",
+            Tab::Script => "Script",
         }
     }
 }
@@ -249,6 +253,10 @@ pub fn show(ui: &mut Ui, core: &mut AppCore, channel: ChannelId) {
                     crate::controls_ui::panel(ui, core, inst, channel, &theme);
                 }
                 Tab::Report => import_report(ui, inst, &theme),
+                Tab::Script => {
+                    let live = core.link.snapshot();
+                    crate::sampler_script::panel(ui, &live, inst, channel, &theme)
+                }
             });
     }
     core.sampler.insert(id, view);
@@ -303,6 +311,11 @@ fn header(ui: &mut Ui, core: &mut AppCore, inst: &HausInstrument, ch: ChannelId,
             ))
             .color(c.dim),
         );
+        // the added live latency of a scripted instrument (M3b/T3)
+        if crate::sampler_script::script_runs(inst) {
+            let live = core.link.snapshot();
+            crate::sampler_script::readout(ui, &live, inst, theme);
+        }
     });
     ui.horizontal_wrapped(|ui| {
         if btn(ui, "Save as Beast Sampler instrument…")

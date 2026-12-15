@@ -80,6 +80,9 @@ pub struct ScriptLog {
     /// The script runs (false before it is made, when it could not be made, or after its
     /// memory cap stopped it).
     running: AtomicBool,
+    /// The script thread has tried to make the script (whether or not it could): until then
+    /// `running` is false only because the instance is new.
+    made: AtomicBool,
 }
 
 #[derive(Default)]
@@ -116,6 +119,12 @@ impl ScriptLog {
     /// True while the script runs.
     pub fn running(&self) -> bool {
         self.running.load(Relaxed)
+    }
+
+    /// True once the script thread has tried to make the script (it then runs, or the log
+    /// says why it could not).
+    pub fn made(&self) -> bool {
+        self.made.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn clear(&self) {
@@ -169,6 +178,9 @@ impl Worker {
         };
         self.log.push(host.take_log());
         self.log.running.store(host.running(), Relaxed);
+        self.log
+            .made
+            .store(true, std::sync::atomic::Ordering::Release);
         self.covered.store(host.covered(), Release);
         Some(host)
     }
@@ -296,11 +308,22 @@ impl Drop for ScriptThread {
     }
 }
 
+/// Nanoseconds every script thread has spent running hosts (making engines and running
+/// callbacks), for load measurements (M3b/T3: the perf bench reports the script thread's
+/// load beside the audio thread's).
+static BUSY_NANOS: AtomicU64 = AtomicU64::new(0);
+
+/// See [`BUSY_NANOS`]: the script threads' busy time so far, process-wide.
+pub fn script_busy_nanos() -> u64 {
+    BUSY_NANOS.load(Relaxed)
+}
+
 /// The script thread's loop. Hosts (and their engines) are made, run and dropped here.
 fn run(shared: Arc<Shared>) {
     let mut hosts: Vec<(Weak<Worker>, ScriptHost)> = Vec::new();
     while !shared.stop.load(Relaxed) {
         if !shared.paused.load(Relaxed) {
+            let busy = std::time::Instant::now();
             let workers: Vec<Arc<Worker>> = shared
                 .workers
                 .lock()
@@ -320,6 +343,7 @@ fn run(shared: Arc<Shared>) {
                     w.step(h);
                 }
             }
+            BUSY_NANOS.fetch_add(busy.elapsed().as_nanos() as u64, Relaxed);
         }
         std::thread::park_timeout(Duration::from_millis(5));
     }
@@ -345,6 +369,13 @@ impl ScriptFeed {
     /// The transport was reset; time restarts at `time`.
     pub fn reset(&mut self, time: SampleTime) {
         let _ = self.tx.push(Input::Reset(time));
+    }
+
+    /// Live input that reached the engine at `time` (a controller moved on a keyboard): the
+    /// port stamps it one block later, as [`ScriptPort::live`] does (M3b/T3). Observed only:
+    /// it is not played unscripted on an underrun.
+    pub fn live(&mut self, time: SampleTime, item: ScriptEvent) {
+        let _ = self.tx.push(Input::Live(Stamped { time, item }));
     }
 }
 
@@ -381,6 +412,9 @@ pub struct ScriptPort {
     skip_below: SampleTime,
     live_latency: u64,
     started: bool,
+    /// How long a waiting policy waits for a block (`None`: [`WAIT_LIMIT`] or
+    /// [`SYNC_LIMIT`]).
+    wait_limit: Option<Duration>,
 }
 
 /// Creates the link for one script instance: the sampler's port and the engine's feed.
@@ -441,6 +475,7 @@ fn link_with(
             skip_below: 0,
             live_latency: 256,
             started: false,
+            wait_limit: None,
         },
         ScriptFeed { tx: feed_tx },
     )
@@ -465,6 +500,13 @@ impl ScriptPort {
 
     pub fn live_latency(&self) -> u64 {
         self.live_latency
+    }
+
+    /// How long a [`ScriptPolicy::Wait`] or [`ScriptPolicy::Sync`] block waits for the script
+    /// thread before it counts an underrun (default 5 s and 60 s). Under `Sync` an underrun
+    /// is a timeout, which an offline render reports as an error (M3b/T3). Control thread.
+    pub fn set_wait_limit(&mut self, limit: Duration) {
+        self.wait_limit = Some(limit);
     }
 
     fn send(&mut self, input: Input) -> bool {
@@ -510,8 +552,11 @@ impl ScriptPort {
                         self.reset_seq = self.sent;
                     }
                 }
-                Input::Live(_) => {
-                    let _ = self.send(input);
+                Input::Live(e) => {
+                    let _ = self.send(Input::Live(Stamped {
+                        time: e.time + self.live_latency,
+                        item: e.item,
+                    }));
                 }
             }
         }
@@ -582,11 +627,13 @@ impl ScriptPort {
         self.drain();
         let mut ready = self.ready(end);
         if !ready && self.policy != ScriptPolicy::Live {
-            let limit = if self.policy == ScriptPolicy::Wait {
-                WAIT_LIMIT
-            } else {
-                SYNC_LIMIT
-            };
+            let limit = self
+                .wait_limit
+                .unwrap_or(if self.policy == ScriptPolicy::Wait {
+                    WAIT_LIMIT
+                } else {
+                    SYNC_LIMIT
+                });
             let t0 = Instant::now();
             while !ready && t0.elapsed() < limit {
                 self.thread.wake();
@@ -774,7 +821,10 @@ mod tests {
         // the script catches up; its late actions for the block are dropped
         thread.set_paused(false);
         let t0 = Instant::now();
-        while !port.ready(512) && t0.elapsed() < Duration::from_secs(5) {
+        // (every input consumed: `covered` can fall again while the worker is part-way through)
+        while !(port.ready(512) && port.worker.consumed.load(Acquire) >= port.sent)
+            && t0.elapsed() < Duration::from_secs(5)
+        {
             std::thread::yield_now();
         }
         out.clear();

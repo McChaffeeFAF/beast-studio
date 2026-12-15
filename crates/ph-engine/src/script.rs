@@ -35,6 +35,7 @@
 //! - Choke groups do not cut a scripted channel's sequenced notes in T0 (they never reach
 //!   the channel's event list); see `docs/formats/script-host.md`.
 
+use crate::cc::CcLaneStream;
 use crate::plan::{ACTIVE_CAP, NoteEv};
 use crate::stream::StreamPolicy;
 use ph_core::ChannelId;
@@ -64,6 +65,10 @@ pub(crate) struct ScriptCtx {
     pub factory: Option<ScriptFactory>,
     /// The log of each scripted channel's current instance.
     pub logs: Arc<Mutex<BTreeMap<ChannelId, Arc<ScriptLog>>>>,
+    /// How long a block waits for the script thread under the waiting policies before it
+    /// counts an underrun (`None`: 5 s simulated, 60 s offline). Offline, an underrun is a
+    /// render error ([`ScriptCtx::timed_out`]). Tests shorten it.
+    pub wait_limit: Option<std::time::Duration>,
 }
 
 impl ScriptCtx {
@@ -78,7 +83,20 @@ impl ScriptCtx {
             underruns: Arc::new(AtomicU64::new(0)),
             factory: test_factory(),
             logs: Arc::new(Mutex::new(BTreeMap::new())),
+            wait_limit: None,
         }
+    }
+
+    /// Offline only (the `Sync` policy, where a block waits for its script): the error for a
+    /// render in which a script did not answer in time, so the render is never returned with
+    /// unscripted blocks in it (M3b/T3).
+    pub fn timed_out(&self) -> Option<String> {
+        let n = self.underruns.load(std::sync::atomic::Ordering::Relaxed);
+        (self.policy == ScriptPolicy::Sync && n > 0).then(|| {
+            format!(
+                "a script did not answer in time ({n} block(s) waited past the limit); the render is incomplete"
+            )
+        })
     }
 
     /// Lists `channel`'s current script instance (a rebuilt node replaces the old one).
@@ -105,9 +123,21 @@ impl ScriptCtx {
 /// In this crate's tests, scripts run on the Rust test engine
 /// (`ph_sampler::script::testing`): a script whose text it reads (`interval=7 delay=100`)
 /// runs, anything else reports why it cannot. Never in a real build.
+///
+/// With the `luau` feature, text the test engine cannot read goes to the real engine of its
+/// language instead, so Luau scripts run for real in the same tests (M3b/T3).
 #[cfg(test)]
 fn test_factory() -> Option<ScriptFactory> {
-    Some(ph_sampler::script::testing::factory())
+    let harmony = ph_sampler::script::testing::factory();
+    Some(Arc::new(
+        move |language: &str, source: &str| match harmony(language, source) {
+            Ok(e) => Ok(e),
+            Err(_) if ph_sampler::script::runs(language) => {
+                ph_sampler::script::create_engine(language, source)
+            }
+            Err(why) => Err(why),
+        },
+    ))
 }
 
 #[cfg(not(test))]
@@ -142,6 +172,9 @@ pub(crate) struct Lead {
     /// The stretches of script time the lead walked, `(front, pos, len)`, still ahead of or at
     /// the clock: where the lead expects the transport to be.
     segs: Vec<(u64, i64, u64)>,
+    /// The next segment first sends each controller lane's value in force (play start,
+    /// resync, loop wrap), as the sampler's own lane chase does.
+    chase: bool,
 }
 
 impl Lead {
@@ -159,6 +192,17 @@ impl Lead {
             next_id: 0,
             batch: Vec::with_capacity(4 * ACTIVE_CAP),
             segs: Vec::with_capacity(SEGMENTS),
+            chase: false,
+        }
+    }
+
+    /// A controller that moved live (a keyboard's knob, bend or pressure) at the chunk's
+    /// start: the script hears it on the one-block path (M3b/T3). `controller` as
+    /// [`ScriptEvent::Controller`].
+    pub fn live_controller(&mut self, controller: u8, value: f32) {
+        if self.started {
+            self.feed
+                .live(self.clock, ScriptEvent::Controller { controller, value });
         }
     }
 
@@ -187,11 +231,31 @@ impl Lead {
     }
 
     /// Feeds the chunk `[a, a + n)` and the lookahead after it. `resync`: the note stream
-    /// may have changed (a plan swap, play start).
+    /// may have changed (a plan swap, play start). Without controller lanes (tests).
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn chunk(
         &mut self,
         stream: &[NoteEv],
+        a: i64,
+        n: u64,
+        playing: bool,
+        resync: bool,
+        looping: Option<(i64, i64)>,
+        end: Option<i64>,
+    ) {
+        self.chunk_with_lanes(stream, &[], a, n, playing, resync, looping, end);
+    }
+
+    /// [`Lead::chunk`] that also walks the channel's controller lanes (M3b/T3): their events
+    /// reach the script's controller callback ahead, like notes, in the engine's event order
+    /// (note-offs, then controllers, then note-ons at one time). Observed only: the sampler
+    /// still applies the lanes itself.
+    #[allow(clippy::too_many_arguments)]
+    pub fn chunk_with_lanes(
+        &mut self,
+        stream: &[NoteEv],
+        lanes: &[CcLaneStream],
         a: i64,
         n: u64,
         playing: bool,
@@ -209,11 +273,13 @@ impl Lead {
                 self.pos = a;
                 self.front = self.clock;
                 self.cursor = stream.partition_point(|e| e.start < a);
+                self.chase = true;
             } else if resync {
                 self.cursor = stream.partition_point(|e| e.start < self.pos);
+                self.chase = true;
             }
             let target = self.clock + n + LOOKAHEAD_FRAMES;
-            self.advance(stream, target, looping, end);
+            self.advance(stream, lanes, target, looping, end);
             self.feed.horizon(target);
         }
         self.clock += n;
@@ -249,6 +315,7 @@ impl Lead {
     fn advance(
         &mut self,
         stream: &[NoteEv],
+        lanes: &[CcLaneStream],
         target: u64,
         looping: Option<(i64, i64)>,
         end: Option<i64>,
@@ -261,6 +328,7 @@ impl Lead {
                 self.release_all();
                 self.pos = s;
                 self.cursor = stream.partition_point(|x| x.start < s);
+                self.chase = true;
             }
             if let Some(x) = end
                 && self.pos >= x
@@ -297,7 +365,7 @@ impl Lead {
                 let t = self.front + (e.start - self.pos) as u64;
                 self.batch.push((
                     t,
-                    1,
+                    2,
                     e.key,
                     id,
                     ScriptEvent::NoteOn {
@@ -314,6 +382,7 @@ impl Lead {
                     end: e.end,
                 });
             }
+            self.lanes(lanes, seg, end);
             // note-offs in [pos, seg) (the engine releases a note when its end < chunk end)
             let mut k = 0;
             while k < self.active.len() {
@@ -344,6 +413,46 @@ impl Lead {
             }
             self.front += len;
             self.pos = seg;
+        }
+    }
+
+    /// Controller lane events in `[pos, seg)` (and the chase first, when due) into the batch.
+    /// Stateless like the sampler's lane scheduling: a binary search per lane.
+    fn lanes(&mut self, lanes: &[CcLaneStream], seg: i64, end: Option<i64>) {
+        let chase = std::mem::take(&mut self.chase);
+        // controllers never crowd out notes
+        let room = self.batch.capacity() / 2;
+        for lane in lanes {
+            let controller = match lane.controller {
+                ph_core::Controller::Cc(n) => n & 127,
+                ph_core::Controller::PitchBend => ph_sampler::script::CONTROLLER_PITCH_BEND,
+            };
+            let ev = &lane.events[..];
+            let lo = ev.partition_point(|e| e.sample < self.pos);
+            let push = |b: &mut Vec<_>, t: u64, value: f32| {
+                if b.len() < room {
+                    b.push((
+                        t,
+                        1,
+                        controller,
+                        0,
+                        ScriptEvent::Controller { controller, value },
+                    ));
+                }
+            };
+            if chase && lo > 0 && ev.get(lo).is_none_or(|e| e.sample != self.pos) {
+                push(&mut self.batch, self.front, ev[lo - 1].value);
+            }
+            for e in &ev[lo..] {
+                if e.sample >= seg || end.is_some_and(|x| e.sample >= x) {
+                    break;
+                }
+                push(
+                    &mut self.batch,
+                    self.front + (e.sample - self.pos) as u64,
+                    e.value,
+                );
+            }
         }
     }
 }

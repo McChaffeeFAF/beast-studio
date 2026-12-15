@@ -12,7 +12,8 @@ ph-analysis.workspace = true
 ph-core.workspace = true
 ph-node.workspace = true
 ph-commands.workspace = true
-ph-engine.workspace = true
+# Luau scripts run in every front end (M3b/T3)
+ph-engine = { workspace = true, features = ["luau"] }
 ph-formats.workspace = true
 ph-sampler-formats.workspace = true
 schemars.workspace = true

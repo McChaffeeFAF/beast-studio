@@ -409,7 +409,7 @@ struct ZoneAdd {
     /// start, end, loop {mode forward|ping_pong|backward, start, end, crossfade, on_release
     /// continue|exit} (frames of the file), reverse, trigger (attack|release|first|legato), one_shot,
     /// release_decay_db, round_robin (position, 0-based), cc_conditions, crossfades,
-    /// cc_trigger {controller, lo, hi} (a controller-triggered zone, silent until M3b/T3).
+    /// cc_trigger {controller, lo, hi} (a controller-triggered zone, M3b/T3).
     zones: Vec<Map<String, Value>>,
 }
 

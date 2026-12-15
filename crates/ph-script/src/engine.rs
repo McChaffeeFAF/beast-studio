@@ -96,9 +96,30 @@ pub trait ScriptEngine {
     /// (their timers are dropped by the host). Script variables may stay.
     fn reset(&mut self) {}
 
+    /// True when [`ScriptEngine::reset`] makes the engine new (its variables gone) and the
+    /// host must run **init** again (M3b/T3; the Luau engine does, so a play after a stop
+    /// renders exactly like a fresh offline render). Default false: variables stay.
+    fn fresh_on_reset(&self) -> bool {
+        false
+    }
+
     /// Memory the instance holds now, bytes (for [`Budget::memory_bytes`]).
     fn memory_used(&self) -> usize {
         0
+    }
+
+    /// The instance's limits, given by the host once, before **init** (M3b/T3). An engine
+    /// that can enforce the memory cap itself (Luau's allocator limit) does so; the host
+    /// still checks [`ScriptEngine::memory_used`] after every callback.
+    fn set_budget(&mut self, budget: Budget) {
+        let _ = budget;
+    }
+
+    /// `Some(reason)` once the engine cannot run again (its script did not compile, its top
+    /// level failed, or it reached the memory cap): the host stops it for good and the
+    /// instrument plays unscripted (M3b/T3). Checked after every callback.
+    fn stopped(&self) -> Option<String> {
+        None
     }
 }
 

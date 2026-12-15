@@ -105,6 +105,9 @@ impl ScriptHost {
             init_out: Vec::new(),
             overruns: 0,
         };
+        if let Some(e) = h.engine.as_mut() {
+            e.set_budget(cfg.budget);
+        }
         let mut out = Vec::new();
         h.callback(0, None, &mut out);
         h.init_out = out;
@@ -190,12 +193,31 @@ impl ScriptHost {
                 self.timers.clear();
                 self.notes.sounding.clear();
                 self.ignored_ons.clear();
-                self.init_out.clear();
+                // what init did is still owed (a group parameter or control it set): it is
+                // delivered at the reset's time with the first input after it (M3b/T3; the
+                // engine always resets at play start, before any event)
+                for a in &mut self.init_out {
+                    a.time = t;
+                }
+                self.init_out.retain(|a| {
+                    !matches!(
+                        a.item,
+                        ScriptAction::NoteOn { .. } | ScriptAction::NoteOff { .. }
+                    )
+                });
                 self.rng = self.cfg.seed;
                 self.next_note = 0;
                 self.horizon = t;
+                let mut fresh = false;
                 if let Some(e) = self.engine.as_mut() {
                     e.reset();
+                    fresh = e.fresh_on_reset();
+                }
+                if fresh {
+                    // a new instance: init again, its actions owed to the first input
+                    let mut out = Vec::new();
+                    self.callback(t, None, &mut out);
+                    self.init_out = out;
                 }
             }
         }
@@ -341,7 +363,18 @@ impl ScriptHost {
                     });
                 }
                 let mem = engine.memory_used();
-                if mem > self.cfg.budget.memory_bytes {
+                if let Some(why) = engine.stopped() {
+                    self.log.push(LogLine {
+                        time,
+                        level: LogLevel::Error,
+                        line: None,
+                        message: format!(
+                            "the script is stopped ({why}); the instrument plays unscripted"
+                        ),
+                    });
+                    self.engine = None;
+                    Some(err)
+                } else if mem > self.cfg.budget.memory_bytes {
                     self.log.push(LogLine {
                         time,
                         level: LogLevel::Error,

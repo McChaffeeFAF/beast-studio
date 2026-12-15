@@ -1,4 +1,5 @@
-//! The Beast Sampler script host (M3b/T0 contract; Luau arrives in T3, compiled KSP in T5).
+//! The Beast Sampler script host (M3b/T0 contract; Luau in T3 behind the `luau` feature,
+//! compiled KSP in T5).
 //!
 //! A script reacts to an instrument's events (notes, releases, controllers, controls, timers)
 //! and answers with actions (play a note, ignore an event, change tune, volume or pan, set a
@@ -45,6 +46,7 @@
 //! - [`engine`]: the [`ScriptEngine`] trait engines implement and the [`Ctx`] they act through.
 //! - [`host`]: [`ScriptHost`], the deterministic schedule around one engine.
 //! - [`link`]: the script thread and the lock-free link between it and the audio thread.
+//! - `luau` (feature `luau`): the Luau engine, `LuauEngine`.
 //! - [`testing`]: a Rust test engine (harmony note, seeded velocity, one timer) for tests in
 //!   any crate. It is not a saved script language.
 //!
@@ -54,11 +56,14 @@
 pub mod engine;
 pub mod host;
 pub mod link;
+#[cfg(feature = "luau")]
+pub mod luau;
 pub mod testing;
 pub mod types;
 
 pub use engine::{Budget, Ctx, Overrun, ScriptEngine, ScriptError, ScriptFactory};
 pub use host::{HostConfig, ScriptHost};
+pub use link::script_busy_nanos;
 pub use types::*;
 
 /// How far ahead of the audio thread sequenced events are sent to the script, in frames
@@ -91,21 +96,26 @@ pub(crate) fn splitmix64(state: &mut u64) -> u64 {
 /// language`). The test engine in [`testing`] is not one of them.
 pub const LANGUAGES: &[&str] = &["luau", "ksp"];
 
-/// True when scripts in `language` run in this build. **T0:** none do; a host then plays
-/// the instrument unscripted without linking it to the script thread at all.
+/// True when scripts in `language` run in this build: Luau when the crate is built with its
+/// `luau` feature (the front ends switch it on; M3b/T3), KSP from M3b/T5. A script that does
+/// not run is reported and its instrument plays unscripted, without a link to the script
+/// thread.
 pub fn runs(language: &str) -> bool {
-    let _ = language;
-    false
+    language == "luau" && cfg!(feature = "luau")
 }
 
-/// The engine for a saved script, in this build. **T0:** no language runs yet (Luau is
-/// M3b/T3, KSP M3b/T5), so every script is reported and the instrument plays unscripted.
-pub fn create_engine(language: &str, _source: &str) -> Result<Box<dyn ScriptEngine>, String> {
+/// The engine for a saved script, in this build (made on the script thread). Luau runs with
+/// the `luau` feature; KSP is M3b/T5. The error is the reason, shown in the script log; the
+/// instrument then plays unscripted.
+pub fn create_engine(language: &str, source: &str) -> Result<Box<dyn ScriptEngine>, String> {
     match language {
-        "luau" => Err(
-            "Luau scripts do not run in this build yet (M3b/T3); the instrument plays unscripted"
-                .into(),
-        ),
+        #[cfg(feature = "luau")]
+        "luau" => luau::LuauEngine::new(source).map(|e| Box::new(e) as Box<dyn ScriptEngine>),
+        #[cfg(not(feature = "luau"))]
+        "luau" => {
+            let _ = source;
+            Err("Luau scripts do not run in this build (it was built without Luau); the instrument plays unscripted".into())
+        }
         "ksp" => Err(
             "KSP scripts do not run in this build yet (M3b/T5); the instrument plays unscripted"
                 .into(),
