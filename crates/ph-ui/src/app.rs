@@ -399,6 +399,12 @@ impl PhApp {
         self.core
             .auto_editors
             .retain(|c, _| p.clips.get(c).is_some_and(|c| c.automation().is_some()));
+        // unapplied script edits live while a window of their instrument is open (M3b/T6)
+        let ws = &self.ws;
+        self.core.script_drafts.retain(|i, _| {
+            p.channels_playing(*i)
+                .any(|c| ws.is_visible(WindowId::Instrument(c.id)))
+        });
     }
 
     pub fn reset_layout(&mut self) {

@@ -105,7 +105,27 @@ pub struct Widget {
     pub persistent: bool,
     /// The instrument control bound to it.
     pub control: Option<u32>,
+    /// `[x, y, width, height]` from `$CONTROL_PAR_POS_X/_Y`, `_WIDTH`, `_HEIGHT`, when the
+    /// script placed it (`POS_X` or `POS_Y` set); a width or height of 0 was not given
+    /// (M3b/T6: the generated skin).
+    pub position: Option<[i32; 4]>,
     pub line: u32,
+}
+
+/// The widgets a script declares that have no control kind (`ui_table`, `ui_xy`, ...,
+/// ksp.md Part 6): `(ui_<kind>, line)` in line order. Empty when the script does not
+/// compile (M3b/T6: the import report lists them).
+pub fn skipped_widgets(source: &str) -> Vec<(String, u32)> {
+    let Ok(prog) = compile::compile(source) else {
+        return Vec::new();
+    };
+    prog.report
+        .into_iter()
+        .filter(|(n, _)| {
+            n.strip_prefix("ui_")
+                .is_some_and(|k| names::UNSUPPORTED_WIDGETS.contains(&k))
+        })
+        .collect()
 }
 
 /// The widgets a script declares, after its `on init` ran against `info` (for T6's
@@ -251,7 +271,6 @@ impl ScriptEngine for KspEngine {
             ));
         }
         self.report(ctx);
-        let carried = self.carried.is_some();
         let (saved, controls) = match self.carried.take() {
             Some(c) => c,
             None => (
@@ -272,7 +291,6 @@ impl ScriptEngine for KspEngine {
                 return Err(ScriptError::new(None, why));
             }
         };
-        vm.carried_controls = carried;
         let r = vm.init(ctx);
         if let Some(s) = vm.stopped.clone() {
             self.stopped = Some(s);

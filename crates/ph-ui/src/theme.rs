@@ -65,6 +65,20 @@ pub struct Colors {
     pub ghost: Color32,
     pub playhead: Color32,
     pub selection: Color32,
+    // -- the script editor's highlighting (M3b/T6), derived unless the file sets them -------
+    /// Keywords (default: accent).
+    pub code_keyword: Color32,
+    /// Host API names: callbacks, host functions, KSP built-ins (default: pattern c5).
+    pub code_api: Color32,
+    /// KSP variables `$x %a ~r @s !s ?r` (default: pattern c3, or a light agent colour when
+    /// c3 is near the number colour's hue).
+    pub code_variable: Color32,
+    /// String literals (default: ok).
+    pub code_string: Color32,
+    /// Number literals (default: warn).
+    pub code_number: Color32,
+    /// Comments (default: dim).
+    pub code_comment: Color32,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -372,6 +386,21 @@ impl Theme {
             ghost: opt("ghost", dim)?,
             playhead: opt("playhead", accent_hot)?,
             selection: opt("selection", text)?,
+            code_keyword: opt("code_keyword", accent)?,
+            code_api: opt("code_api", pattern[4])?,
+            code_variable: opt("code_variable", {
+                // pattern c3, unless it sits on the numbers' hue: then a light agent colour
+                let (v, n) = (pattern[2], get("warn")?);
+                match (hue(v), hue(n)) {
+                    (Some(a), Some(b)) if hue_distance(a, b) < 15.0 => {
+                        lerp(get("agent")?, text, 0.35)
+                    }
+                    _ => v,
+                }
+            })?,
+            code_string: opt("code_string", get("ok")?)?,
+            code_number: opt("code_number", get("warn")?)?,
+            code_comment: opt("code_comment", dim)?,
         };
         let id = raw
             .id
@@ -570,6 +599,21 @@ impl Theme {
             vec![0x94a3b8]
         } else {
             v
+        }
+    }
+
+    /// The script editor's colour for a token (M3b/T6).
+    pub fn syntax(&self, token: crate::script_highlight::Token) -> Color32 {
+        use crate::script_highlight::Token;
+        let c = &self.colors;
+        match token {
+            Token::Plain => c.text,
+            Token::Keyword => c.code_keyword,
+            Token::Api => c.code_api,
+            Token::Variable => c.code_variable,
+            Token::String => c.code_string,
+            Token::Number => c.code_number,
+            Token::Comment => c.code_comment,
         }
     }
 
@@ -795,6 +839,38 @@ mod tests {
     fn contrast(a: Color32, b: Color32) -> f64 {
         let (la, lb) = (luminance(a), luminance(b));
         (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    /// M3b/T6: the script editor's token colours, in every built-in theme, are readable on
+    /// the editor's background (bg0, egui's code background) and tell the tokens apart: no two
+    /// share a colour, and the coloured ones keep some hue (or lightness) apart.
+    #[test]
+    fn syntax_colours_are_readable_and_distinct_in_every_theme() {
+        use crate::script_highlight::Token;
+        for t in [Theme::neon_red(), Theme::neon_slate(), Theme::red_line()] {
+            let bg = t.colors.bg0;
+            for tok in Token::ALL {
+                let c = t.syntax(tok);
+                let need = if tok == Token::Comment { 4.5 } else { 5.0 };
+                assert!(
+                    contrast(c, bg) >= need,
+                    "{}: {tok:?} on bg0: {:.1}",
+                    t.name,
+                    contrast(c, bg)
+                );
+            }
+            for (i, a) in Token::ALL.iter().enumerate() {
+                for b in &Token::ALL[i + 1..] {
+                    let (ca, cb) = (t.syntax(*a), t.syntax(*b));
+                    assert_ne!(ca, cb, "{}: {a:?} and {b:?} share a colour", t.name);
+                    let apart = match (hue(ca), hue(cb)) {
+                        (Some(x), Some(y)) => hue_distance(x, y) >= 15.0,
+                        _ => true, // a grey against a colour, or two greys
+                    } || contrast(ca, cb) >= 1.5;
+                    assert!(apart, "{}: {a:?} and {b:?} look alike", t.name);
+                }
+            }
+        }
     }
 
     #[test]

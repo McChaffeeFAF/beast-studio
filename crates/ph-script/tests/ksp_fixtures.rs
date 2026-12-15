@@ -81,7 +81,8 @@ pub fn instrument(n: u32) -> InstrumentInfo {
         }
         19 => {
             i.controls = vec![
-                control(0, "Spread", 0.0, 100.0, 0.0),
+                // as the import makes them: at the declared values (M3b/T6)
+                control(0, "Spread", 0.0, 100.0, 20.0),
                 control(1, "Depth", -50.0, 50.0, 0.0),
                 control(2, "Mode", 0.0, 2.0, 0.0),
                 control(3, "Hold", 0.0, 1.0, 0.0),
@@ -89,7 +90,7 @@ pub fn instrument(n: u32) -> InstrumentInfo {
                 control(5, "Info", 0.0, 0.0, 0.0),
             ];
         }
-        20 => i.controls = vec![control(0, "Cut", 0.0, 1000.0, 0.0)],
+        20 => i.controls = vec![control(0, "Cut", 0.0, 1000.0, 450.0)],
         28 => {
             i.groups = vec![group(0, "a"), group(1, "b")];
             i.zones = vec![zone(0, 0), zone(1, 1)];
@@ -649,11 +650,7 @@ fn f18_controller_swell() {
 fn f19_ui_widgets() {
     check(
         19,
-        &[
-            "@0 control 0 20",
-            "@100 on 60 v100 n1 pan 0.3",
-            "@300 off 60 n1",
-        ],
+        &["@100 on 60 v100 n1 pan 0.3", "@300 off 60 n1"],
         &[
             "@0 info L34 spread 30",
             "@10 info L37 mode 20",
@@ -713,19 +710,47 @@ fn f19_widgets_seam_and_persistence() {
         ]
     );
     let mut reopened = info.clone();
-    reopened.persistent = saved;
-    // the controls kept whatever the user left them at, Depth included
-    reopened.controls[1].value = 25.0;
+    reopened.persistent = saved.clone();
+    // the model's controls kept the moves (Mode's value is the entry's index), and the
+    // user left Depth at 25
+    for (c, v) in [(0, 30.0), (1, 25.0), (2, 2.0), (3, 1.0)] {
+        reopened.controls[c].value = v;
+    }
     let w = ksp::declared_widgets(&src, &reopened).unwrap();
     let v: Vec<i32> = w.iter().map(|w| w.value).collect();
-    assert_eq!(v[..4], [30, 0, 20, 1], "Depth is not persistent: back to 0");
+    assert_eq!(
+        v[..4],
+        [30, 25, 20, 1],
+        "Depth is not persistent: it takes its control's saved value (M3b/T6)"
+    );
+    // a bound widget is its control, persistent or not: a stale saved value never moves it
+    reopened.controls[0].value = 70.0;
+    let w = ksp::declared_widgets(&src, &reopened).unwrap();
+    assert_eq!(w[0].value, 70);
+    // without its control, the saved value restores the widget
+    let mut unbound = info.clone();
+    unbound.persistent = saved;
+    unbound.controls.clear();
+    let w = ksp::declared_widgets(&src, &unbound).unwrap();
+    let v: Vec<i32> = w.iter().map(|w| w.value).collect();
+    assert_eq!(v[..4], [30, 0, 20, 1]);
+    // with nothing saved, every widget takes its control's value, not its declaration
+    let mut fresh = info.clone();
+    fresh.controls[0].value = 55.0;
+    fresh.controls[1].value = -7.0;
+    fresh.controls[1].max = 500.0;
+    let w = ksp::declared_widgets(&src, &fresh).unwrap();
+    assert_eq!((w[0].value, w[1].value), (55, -7));
+    fresh.controls[1].value = 400.0;
+    let w = ksp::declared_widgets(&src, &fresh).unwrap();
+    assert_eq!(w[1].value, 50, "clamped to the widget's range");
 }
 
 #[test]
 fn f20_control_pars() {
     check(
         20,
-        &["@0 control 0 450"],
+        &[],
         &[
             "@0 warn L25 unsupported, skipped: $CONTROL_PAR_PICTURE (line 25)",
             "@0 info L20 0 1000 450",

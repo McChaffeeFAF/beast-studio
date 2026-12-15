@@ -360,6 +360,10 @@ pub struct AppCore {
     pub sampler: HashMap<ph_core::InstrumentId, crate::sampler_ui::SamplerView>,
     /// Skin images decoded and uploaded once per instrument and skin (M3b/T4).
     pub skins: HashMap<ph_core::InstrumentId, crate::skin_ui::SkinTextures>,
+    /// The script editor's unapplied edits, by instrument (M3b/T6). Never project data: kept
+    /// while the instrument's window is open, dropped when it closes or when the project's
+    /// script catches up with them.
+    pub script_drafts: HashMap<ph_core::InstrumentId, crate::sampler_script::ScriptDraft>,
 }
 
 /// A window's scroll area, as last drawn.
@@ -516,6 +520,7 @@ impl AppCore {
             rec: Default::default(),
             sampler: HashMap::new(),
             skins: HashMap::new(),
+            script_drafts: HashMap::new(),
         };
         core.fix_selection();
         Ok(core)

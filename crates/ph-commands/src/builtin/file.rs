@@ -96,14 +96,66 @@ struct Save {
 
 fn write_project(ctx: &mut CommandCtx<'_>, path: &str) -> CmdResult<CommandOutput> {
     let dir = ctx.host.resolve_path(path, FileAccess::Write)?;
-    ph_formats::save_project(ctx.project, &dir).map_err(|e| CmdError::Host(e.to_string()))?;
+    // the values KSP scripts made persistent are written with every save (M3b/T6, owner
+    // decision 2026-12-15): into what is written, not into the session, so a save adds no
+    // undo step and leaves the history as the person made it
+    let (live, persisted) = with_live_persistent(ctx.host, ctx.project);
+    let project = live.as_ref().unwrap_or(ctx.project);
+    ph_formats::save_project(project, &dir).map_err(|e| CmdError::Host(e.to_string()))?;
     // plugin states live beside project.json (DESIGN §10)
     let states = ctx.host.save_plugin_states(ctx.project, &dir)?;
     let mut out = json!({ "path": dir });
     if !states.is_empty() {
         out["plugin_states"] = json!(states);
     }
+    if !persisted.is_empty() {
+        out["script_persistent"] = json!(persisted);
+    }
     Ok(CommandOutput::value(out))
+}
+
+/// The project with the persistent values its running scripts reported, where they differ
+/// from the saved ones (`None` when none do), and the instruments that changed. What
+/// `sampler.script_persist` writes as an undo step, a save writes on its own. A persistent
+/// KSP widget bound to a control also gives the saved control its value (the script may
+/// have set it), so it comes back on reopen (M3b/T6).
+pub(crate) fn with_live_persistent(
+    host: &dyn Host,
+    project: &Project,
+) -> (Option<Project>, Vec<InstrumentId>) {
+    let mut copy: Option<Project> = None;
+    let mut changed = Vec::new();
+    for id in project.instruments.keys() {
+        let Some(values) = live_persistent(host, project, *id) else {
+            continue;
+        };
+        let p = copy.get_or_insert_with(|| project.clone());
+        if let Some(inst) = std::sync::Arc::make_mut(&mut p.instruments).get_mut(id)
+            && let Some(s) = inst.script.as_mut()
+        {
+            s.persistent = values;
+            for (c, v) in ph_sampler_formats::ksp_ui::persistent_control_values(inst) {
+                if let Some(c) = inst.controls.get_mut(&c) {
+                    c.value = v;
+                }
+            }
+            changed.push(*id);
+        }
+    }
+    (copy, changed)
+}
+
+/// The persistent values instrument `id`'s running script reported, when they differ from
+/// its saved ones.
+pub(crate) fn live_persistent(
+    host: &dyn Host,
+    project: &Project,
+    id: InstrumentId,
+) -> Option<std::collections::BTreeMap<String, Value>> {
+    let script = project.instruments.get(&id)?.script.as_ref()?;
+    let status = host.script_status(project, id).ok()?;
+    let values = status.instances.into_iter().find_map(|i| i.persistent)?;
+    (values != script.persistent).then_some(values)
 }
 
 fn save(ctx: &mut CommandCtx<'_>, p: Save) -> CmdResult<CommandOutput> {

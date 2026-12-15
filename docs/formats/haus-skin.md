@@ -165,3 +165,12 @@ An unknown `kind` is kept (it round-trips) and draws nothing, with a warning.
 the images are copied into `ui/` under their preset-relative paths
 (`images/knob.png` → `ui/images/knob.png`); what is not drawn is reported as
 `ui:skin:<element>`.
+
+## 5. From a KSP script (M3b/T6)
+
+A KSP script that places its widgets (`$CONTROL_PAR_POS_X` / `_POS_Y`) gets a generated skin
+on `sampler.import` and `sampler.script_set`: built-in images only (no files), the layout
+rules in [`ksp.md`](ksp.md) Part 8. Its top level carries `generated = "ksp"`. A re-apply of
+the script rewrites or removes only a skin with that mark; an imported or hand-made skin is
+kept. `sampler.skin_set` drops the mark, so a skin an agent or person writes, even one read
+back from a generated skin, is theirs from then on.

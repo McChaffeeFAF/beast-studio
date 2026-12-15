@@ -536,7 +536,7 @@ fn an_agent_scripts_a_native_instrument_and_the_render_matches_the_oracle() {
         "the edited script runs",
     );
     assert_eq!(l["instances"][0]["running"], true, "{l}");
-    assert_eq!(l["errors"].as_array().map_or(0, Vec::len), 0, "{l}");
+    assert_eq!(l["errors"], json!([]), "{l}");
 
     // a 16-bar part: a root every half bar (I, IV, V, ii in C)
     let pat = call(&a, "add_pattern", json!({ "name": "Part" }))
@@ -661,7 +661,12 @@ fn the_example_instruments_run_and_render_deterministically() {
         .value()
         .unwrap()["results"][0]["result"]
             .clone();
-        assert!(!l.to_string().contains("error"), "{}: {l}", ex.name());
+        assert_eq!(l["errors"], json!([]), "{}: {l}", ex.name());
+        assert!(
+            !l["instances"].to_string().contains("\"error\""),
+            "{}: {l}",
+            ex.name()
+        );
         call(
             &a,
             "run",

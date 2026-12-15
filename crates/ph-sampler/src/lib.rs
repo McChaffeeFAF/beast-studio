@@ -44,6 +44,7 @@ pub mod env;
 pub mod plan;
 pub mod render;
 pub mod samples;
+pub mod script_info;
 pub mod scripted;
 mod triggers;
 pub mod voice;

@@ -121,7 +121,10 @@ fn skin_set(ctx: &mut CommandCtx<'_>, p: SkinSet) -> CmdResult<CommandOutput> {
     let skin = match (p.skin, p.remove) {
         (Some(_), true) => return invalid("give a skin or remove: true, not both"),
         (None, false) => return invalid("give a skin, or remove: true"),
-        (Some(s), false) => {
+        (Some(mut s), false) => {
+            // a skin written here is the person's own, even one read from a generated skin
+            // (M3b/T6): a later KSP re-apply leaves it alone
+            s.extra.remove(ph_sampler_formats::ksp_ui::GENERATED);
             check(inst, &s)?;
             Some(s)
         }
