@@ -242,7 +242,7 @@ Status per criterion: **met** (by the named tests, which run in CI on Windows, L
   - **The fix:** the engine now carries the values the script was told (`Carried`, from the dropped plan's shadow) into the plan that replaces it, so the move reaches the script as a move (`ph-sampler` `set_script_baseline`).
   - **The test** has no timing wait: `ph-engine` `a_control_moved_before_the_new_script_runs_still_reaches_on_ui_control` asserts that an edit and a move in the same block give the same messages as an edit and a move 256 frames apart. It fails without the fix. The `ksp_ui_agent_tests` move tests now move at once, with no wait for the plan.
   - **The contract:** [`script-host.md`](../formats/script-host.md) §2, and a contract-log row in `AGENTS.md`.
-- **Full checks** (clean, own target dir): FULL_CHECKS
+- **Full checks** (clean, own target dir): `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --no-fail-fast -- --test-threads 2` (1338 passed, 0 failed, 2 ignored), `cargo xtask check`, `cargo xtask notices --check`, `cargo xtask golden` (no reference changed), `cargo deny check`, the new CI step's two commands (`ph-control` 3 passed, `ph-engine` `m3b_` 20 passed), and the KSP fuzzer's CI run (`PH_KSP_FUZZ_CASES=200000 PH_KSP_FUZZ_SEED=20261215 cargo test -p ph-script --release --test ksp_fuzz`, passed in 364 s) all pass on Windows, run 2026-12-15 with at most 4 compile jobs. Miri and loom were not run locally (they run in CI). Linux and macOS cannot be built here (the plugin host builds a C shim): CI covers them, including the Luau build.
 
 ### Owner sign-off items
 
