@@ -79,4 +79,6 @@ mod m3_tests;
 mod cc_tests;
 
 #[cfg(test)]
+mod m3b_t2_tests;
+#[cfg(test)]
 mod m3b_tests;

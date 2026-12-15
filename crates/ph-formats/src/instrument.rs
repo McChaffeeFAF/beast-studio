@@ -593,21 +593,21 @@ root_key = 60
         c.label = "Expr.".into();
         c.cc = Some(11);
         c.display.unit = ControlUnit::Percent;
-        c.bindings.push(ControlBinding {
-            target: BindingTarget::Group {
+        c.bindings.push(ControlBinding::new(
+            BindingTarget::Group {
                 group: GroupId(3),
                 param: BindParam::Gain,
             },
-            from: 0.0,
-            to: 1.0,
-        });
-        c.bindings.push(ControlBinding {
-            target: BindingTarget::Script {
+            0.0,
+            1.0,
+        ));
+        c.bindings.push(ControlBinding::new(
+            BindingTarget::Script {
                 variable: "expr".into(),
             },
-            from: 0.0,
-            to: 127.0,
-        });
+            0.0,
+            127.0,
+        ));
         inst.controls.insert(c.id, c);
         let mut m = Control::new("Mic", ControlKind::Menu, 0.0, 1.0);
         m.id = ControlId(6);

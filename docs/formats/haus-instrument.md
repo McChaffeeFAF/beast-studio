@@ -170,7 +170,7 @@ in all of them. An instrument without articulations plays every group.
 | key | type | default | meaning |
 |---|---|---|---|
 | `source` | table | required | `{ kind = ... }`, one of: `velocity` (0..1), `key` ((key − 60) / 64, bipolar), `cc` + `controller` (0..1), `pitch_bend` (−1..1), `aftertouch` (0..1), `poly_pressure` (0..1), `lfo` + `index` (the group's LFO 0..=3, −1..1), `envelope` + `index` (0 = amp, 1 = filter; 0..1), `random` (one seeded draw per note, 0..1) |
-| `target` | string | required | `pitch` (depth in cents), `volume` (dB), `pan` (pan units), `cutoff` (cents), `resonance` (dB), `sample_start` (frames of the file), `amplitude` (version 2, model only until M3b/T2: linear gain, 1 + depth × curve(source); a route to it is left out of the sound with a warning) |
+| `target` | string | required | `pitch` (depth in cents), `volume` (dB), `pan` (pan units), `cutoff` (cents), `resonance` (dB), `sample_start` (frames of the file), `amplitude` (version 2; plays from M3b/T2: the voice's linear gain is multiplied by max(0, 1 + depth × (curve(source) − 1)), so a route at depth 1 follows its source from silence to full level, and depth 0.5 leaves half the level at source 0; several routes multiply) |
 | `depth` | float | required | in the target's unit at full source |
 | `curve` | string | `linear` | `linear`, `convex` (x²), `concave` (√x), `switch` (0 below one half, 1 from one half) |
 | `group` | integer | absent | only voices of this group id; absent = every group |
@@ -278,13 +278,59 @@ automation (`ParamPath::ChannelParam(channel, "ctl.<id>")`) and controller lanes
 | `default` | float | in range; what "reset" returns to | required |
 | `value` | float | the saved value, in range | required |
 | `display` | table | `{ unit, steps, labels }`: `unit` one of `none`, `db`, `percent`, `seconds`, `milliseconds`, `hz`, `semitones`, `cents`, `pan`; `steps` (at least 2; absent = continuous); `labels` (menu items, in value order) | none, absent, empty |
-| `bindings` | array of tables | at most 32; `{ target, from, to }`: the control's normalised value maps linearly from `from` to `to` in the target's unit. `target` is `{ kind = "instrument", param }`, `{ kind = "group", group, param }`, `{ kind = "zone", zone, param }` (params `gain` linear, `volume` dB, `pan`, `tune` semitones, `cutoff` Hz, `resonance` dB, `attack`, `release` s) or `{ kind = "script", variable }` | empty |
+| `bindings` | array of tables | at most 32; `{ target, from, to, curve, points }`, see §4.8.1 | empty |
 | `cc` | integer | a learned MIDI controller 0..=127: incoming CC moves the control | absent |
 
 At most 512 controls. Group and zone ids in bindings are the file's own ids and are remapped
-on load like zones. **Engine in M3b/T0:** a `group` binding with `param = "gain"` scales the
-group's volume (multiplied over every bound control); the other targets are kept and take
-effect from M3b/T2 (parameters) and T3 (script variables).
+on load like zones.
+
+#### 4.8.1 Bindings (M3b/T2)
+
+A binding maps the control's value onto one target. **Mapping:** `x` is the value normalised
+over the control's range (`(value − min) / (max − min)`, 0 for an empty range), then
+
+- `curve = "linear"` (the default, not written): `from + x × (to − from)`;
+- `curve = "exponential"`: `from × (to / from)^x`, even ratios per step (a cutoff knob);
+  `from` and `to` must both be above 0;
+- `points = [[x, value], ...]` (2..=64 pairs, `x` rising over `0..=1`): a table, linear
+  between its points and held at the end values outside them; `from`, `to` and `curve` are
+  then ignored. Importers turn menus and stepped buttons into tables.
+
+`from > to` reverses the direction. **Targets:**
+
+| `target` | params |
+|---|---|
+| `{ kind = "instrument", param }` | any group param below; `gain`, `volume`, `pan`, `tune`, `fine` act on the whole instrument, the others apply to every group |
+| `{ kind = "group", group, param }` | `gain` (linear factor, 1 = unchanged), `volume` (dB), `pan` (−1..1), `tune` (semitones), `fine` (cents), `cutoff` (Hz), `resonance` (dB), `delay`, `attack`, `hold`, `decay`, `release` (s), `sustain` (0..1), `filter_delay`, `filter_attack`, `filter_hold`, `filter_decay`, `filter_release` (s), `filter_sustain` (0..1), `filter_env_depth` (cents) |
+| `{ kind = "zone", zone, param }` | `gain`, `volume`, `pan`, `tune`, `fine` |
+| `{ kind = "lfo", group, lfo, param }` | LFO `lfo` (0..=3) of the group: `rate` (Hz) or `depth` (a factor on every route from that LFO) |
+| `{ kind = "effect", group, slot, param }` | the parameter `param` (the effect's own parameter id, as `node_params` lists it) of the group's effect number `slot` (0-based in `effects`) |
+| `{ kind = "script", variable }` | a script variable (M3b/T3) |
+
+**Combining.** `gain` bindings and LFO `depth` bindings multiply (several controls can each
+scale a level); every other target takes the last value written, in control id order and then
+binding order. The bound value replaces the saved one (a `cutoff` binding sets the cutoff, a
+`volume` binding sets the level in dB, a `tune` binding the transposition, and so on), except
+`gain`, a factor on the saved level. A filter param on a group without a filter, an LFO the group lacks and a missing or
+bypassed effect slot are reported as warnings and do nothing.
+
+**When a move is heard.** `gain`, `volume`, `pan`, `tune`, `fine`, `cutoff`, `resonance`,
+`filter_env_depth` and the LFO params follow sounding notes at the voice control rate (every
+32 frames). Envelope stage times and levels apply to notes that start after the move (a
+sounding note keeps the envelope it started with). Effect params reach the effect at the
+frame of the move, sample-accurately. Live playback and offline renders hear the same thing
+(the oracle tests in `ph-engine/src/tests/m3b_controls.rs`).
+
+**Amplitude and gain.** A control's `gain` binding and the `amplitude` modulation target are
+one rule: both multiply the voice's linear level, so they combine by multiplication and never
+add. A control bound to a level uses `gain` (importers convert linear volume parameters to a
+`gain` factor over the saved level, so the saved sound is unchanged at the saved value). A MIDI
+controller that moves a control is that control's `cc`, not also a modulation route to
+`amplitude`; `amplitude` routes are for controllers and sources that are not controls (SFZ
+`amplitude_onccN`).
+
+`curve` and `points` are optional keys of format version 2 (written only when used), so files
+without them read and write exactly as before.
 
 ### 4.9 `[script]` (version 2)
 

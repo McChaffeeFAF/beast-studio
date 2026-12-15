@@ -244,7 +244,10 @@ pub fn show(ui: &mut Ui, core: &mut AppCore, channel: ChannelId) {
                 Tab::Articulations => articulations(ui, core, inst, &mut view, &theme),
                 Tab::Modulation => modulation(ui, core, inst, &theme),
                 Tab::Sound => group_sound(ui, core, inst, &mut view, &theme),
-                Tab::Instrument => generic_panel(ui, core, inst, &theme),
+                Tab::Instrument => {
+                    generic_panel(ui, core, inst, &theme);
+                    crate::controls_ui::panel(ui, core, inst, channel, &theme);
+                }
                 Tab::Report => import_report(ui, inst, &theme),
             });
     }

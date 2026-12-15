@@ -38,6 +38,7 @@
 //! a host that passes fewer ports than that gets those buses mixed into port 0, so nothing
 //! is lost.
 
+pub mod bind;
 pub mod effects;
 pub mod env;
 pub mod plan;
@@ -240,6 +241,21 @@ pub struct HausSampler {
     controls: Box<[f64]>,
     /// The instrument's script (M3b), when the host attached one.
     script: Option<Box<ScriptSide>>,
+    /// Control bindings to effect parameters, resolved to chain slots (M3b/T2).
+    fx_binds: Vec<FxBind>,
+    /// Frame in the current block of the event being handled (effect parameter events).
+    frame: u32,
+}
+
+/// A control binding to an effect parameter, resolved: control index, binding index, plan
+/// group, slot of the built chain and the effect's parameter.
+#[derive(Clone, Copy, Debug)]
+struct FxBind {
+    control: usize,
+    bind: usize,
+    group: usize,
+    chain: usize,
+    param: ParamId,
 }
 
 /// The sampler's end of a script link (see [`script::link`]).
@@ -263,7 +279,6 @@ impl HausSampler {
         let desc = descriptor_with_controls(plan.max_output, &plan.controls);
         let defaults = desc.params.iter().map(|p| p.default).collect::<Vec<_>>();
         let controls = defaults[3..].to_vec().into_boxed_slice();
-        let gains = plan.controls.iter().any(|c| !c.group_gain.is_empty());
         let mut s = Self {
             desc,
             pool: VoicePool::new(plan.voice_limit.min(MAX_VOICES)),
@@ -287,10 +302,10 @@ impl HausSampler {
             scratch: Box::new([]),
             controls,
             script: None,
+            fx_binds: Vec::new(),
+            frame: 0,
         };
-        if gains {
-            s.ctl.group_gain = vec![1.0; groups].into_boxed_slice();
-        }
+        s.ctl.bound = bind::Live::new(&s.plan.bind);
         s.sync_params();
         s.reset_controllers();
         s
@@ -339,23 +354,141 @@ impl HausSampler {
         if let Some(c) = self.chains.chains.get_mut(group) {
             *c = chain
                 .into_iter()
-                .map(|(fx, mix)| GroupFx { fx, mix })
+                .map(|(fx, mix)| GroupFx::new(fx, mix))
                 .collect();
+        }
+        self.resolve_fx_binds();
+        // sized for the block length of the last activation (none yet: the minimum)
+        self.size_fx_queues(self.scratch.len());
+    }
+
+    /// Matches control bindings to effect parameters with the built chains: the host leaves
+    /// bypassed slots out, so the model's slot `k` is the chain's slot `k − bypassed before
+    /// it`; a parameter the effect does not have is left out. Off the audio thread.
+    fn resolve_fx_binds(&mut self) {
+        self.fx_binds.clear();
+        for (ci, c) in self.plan.controls.iter().enumerate() {
+            for (bi, b) in c.binds.iter().enumerate() {
+                let bind::Slot::Effect { group, slot, param } = &b.slot else {
+                    continue;
+                };
+                let Some(g) = self.plan.groups.get(*group) else {
+                    continue;
+                };
+                if g.effects.get(*slot).is_none_or(|e| e.bypass) {
+                    continue;
+                }
+                let chain = g.effects[..*slot].iter().filter(|e| !e.bypass).count();
+                let Some(fx) = self.chains.chains.get(*group).and_then(|c| c.get(chain)) else {
+                    continue;
+                };
+                if let Some(pid) = fx.fx.descriptor().param_id(param) {
+                    self.fx_binds.push(FxBind {
+                        control: ci,
+                        bind: bi,
+                        group: *group,
+                        chain,
+                        param: pid,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Sizes each bound slot's event queue: every binding on it moving at each automation
+    /// step of a `max_frames` block, plus room for controller moves. Off the audio thread.
+    fn size_fx_queues(&mut self, max_frames: usize) {
+        let steps = max_frames / 32 + 2;
+        for k in 0..self.fx_binds.len() {
+            let f = self.fx_binds[k];
+            let n = self
+                .fx_binds
+                .iter()
+                .filter(|g| g.group == f.group && g.chain == f.chain)
+                .count();
+            if let Some(slot) = self
+                .chains
+                .chains
+                .get_mut(f.group)
+                .and_then(|c| c.get_mut(f.chain))
+            {
+                slot.reserve(n * steps * 2);
+            }
+        }
+    }
+
+    /// The value effect binding `f` gives its parameter now.
+    fn fx_value(&self, f: &FxBind) -> f64 {
+        let c = &self.plan.controls[f.control];
+        let x = c.control.normalised(self.controls[f.control] as f32);
+        c.binds[f.bind].map.map_normalised(x) as f64
+    }
+
+    /// Sends every effect binding's value to its effect at once (after activation).
+    fn apply_fx_now(&mut self) {
+        for k in 0..self.fx_binds.len() {
+            let f = self.fx_binds[k];
+            let v = self.fx_value(&f);
+            if let Some(slot) = self
+                .chains
+                .chains
+                .get_mut(f.group)
+                .and_then(|c| c.get_mut(f.chain))
+            {
+                slot.fx.set_param(f.param, v);
+            }
+        }
+    }
+
+    /// The effect parameters of control `index` (just moved) as events at the current frame.
+    /// Real-time.
+    fn queue_fx(&mut self, index: usize) {
+        for k in 0..self.fx_binds.len() {
+            let f = self.fx_binds[k];
+            if f.control != index {
+                continue;
+            }
+            let v = self.fx_value(&f);
+            let frame = self.frame;
+            if let Some(slot) = self
+                .chains
+                .chains
+                .get_mut(f.group)
+                .and_then(|c| c.get_mut(f.chain))
+            {
+                slot.queue(Event {
+                    frame,
+                    kind: EventKind::Param {
+                        id: f.param,
+                        value: v,
+                    },
+                });
+            }
         }
     }
 
     fn sync_params(&mut self) {
         self.ctl.volume = 10f32.powf(self.params[P_VOLUME] as f32 / 20.0);
         self.ctl.pan = self.params[P_PAN] as f32;
-        if !self.ctl.group_gain.is_empty() {
-            self.ctl.group_gain.fill(1.0);
-            for (c, v) in self.plan.controls.iter().zip(self.controls.iter()) {
-                let x = c.control.normalised(*v as f32);
-                for &(g, from, to) in &c.group_gain {
-                    if let Some(gain) = self.ctl.group_gain.get_mut(g) {
-                        *gain *= (from + (to - from) * x).max(0.0);
-                    }
-                }
+        if !self.plan.controls.is_empty() {
+            self.ctl
+                .bound
+                .compute(&self.plan.controls, &self.controls, &self.plan.bind);
+            self.sync_envelopes();
+        }
+    }
+
+    /// The envelopes new notes start with, when a control binds an envelope stage.
+    /// Real-time (no allocation).
+    fn sync_envelopes(&mut self) {
+        for (g, (amp, fenv)) in self.ctl.bound.envs.iter().enumerate() {
+            if let Some(s) = self.shapes.get_mut(g) {
+                *s = (
+                    EnvShape::new(amp, self.sample_rate),
+                    fenv.as_ref()
+                        .map(|e| EnvShape::new(e, self.sample_rate))
+                        .unwrap_or_default(),
+                );
             }
         }
     }
@@ -496,6 +629,9 @@ impl HausSampler {
         if let (Some(c), Some(v)) = (self.plan.controls.get(index), self.controls.get_mut(index)) {
             *v = c.control.snap(value as f32) as f64;
             self.sync_params();
+            if !self.fx_binds.is_empty() {
+                self.queue_fx(index);
+            }
         }
     }
 
@@ -942,6 +1078,7 @@ impl Processor for HausSampler {
                 )
             })
             .collect();
+        self.sync_envelopes();
         let streamed =
             self.samples.streams.is_some() && self.samples.samples.iter().any(|s| !s.complete);
         self.win = if streamed {
@@ -951,7 +1088,9 @@ impl Processor for HausSampler {
         };
         self.scratch = vec![0.0; info.max_frames.max(1)].into_boxed_slice();
         self.chains.activate(self.plan.groups.len(), info);
+        self.size_fx_queues(info.max_frames);
         self.clear();
+        self.apply_fx_now();
     }
 
     fn process(&mut self, ctx: &ProcessContext, io: &mut ProcessIo<'_, '_>) -> ProcessStatus {
@@ -972,6 +1111,7 @@ impl Processor for HausSampler {
                     self.render(io.outputs, at, f);
                     at = f;
                 }
+                self.frame = f as u32;
                 self.event(e);
             }
             if let Some(sc) = self.script.as_deref_mut() {
@@ -984,9 +1124,11 @@ impl Processor for HausSampler {
                     self.render(io.outputs, at, f);
                     at = f;
                 }
+                self.frame = f as u32;
                 self.event(e);
             }
         }
+        self.frame = 0;
         if at < n {
             self.render(io.outputs, at, n);
         }

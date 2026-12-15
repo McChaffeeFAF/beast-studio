@@ -680,6 +680,11 @@ fn fixtures() -> Vec<Fixture> {
                 };
                 let r = routes_of(i, z(60).group);
                 assert_eq!((r[0].depth, r[0].curve), (-12.0, ModCurve::Convex));
+                // M3b/T2: amplitude_oncc1=50 is a linear-gain route, depth 0.5
+                assert_eq!(
+                    (r[1].target, r[1].depth, r[1].curve),
+                    (ModTarget::Amplitude, 0.5, ModCurve::Convex)
+                );
                 let r = routes_of(i, z(62).group);
                 assert_eq!(
                     (r[0].target, r[0].depth, r[0].curve),

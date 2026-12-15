@@ -322,14 +322,14 @@ fn controlled(value: f32) -> Project {
     c.value = value;
     c.default = 1.0;
     c.cc = Some(11);
-    c.bindings.push(ControlBinding {
-        target: BindingTarget::Group {
+    c.bindings.push(ControlBinding::new(
+        BindingTarget::Group {
             group: GroupId(0),
             param: BindParam::Gain,
         },
-        from: 0.0,
-        to: 1.0,
-    });
+        0.0,
+        1.0,
+    ));
     e.add_control(InstrumentId(0), c).unwrap();
     e.finish().0
 }

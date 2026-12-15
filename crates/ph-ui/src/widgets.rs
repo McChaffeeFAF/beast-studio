@@ -56,6 +56,8 @@ pub struct Ctl<'a> {
     /// accent ring when a clip automates it, follows the automated value while the song
     /// plays, offers "Create automation clip", and records its drags when armed.
     pub target: Option<ParamPath>,
+    /// Entries of the control's own at the top of its right-click menu (M3b/T2).
+    pub menu: Option<&'a dyn Fn(&mut Ui)>,
 }
 
 impl<'a> Ctl<'a> {
@@ -64,7 +66,14 @@ impl<'a> Ctl<'a> {
             name,
             fmt,
             target: None,
+            menu: None,
         }
+    }
+
+    /// Adds entries of the control's own to its right-click menu, above the shared ones.
+    pub fn menu(mut self, entries: &'a dyn Fn(&mut Ui)) -> Self {
+        self.menu = Some(entries);
+        self
     }
 
     pub fn target(mut self, target: ParamPath) -> Self {
@@ -76,6 +85,25 @@ impl<'a> Ctl<'a> {
         self.target = target;
         self
     }
+}
+
+/// The right-click menu of a knob or fader: its own entries, then the shared ones.
+fn ctl_menu(
+    resp: &Response,
+    uh: &UiHint,
+    target: Option<hint::AutoTarget<'_>>,
+    ctl: &Ctl,
+) -> MenuChoice {
+    let Some(own) = ctl.menu else {
+        return hint::standard_menu_auto(resp, true, uh, target);
+    };
+    let mut choice = MenuChoice::None;
+    resp.context_menu(|ui| {
+        own(ui);
+        ui.separator();
+        choice = hint::standard_entries_auto(ui, true, uh, target);
+    });
+    choice
 }
 
 /// What a control does about its automation this frame: the value to show (the automated one
@@ -147,7 +175,7 @@ pub fn knob(
     resp.widget_info(|| egui::WidgetInfo::slider(true, shown, ctl.name));
     let resp = resp.hint(&uh.name, &uh.value, &uh.gestures);
     let menu_target = ctl.target.as_ref().map(|t| (t, shown));
-    if hint::standard_menu_auto(&resp, true, &uh, menu_target) == MenuChoice::Reset {
+    if ctl_menu(&resp, &uh, menu_target, ctl) == MenuChoice::Reset {
         edit = Edit::Commit(default.clamp(min, max));
     }
     record_edit(ui, ctl, edit);
@@ -385,7 +413,7 @@ pub fn fader(
     resp.widget_info(|| egui::WidgetInfo::slider(true, shown, ctl.name));
     let resp = resp.hint(&uh.name, &uh.value, &uh.gestures);
     let menu_target = ctl.target.as_ref().map(|t| (t, shown));
-    if hint::standard_menu_auto(&resp, true, &uh, menu_target) == MenuChoice::Reset {
+    if ctl_menu(&resp, &uh, menu_target, ctl) == MenuChoice::Reset {
         edit = Edit::Commit(default.clamp(min, max));
     }
     record_edit(ui, ctl, edit);

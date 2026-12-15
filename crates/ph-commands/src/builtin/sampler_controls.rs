@@ -148,6 +148,9 @@ struct ControlSet {
     /// model value; automation of channel param ctl.<id> overrides it while it plays.
     #[serde(default)]
     value: Option<f32>,
+    /// Move the control back to its default (what the panel's double-click does).
+    #[serde(default)]
+    reset: bool,
     /// Definition fields to change: name, label, kind, min, max, default, display ({unit,
     /// steps, labels}), cc (null clears). The value is clamped into a changed range.
     #[serde(default)]
@@ -156,11 +159,15 @@ struct ControlSet {
 
 fn control_set(ctx: &mut CommandCtx<'_>, p: ControlSet) -> CmdResult<CommandOutput> {
     let c = ctx.project.instrument(p.instrument)?.control(p.control)?;
-    if p.value.is_none() && p.set.is_empty() {
-        return invalid("give a value or fields to set");
+    if p.value.is_none() && !p.reset && p.set.is_empty() {
+        return invalid("give a value, reset: true or fields to set");
+    }
+    if p.reset && p.value.is_some() {
+        return invalid("give a value or reset: true, not both");
     }
     let mut new = super::sampler::merged("control", c, &p.set, CONTROL_FIELDS)?;
-    new.value = new.snap(p.value.unwrap_or(new.value));
+    let to = if p.reset { Some(new.default) } else { p.value };
+    new.value = new.snap(to.unwrap_or(new.value));
     new.default = new.snap(new.default);
     let value = new.value;
     let mut ed = Edit::new(ctx.project);
@@ -169,7 +176,9 @@ fn control_set(ctx: &mut CommandCtx<'_>, p: ControlSet) -> CmdResult<CommandOutp
     Ok(CommandOutput::from_edit(
         ed,
         json!({ "control": p.control, "value": value }),
-        if p.set.is_empty() {
+        if p.set.is_empty() && p.reset {
+            format!("reset {name} to {value}")
+        } else if p.set.is_empty() {
             format!("moved {name} to {value}")
         } else {
             format!("changed control {name}")
@@ -190,11 +199,20 @@ struct ControlBind {
     #[serde(default)]
     clear: bool,
     /// Bindings to add. Each: target ({"kind": "instrument", "param"} | {"kind": "group",
-    /// "group", "param"} | {"kind": "zone", "zone", "param"} | {"kind": "script",
-    /// "variable"}), from (target value at the control's min), to (at its max). param:
-    /// gain (linear factor, 1 = unchanged) | volume (dB) | pan (-1..1) | tune (semitones) |
-    /// cutoff (Hz) | resonance (dB) | attack | release (seconds). Group gain plays now;
-    /// the others play from M3b/T2, script variables from M3b/T3.
+    /// "group", "param"} | {"kind": "zone", "zone", "param"} | {"kind": "lfo", "group",
+    /// "lfo" (0-3), "param": "rate" (Hz) | "depth" (factor on its routes)} | {"kind":
+    /// "effect", "group", "slot" (index in the group's effects), "param" (the effect's
+    /// parameter id)} | {"kind": "script", "variable"}), from (target value at the
+    /// control's min), to (at its max), optional curve (linear | exponential: even ratio
+    /// steps, from and to above 0) and optional points ([[x, value], ...], x rising over
+    /// 0..1 of the control's range: a table instead of from..to). param: gain (linear
+    /// factor, 1 = unchanged; gains multiply) | volume (dB) | pan (-1..1) | tune
+    /// (semitones) | fine (cents) | cutoff (Hz) | resonance (dB) | delay | attack | hold |
+    /// decay | release (seconds) | sustain (0..1) | filter_delay .. filter_release,
+    /// filter_sustain (the filter envelope) | filter_env_depth (cents). Zones take gain,
+    /// volume, pan, tune and fine; instrument targets other than those apply to every
+    /// group. Envelope stages apply to the next notes; the rest follow sounding notes.
+    /// Script variables reach the script from M3b/T3.
     #[serde(default)]
     add: Vec<ControlBinding>,
 }

@@ -108,14 +108,8 @@ impl PlanRoute {
     }
 }
 
-/// An instrument control as the sampler plays it (M3b/T0: its group `gain` bindings; the
-/// other binding kinds arrive with M3b/T2).
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlanControl {
-    pub control: ph_core::Control,
-    /// (group index, gain at the control's min, gain at its max).
-    pub group_gain: Vec<(usize, f32, f32)>,
-}
+/// An instrument control as the sampler plays it (M3b/T2: see [`crate::bind`]).
+pub use crate::bind::PlanControl;
 
 /// An articulation switch.
 #[derive(Clone, Debug)]
@@ -128,6 +122,8 @@ pub struct PlanArticulation {
 pub struct Plan {
     /// The instrument's controls (M3b): parameters `ctl.<id>` of the node.
     pub controls: Vec<PlanControl>,
+    /// The saved values control bindings move away from (M3b/T2).
+    pub bind: crate::bind::BindPlan,
     pub zones: Vec<PlanZone>,
     pub groups: Vec<PlanGroup>,
     pub articulations: Vec<PlanArticulation>,
@@ -243,8 +239,6 @@ impl Plan {
                     .modulation
                     .iter()
                     .filter(|r| r.group.is_none_or(|x| x == g.id))
-                    // amplitude routes run from M3b/T2; see `interim_warnings`
-                    .filter(|r| r.target != ModTarget::Amplitude)
                     .map(|r| PlanRoute {
                         source: r.source.clone(),
                         target: r.target,
@@ -295,27 +289,7 @@ impl Plan {
                 keyswitch[key as usize] = Some(i as u8);
             }
         }
-        let controls: Vec<PlanControl> = inst
-            .controls
-            .values()
-            .map(|c| PlanControl {
-                control: c.clone(),
-                group_gain: c
-                    .bindings
-                    .iter()
-                    .filter_map(|b| match b.target {
-                        ph_core::BindingTarget::Group {
-                            group,
-                            param: ph_core::BindParam::Gain,
-                        } => groups
-                            .iter()
-                            .position(|g| g.id == group)
-                            .map(|gi| (gi, b.from, b.to)),
-                        _ => None,
-                    })
-                    .collect(),
-            })
-            .collect();
+        let (controls, bind) = crate::bind::compile(inst, &groups, &zones);
         let s = &inst.settings;
         Plan {
             zones,
@@ -357,6 +331,7 @@ impl Plan {
             lookup,
             keyswitch,
             controls,
+            bind,
         }
     }
 
@@ -389,21 +364,11 @@ impl Plan {
 }
 
 /// Warnings for model fields the engine does not play yet (M3b/T0 interim behaviour): the
-/// `amplitude` route (M3b/T2), the `first`/`legato` triggers (play as `attack` until M3b/T3),
-/// controller-triggered zones (silent until M3b/T3), and control bindings other than a group
-/// `gain` (M3b/T2).
+/// `first`/`legato` triggers (play as `attack` until M3b/T3), controller-triggered zones
+/// (silent until M3b/T3), and control bindings the sampler cannot play (M3b/T2: see
+/// [`crate::bind::warnings`]).
 pub fn interim_warnings(inst: &HausInstrument) -> Vec<String> {
     let mut w = Vec::new();
-    let amp = inst
-        .modulation
-        .iter()
-        .filter(|r| r.target == ModTarget::Amplitude)
-        .count();
-    if amp > 0 {
-        w.push(format!(
-            "Beast Sampler: {amp} amplitude route(s) are not played yet (M3b/T2)"
-        ));
-    }
     let legato = inst
         .zones
         .values()
@@ -424,24 +389,6 @@ pub fn interim_warnings(inst: &HausInstrument) -> Vec<String> {
             "Beast Sampler: {cc} controller-triggered zone(s) stay silent for now (M3b/T3)"
         ));
     }
-    let other = inst
-        .controls
-        .values()
-        .flat_map(|c| &c.bindings)
-        .filter(|b| {
-            !matches!(
-                b.target,
-                ph_core::BindingTarget::Group {
-                    param: ph_core::BindParam::Gain,
-                    ..
-                } | ph_core::BindingTarget::Script { .. }
-            )
-        })
-        .count();
-    if other > 0 {
-        w.push(format!(
-            "Beast Sampler: {other} control binding(s) other than group gain do not move the sound yet (M3b/T2)"
-        ));
-    }
+    w.extend(crate::bind::warnings(inst));
     w
 }
