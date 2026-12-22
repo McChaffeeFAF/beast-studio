@@ -107,7 +107,12 @@ impl HausSampler {
             self.ctl.script_zone =
                 vec![ScriptMods::default(); self.plan.zones.len()].into_boxed_slice();
             if let Some(sc) = self.script.as_deref_mut() {
-                sc.controls = self.controls.iter().map(|v| *v as f32).collect();
+                // a new instance may start from earlier values (M3b/T7): the first block
+                // tells it of the controls that moved since
+                sc.controls = match sc.baseline.take() {
+                    Some(told) => told,
+                    None => self.controls.iter().map(|v| *v as f32).collect(),
+                };
             }
         }
     }

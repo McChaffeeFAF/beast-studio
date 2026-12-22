@@ -8,7 +8,10 @@ others were written clean-room from public documentation and files the project g
 
 | Page | What it covers |
 |---|---|
-| [`haus-instrument.md`](haus-instrument.md) | The native Beast Sampler instrument: a folder with `instrument.toml` and `samples/`, versioned, with the settings, groups, zones, articulations and modulation tables |
+| [`haus-instrument.md`](haus-instrument.md) | The native Beast Sampler instrument: a folder with `instrument.toml`, `samples/`, `scripts/` and `ui/`, versioned (version 2 since M3b), with the settings, groups, zones, articulations, modulation tables, controls and the script |
+| [`haus-skin.md`](haus-skin.md) | An instrument's panel (M3b): `ui/skin.toml`, its widgets, images, image strips and keyboard colours |
+| [`script-host.md`](script-host.md) | The script host every script language runs on (M3b): sample time, the lookahead, callbacks, actions, the budget, the sandbox |
+| [`luau-api.md`](luau-api.md) | Writing Luau scripts for Beast Sampler instruments (M3b): callbacks, functions, limits, examples |
 | [`catalogue.md`](catalogue.md) | The plugin instrument catalogue: one folder per saved plugin set-up (`entry.toml`, `plugin.state`) with a playing guide |
 | [`importer-hook.md`](importer-hook.md) | How a separately built importer registers a new instrument format |
 
@@ -21,7 +24,7 @@ others were written clean-room from public documentation and files the project g
 | [`dspreset.md`](dspreset.md) | DecentSampler `.dspreset`, `.dsbundle`, `.dslibrary` | `sampler.import` |
 | [`exs.md`](exs.md) | EXS24 `.exs` (layout unconfirmed on real files) | `sampler.import` |
 | [`flp.md`](flp.md) | FL Studio projects | `file.import_flp` |
-| [`ksp.md`](ksp.md) | KSP (Kontakt Script Processor) script text, the M3b subset | the KSP interpreter (M3b/T5) |
+| [`ksp.md`](ksp.md) | KSP (Kontakt Script Processor) script text, the M3b subset | the KSP interpreter (M3b/T5); coverage row by row in [`docs/parity/ksp.md`](../parity/ksp.md) |
 
 ## Test and tracking documents
 
@@ -33,5 +36,5 @@ others were written clean-room from public documentation and files the project g
 | [`m2-dependencies.md`](m2-dependencies.md), [`m3-dependencies.md`](m3-dependencies.md), [`m3b-dependencies.md`](m3b-dependencies.md) | The third-party crates each milestone added, with their licences (M3b: the `mlua` + Luau spike) |
 | [`crates/ph-script/tests/fixtures/ksp/`](../../crates/ph-script/tests/fixtures/ksp/) | Generated KSP scripts, one subset feature each, with their expected events (moved there by M3b/T5) |
 
-The per-feature coverage of the sampler importers is in [`docs/parity/haus-sampler.md`](../parity/haus-sampler.md).
+The per-feature coverage of the sampler importers is in [`docs/parity/haus-sampler.md`](../parity/haus-sampler.md), and of the KSP layer in [`docs/parity/ksp.md`](../parity/ksp.md).
 Project files (`project.json`, format 3) are described in DESIGN §10.

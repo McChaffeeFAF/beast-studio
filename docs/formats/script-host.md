@@ -97,7 +97,14 @@ Since T3 the engine also sends `controller` and `control`:
 - **`control`**: a control moved by its parameter (a project edit, automation, a learned
   CC) reaches the script at the start of the next block, on the one-block path. These are
   deterministic for a given block size but **not across block sizes**. A control the script
-  moves itself (`set control`) does not call it back.
+  moves itself (`set control`) does not call it back. **A move never folds into a restart
+  (M3b/T7):** when a control moves after an edit that remakes the script (`sampler.script_set`,
+  an instrument edit) but before the audio thread started the plan with that new instance,
+  the plan that carries the move makes the instance again, starting from the values the
+  unrun plan had (its `init` sees them), and the move reaches it at its first block, after
+  `init`. So the script hears the move whether or not the earlier plan ran (ph-engine
+  `a_control_moved_before_the_new_script_runs_still_reaches_on_ui_control`). Before T7 the
+  instance started at the new value and the callback did not run.
 - The sampler still applies controllers itself (crossfades, conditions, CC triggers): the
   script hears them, it does not filter them.
 

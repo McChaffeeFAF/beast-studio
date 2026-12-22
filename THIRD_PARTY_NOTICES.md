@@ -5300,7 +5300,7 @@ SOFTWARE.
 ### MIT License
 
 Used by:
-- [ph-stretch 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-stretch 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
 
 ```
 MIT License
@@ -5481,7 +5481,7 @@ SOFTWARE.
 ### MIT License
 
 Used by:
-- [ph-stretch 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-stretch 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
 
 ```
 MIT License
@@ -5549,23 +5549,23 @@ SOFTWARE.
 ### MIT License
 
 Used by:
-- [ph-analysis 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-app 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-cli 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-commands 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-control 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-core 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-dsp 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-effects 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-engine 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-formats 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-instruments 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-node 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-plugin-host 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-sampler 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-sampler-formats 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-script 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
-- [ph-ui 0.3.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-analysis 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-app 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-cli 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-commands 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-control 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-core 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-dsp 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-effects 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-engine 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-formats 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-instruments 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-node 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-plugin-host 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-sampler 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-sampler-formats 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-script 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
+- [ph-ui 0.4.0](https://github.com/McChaffeeFAF/beast-studio)
 - [accesskit 0.24.1](https://github.com/AccessKit/accesskit)
 - [block2 0.5.1](https://github.com/madsmtm/objc2)
 - [block2 0.6.2](https://github.com/madsmtm/objc2)

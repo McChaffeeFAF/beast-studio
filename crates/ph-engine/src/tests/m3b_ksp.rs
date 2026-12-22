@@ -450,3 +450,163 @@ fn ksp_waits_random_and_overruns_render_live_exactly_as_offline() {
         }
     }
 }
+
+/// M3b/T7: a control moved right after a script edit, before the audio thread started the
+/// plan with the edited script, still runs `on ui_control`. That plan never ran, so the plan
+/// with the move makes the instance afresh; it starts from the values the unrun plan had
+/// (its `init` sees them) and hears the move at its first block, exactly as when the plan
+/// ran first. No timing wait: the two snapshots reach the engine with no audio pulled
+/// between them, which is the race, made certain.
+#[test]
+fn a_control_moved_before_the_new_script_runs_still_reaches_on_ui_control() {
+    const KNOB: &str = "on init
+    declare ui_knob $Level (0, 100, 1)
+    message(\"init \" & $Level)
+end on
+on ui_control ($Level)
+    message(\"level \" & $Level)
+end on
+";
+    let mut inst = inst_for(0);
+    inst.controls
+        .push(control("Level", ControlKind::Knob, 0.0, 100.0));
+    let before = song(&inst, Some(KNOB), &Played::default());
+    // the script edit (a new identity: a new instance), then the move on top of it
+    let edited = {
+        let mut e = Edit::new(&before);
+        let s = InstrumentScript::new(ScriptLanguage::Ksp, &format!("{{ edited }}\n{KNOB}"));
+        e.set_script(InstrumentId(0), Some(s)).unwrap();
+        e.finish().0
+    };
+    let moved = {
+        let mut e = Edit::new(&edited);
+        e.set_control_value(InstrumentId(0), ControlId(0), 30.0)
+            .unwrap();
+        e.finish().0
+    };
+    let (edited, moved) = (Arc::new(edited), Arc::new(moved));
+    let messages = |gap: usize| {
+        let acts = vec![
+            (0, Act::T(TransportCommand::Play)),
+            (4096, Act::P(edited.clone())),
+            (4096 + gap, Act::P(moved.clone())),
+        ];
+        let (_, underruns, inst) = run_sim_counted(&before, &acts, 16_384, 256, 256, 1);
+        assert_eq!(underruns, 0);
+        assert_eq!(inst.len(), 1, "{inst:?}");
+        inst[0]
+            .lines
+            .iter()
+            .filter(|l| l.level == "info")
+            .map(|l| l.message.clone())
+            .collect::<Vec<_>>()
+    };
+    // the plan with the edit runs for one block before the move: the reference
+    let ran_first = messages(256);
+    assert!(
+        ran_first.contains(&"level 30".to_string()),
+        "the move reaches the running instance: {ran_first:?}"
+    );
+    // the move arrives before the edit's plan ran: the same callbacks, in the same order
+    let raced = messages(0);
+    assert_eq!(raced, ran_first, "the move is not folded into the restart");
+    assert_eq!(
+        raced.first().map(String::as_str),
+        Some("init 0"),
+        "{raced:?}"
+    );
+    // the edit alone moves nothing: no callback the person did not cause
+    let (_, _, inst) = run_sim_counted(
+        &before,
+        &[(0, Act::T(TransportCommand::Play)), (4096, Act::P(edited))],
+        16_384,
+        256,
+        256,
+        1,
+    );
+    assert!(
+        !inst[0].lines.iter().any(|l| l.message.starts_with("level")),
+        "{:?}",
+        inst[0].lines
+    );
+}
+
+/// M3b criterion 2, named (M3b/T7): with KSP scripts running, the audio thread never
+/// allocates (the test binary's `AllocDisabler` aborts on any allocation inside a simulated
+/// device pull). Also in CI's release run (`cargo test -p ph-engine --release --lib`, debug
+/// assertions on), which builds without Luau. Sequenced notes with `wait`, `random`, an added
+/// note and an engine parameter; live notes; a control moved by a project edit
+/// (`on ui_control`); a script restart (an instrument edit); a stop and a restart; two buffer
+/// sizes and several graph threads.
+#[test]
+fn ksp_scripts_running_never_allocate_on_the_audio_thread() {
+    const SRC: &str = "on init
+    declare ui_knob $Level (0, 100, 1)
+    declare $n
+end on
+on note
+    inc($n)
+    change_vol($EVENT_ID, -$Level * 100, 1)
+    wait(2000)
+    play_note($EVENT_NOTE + 7, random(40, 100), 0, -1)
+end on
+on release
+    message(\"released \" & $EVENT_NOTE)
+end on
+on ui_control ($Level)
+    set_engine_par($ENGINE_PAR_VOLUME, 500000 + $Level * 1000, 0, -1, -1)
+    message(\"level \" & $Level)
+end on
+";
+    let mut inst = inst_for(0);
+    inst.controls
+        .push(control("Level", ControlKind::Knob, 0.0, 100.0));
+    let played = Played {
+        notes: (0..8)
+            .map(|k| {
+                (
+                    57 + (k * 5 % 12) as u8,
+                    90,
+                    k as u64 * 120,
+                    k as u64 * 120 + 90,
+                )
+            })
+            .collect(),
+        ..Played::default()
+    };
+    let p = song(&inst, Some(SRC), &played);
+    let moved = {
+        let mut e = Edit::new(&p);
+        e.set_control_value(InstrumentId(0), ControlId(0), 40.0)
+            .unwrap();
+        e.finish().0
+    };
+    let restarted = super::m3b_scripts::instrument_edit(&moved);
+    let script = vec![
+        (0, Act::T(TransportCommand::Play)),
+        (8_192, Act::Preview(ChannelId(0), 64, 0.8, true)),
+        (16_384, Act::Preview(ChannelId(0), 64, 0.0, false)),
+        (20_480, Act::P(Arc::new(moved))),
+        (32_768, Act::P(Arc::new(restarted))),
+        (40_960, Act::T(TransportCommand::Stop)),
+        (40_960 + 2048, Act::T(TransportCommand::Play)),
+    ];
+    for (buffer, threads) in [(256, 1), (64, 4)] {
+        let (out, underruns, inst) = run_sim_counted(&p, &script, FRAMES, buffer, 256, threads);
+        assert_eq!(underruns, 0, "buffer {buffer}");
+        assert!(peak(&out[0]) > 0.01, "it plays: buffer {buffer}");
+        assert!(inst[0].running, "{:?}", inst[0].lines);
+        assert!(
+            inst[0].lines.iter().all(|l| l.level != "error"),
+            "{:?}",
+            inst[0].lines
+        );
+    }
+    // the move reached the script (read before the restart replaces the instance's log)
+    let (_, _, inst) = run_sim_counted(&p, &script, 28_672, 256, 256, 1);
+    assert!(
+        inst[0].lines.iter().any(|l| l.message == "level 40"),
+        "{:?}",
+        inst[0].lines
+    );
+}

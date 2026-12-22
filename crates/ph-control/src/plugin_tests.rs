@@ -4,11 +4,11 @@
 //! the session keeps going.
 
 use super::*;
+use crate::test_util::{settled, wait_for};
 use ph_commands::{Grant, Scope};
 use ph_engine::plugins::{HostConfig, PluginSlot};
 use ph_plugin_host::testing::{CRASH_ID, GAIN_LATENCY, SYNTH_ID, test_plugins};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
 
 fn studio(dir: &std::path::Path, cache: &std::path::Path) -> Studio {
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -37,14 +37,6 @@ fn run(s: &Studio, cmd: &str, params: Value) -> Value {
     s.run(&agent, cmd, params)
         .unwrap_or_else(|e| panic!("{cmd}: {e}"))
         .result
-}
-
-fn wait_for(mut cond: impl FnMut() -> bool, what: &str) {
-    let t = Instant::now();
-    while !cond() {
-        assert!(t.elapsed() < Duration::from_secs(10), "timed out: {what}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 #[test]
@@ -105,15 +97,12 @@ fn plugins_scan_add_play_save_reopen_and_export() {
         json!({ "channel": ch, "param": "1", "value": 1 }),
     );
     // the running plugin has it
-    wait_for(
-        || {
-            s.engine
-                .plugin(PluginSlot::Channel(ph_core::ChannelId(ch as u32)))
-                .and_then(|p| p.values())
-                .is_some_and(|v| v[1] == 1.0)
-        },
-        "the param reaches the live synth",
-    );
+    wait_for("the param reaches the live synth", || {
+        s.engine
+            .plugin(PluginSlot::Channel(ph_core::ChannelId(ch as u32)))
+            .and_then(|p| p.values())
+            .is_some_and(|v| v[1] == 1.0)
+    });
     let got = run(&s, "plugin.get_params", json!({ "channel": ch }));
     assert_eq!(got["live"], true);
     assert_eq!(got["params"][1]["value"], 1.0);
@@ -218,10 +207,9 @@ fn a_crashing_plugin_is_isolated_and_the_session_keeps_running() {
         "plugin.set_param",
         json!({ "insert": 0, "slot": 0, "param": "0", "value": 1 }),
     );
-    wait_for(
-        || !s.engine.plugin_faults().is_empty(),
-        "the crash is caught",
-    );
+    wait_for("the crash is caught", || {
+        !s.engine.plugin_faults().is_empty()
+    });
     let f = &s.engine.plugin_faults()[0];
     assert_eq!(f.plugin.id, CRASH_ID);
     let list = run(&s, "plugin.list", json!({}));
@@ -323,6 +311,7 @@ fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
         "channel.set_volume",
         json!({ "channel": ch, "volume": 0.5 }),
     );
+    settled(&s);
     assert_eq!(created(&s), 0, "no plugin was instantiated");
     // the way `beast-studio-cli run` reaches the studio: through the agent interface, with
     // reads, a mixer edit and a save of a project whose plugin state is already on disk
@@ -353,6 +342,8 @@ fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
         before,
         "a save leaves the plugin's saved state alone"
     );
+    // the engine runs the edited, saved project: its state below is not a stale read
+    settled(&s);
     assert!(s.engine.plugins().is_empty());
     // the lazy plan is not a failure: no warning about the plugin channel
     assert!(
@@ -379,14 +370,11 @@ fn a_lazy_session_instantiates_plugins_only_when_audio_is_needed() {
     // play wants audio: the plugin starts and plays the project's synth
     run(&s, "transport.play", json!({}));
     assert!(!s.engine.plugins_pending());
-    wait_for(
-        || {
-            s.engine
-                .plugin(PluginSlot::Channel(ph_core::ChannelId(ch as u32)))
-                .is_some()
-        },
-        "the plugin starts on play",
-    );
+    wait_for("the plugin starts on play", || {
+        s.engine
+            .plugin(PluginSlot::Channel(ph_core::ChannelId(ch as u32)))
+            .is_some()
+    });
     assert!(created(&s) >= 1);
     drop(s);
 

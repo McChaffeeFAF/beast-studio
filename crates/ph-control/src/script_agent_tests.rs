@@ -10,6 +10,7 @@
 //! the new instance, and the one poll left (the init log line) waits on that line.
 
 use super::*;
+use crate::test_util::committed;
 use ph_commands::{Grant, Scope};
 use ph_sampler_formats::build::examples::{Example, write_example};
 use serde_json::{Value, json};
@@ -204,7 +205,7 @@ fn an_agent_scripts_legato_humanize_and_harmony_and_the_export_matches_the_oracl
     assert!(exported[0].len() >= 16 * 2 * 48_000, "16 bars at 120 BPM");
 
     // the oracle: the same project rendered offline here, at another block size
-    let project = s.handle().project();
+    let project = committed(&s);
     let oracle = offline(&project, dir.path(), 64);
     assert!(
         same_bits(&exported, &oracle),

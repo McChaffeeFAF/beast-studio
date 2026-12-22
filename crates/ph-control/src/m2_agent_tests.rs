@@ -5,10 +5,10 @@
 
 use super::*;
 use crate::agent::Block;
+use crate::test_util::wait_for;
 use ph_commands::{Author, Grant, Scope};
 use ph_formats::encode::{WavFormat, write_wav};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
 
 fn studio(dir: &std::path::Path) -> Studio {
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -44,14 +44,6 @@ fn call_err(a: &Agent, tool: &str, args: Value) -> String {
     match &o.blocks[0] {
         Block::Text(t) => t.clone(),
         b => panic!("{b:?}"),
-    }
-}
-
-fn wait_for(mut cond: impl FnMut() -> bool, what: &str) {
-    let t = Instant::now();
-    while !cond() {
-        assert!(t.elapsed() < Duration::from_secs(10), "timed out: {what}");
-        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -256,7 +248,7 @@ fn views_and_diffs_describe_audio_and_automation_in_words() {
     );
 
     // the views
-    wait_for(|| s.project().clips.len() == 3, "clips");
+    wait_for("clips", || s.project().clips.len() == 3);
     let v = call(&a, "get_state", json!({ "view": "audio" }));
     let c = &v["audio_clips"][0];
     assert_eq!(c["name"], "loop.wav");
@@ -354,7 +346,7 @@ fn plugin_instances_show_in_the_view_and_the_diff() {
         json!({ "insert": 1, "format": "clap", "plugin": GAIN_ID }),
     );
     assert!(changes(&fx).contains("effects now ["), "{}", changes(&fx));
-    wait_for(|| s.project().channels.len() == 1, "channel");
+    wait_for("channel", || s.project().channels.len() == 1);
     let v = call(&a, "get_state", json!({ "view": "plugins" }));
     let list = v["plugins"].as_array().unwrap();
     assert_eq!(list.len(), 2, "{v}");
@@ -702,16 +694,13 @@ fn a_proposal_previews_then_lands_as_one_undo_step_attributed_to_the_agent() {
         .filter(|e| e.kind == "proposal")
         .map(|e| e.summary)
         .collect();
-    wait_for(
-        || {
-            hub.since(seq0)
-                .iter()
-                .filter(|e| e.kind == "proposal")
-                .count()
-                >= 2
-        },
-        "events",
-    );
+    wait_for("events", || {
+        hub.since(seq0)
+            .iter()
+            .filter(|e| e.kind == "proposal")
+            .count()
+            >= 2
+    });
     assert!(kinds.len() <= 2);
 }
 

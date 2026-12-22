@@ -252,7 +252,7 @@ What the importers read but the Beast Sampler model does not play yet (M3/T8, 20
 **Routing:**
 - Multi-out (M3/T8): the built-in sampler's group outputs reach their own mixer inserts. **Hosted plugins' extra output ports are not routed:** the plan reads only a plugin's main output.
 
-**Scripts and panels (M3b):** Luau scripts, the KSP layer, instrument controls and skins. Native skins (`ui/skin.toml`, [haus-skin.md](../formats/haus-skin.md)) and DecentSampler `<ui>` panels are drawn in the instrument window (M3b/T4); KSP `ui_*` widgets are not yet (M3b/T6).
+**Scripts and panels (M3b):** shipped in M3b: Luau scripts ([luau-api.md](../formats/luau-api.md)), the KSP layer (a named subset; [`ksp.md`](ksp.md) has every row), instrument controls and skins. Native skins (`ui/skin.toml`, [haus-skin.md](../formats/haus-skin.md)) and DecentSampler `<ui>` panels are drawn in the instrument window (M3b/T4), and KSP `ui_*` widgets become controls, placed widgets a generated skin (M3b/T6). Still not drawn: the DecentSampler elements listed as skipped above (`rectangle`, `line`, `xyPad` and others) and non-PNG panel images, which fall back to the app's own widgets.
 
 ## Formats from other importers
 
