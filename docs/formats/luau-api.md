@@ -14,6 +14,16 @@ an author needs.
 - **Time is sample frames** since the instance's last reset (play start, stop, seek, an edit
   to the instrument). `ms(x)` converts milliseconds to frames.
 
+**Where scripts are written.** People edit them in the instrument window's **Script** tab
+(M3b/T6): Luau and KSP are highlighted, lines are numbered, an error from the log is marked
+on its line (the message shows on hover) and the log runs beside the editor. **Apply**
+(Ctrl+Enter in the editor) sends `sampler.script_set` as the person: one undo step in
+History, like an agent's. The script restarts (a new instance at time 0) and playback keeps
+going. Edits not yet applied are kept per instrument while its window is open and never
+change the project; text undo inside the editor is the editor's own. Agents do the same with
+`sampler.script_set` and read the log, and `errors` with their lines, with
+`sampler.script_log`.
+
 ## 1. A first script
 
 ```lua
@@ -129,10 +139,11 @@ globals a script sees is pinned by the `ph-script` test `the_global_names_are_pi
 
 ## 5. Examples
 
-Three example instruments ship with their scripts (generated folders:
+Four example instruments ship with their scripts (generated folders:
 `ph_sampler_formats::build::examples`; scripts in
-`crates/ph-sampler-formats/src/build/examples/`): **legato with glide**, **humanize** and
-**strum**. Shorter ones:
+`crates/ph-sampler-formats/src/build/examples/`): **legato with glide**, **humanize**,
+**strum**, and **legato harmony** (M3b/T6: legato with glide, seeded humanize and a diatonic
+third above every note in C major; the script of M3b acceptance criterion 1). Shorter ones:
 
 ### Humanize: seeded timing and velocity
 

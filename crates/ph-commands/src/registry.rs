@@ -29,6 +29,9 @@ pub struct CommandCtx<'a> {
     pub project: &'a Project,
     pub author: &'a Author,
     pub host: &'a mut dyn Host,
+    /// `project` holds edits of earlier commands in the same batch, not committed yet: the
+    /// engine does not have them, and no wait will make it.
+    pub pending: bool,
 }
 
 /// What a command returns.

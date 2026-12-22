@@ -105,7 +105,27 @@ pub struct Widget {
     pub persistent: bool,
     /// The instrument control bound to it.
     pub control: Option<u32>,
+    /// `[x, y, width, height]` from `$CONTROL_PAR_POS_X/_Y`, `_WIDTH`, `_HEIGHT`, when the
+    /// script placed it (`POS_X` or `POS_Y` set); a width or height of 0 was not given
+    /// (M3b/T6: the generated skin).
+    pub position: Option<[i32; 4]>,
     pub line: u32,
+}
+
+/// The widgets a script declares that have no control kind (`ui_table`, `ui_xy`, ...,
+/// ksp.md Part 6): `(ui_<kind>, line)` in line order. Empty when the script does not
+/// compile (M3b/T6: the import report lists them).
+pub fn skipped_widgets(source: &str) -> Vec<(String, u32)> {
+    let Ok(prog) = compile::compile(source) else {
+        return Vec::new();
+    };
+    prog.report
+        .into_iter()
+        .filter(|(n, _)| {
+            n.strip_prefix("ui_")
+                .is_some_and(|k| names::UNSUPPORTED_WIDGETS.contains(&k))
+        })
+        .collect()
 }
 
 /// The widgets a script declares, after its `on init` ran against `info` (for T6's
@@ -138,7 +158,12 @@ pub fn declared_widgets(source: &str, info: &InstrumentInfo) -> Result<Vec<Widge
 
 /// One KSP script instance.
 /// What a transport reset carries over: persistent values and control values by id.
-type Carried = (Vec<(String, PersistentValue)>, HashMap<u32, f32>);
+/// Persistent values, control values, and the control values the host last gave.
+type Carried = (
+    Vec<(String, PersistentValue)>,
+    HashMap<u32, f32>,
+    HashMap<u32, f32>,
+);
 
 pub struct KspEngine {
     prog: Rc<compile::Program>,
@@ -251,19 +276,20 @@ impl ScriptEngine for KspEngine {
             ));
         }
         self.report(ctx);
-        let carried = self.carried.is_some();
-        let (saved, controls) = match self.carried.take() {
+        let (saved, controls, told) = match self.carried.take() {
             Some(c) => c,
-            None => (
-                self.info.persistent.clone(),
-                self.info.controls.iter().map(|c| (c.id, c.value)).collect(),
-            ),
+            None => {
+                let controls: HashMap<u32, f32> =
+                    self.info.controls.iter().map(|c| (c.id, c.value)).collect();
+                (self.info.persistent.clone(), controls.clone(), controls)
+            }
         };
         let mut vm = match vm::Vm::new(
             self.prog.clone(),
             self.info.clone(),
             saved,
             controls,
+            told,
             self.budget.memory_bytes,
         ) {
             Ok(v) => v,
@@ -272,7 +298,6 @@ impl ScriptEngine for KspEngine {
                 return Err(ScriptError::new(None, why));
             }
         };
-        vm.carried_controls = carried;
         let r = vm.init(ctx);
         if let Some(s) = vm.stopped.clone() {
             self.stopped = Some(s);
@@ -302,7 +327,7 @@ impl ScriptEngine for KspEngine {
         if let Some(vm) = self.vm.take()
             && vm.restored()
         {
-            self.carried = Some((vm.persistent_values(), vm.controls.clone()));
+            self.carried = Some((vm.persistent_values(), vm.controls.clone(), vm.told.clone()));
         }
     }
 
@@ -328,6 +353,13 @@ impl ScriptEngine for KspEngine {
 
     fn take_persistent(&mut self) -> Option<Vec<(String, PersistentValue)>> {
         self.vm.as_mut().and_then(|v| v.take_persistent())
+    }
+
+    fn told_controls(&self) -> Vec<(u32, f32)> {
+        self.vm
+            .as_ref()
+            .map(|v| v.told.iter().map(|(c, x)| (*c, *x)).collect())
+            .unwrap_or_default()
     }
 }
 

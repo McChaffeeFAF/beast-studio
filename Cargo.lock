@@ -3231,6 +3231,7 @@ dependencies = [
  "ph-dsp",
  "ph-node",
  "ph-script",
+ "serde_json",
 ]
 
 [[package]]

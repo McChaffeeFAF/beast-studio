@@ -7,8 +7,8 @@
           log "spread 30", log "mode 20", log "hold 1", log "trigger" in that order;
           Info's text becomes "ready" after on persistence_changed runs (after on init);
           @100 voice 60 with pan = 30 x 10 = 300 (from $Spread);
-          saving and reopening the instrument restores Spread 30, Mode 20, Hold 1 (persistent),
-          Depth back to 0 (not persistent)
+          saving and reopening the instrument restores Spread 30, Mode 20, Hold 1 (persistent);
+          Depth (not persistent) takes its control's saved value (M3b/T6)
 }
 on init
     declare ui_knob $Spread (0, 100, 10)

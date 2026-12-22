@@ -206,6 +206,8 @@ pub struct ScriptInstance {
     /// model's form ([`ph_core::InstrumentScript::persistent`]); `None` before it reported
     /// any (M3b/T5: KSP `make_persistent`). `sampler.script_persist` writes them back.
     pub persistent: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    /// The control values the script had been told when it reported `persistent`.
+    pub told_controls: std::collections::BTreeMap<ph_core::ControlId, f32>,
 }
 
 /// One script log line (M3b).
@@ -650,6 +652,7 @@ impl Engine {
             .filter(|(_, l)| Arc::strong_count(l) > 1)
             .map(|(c, l)| {
                 let (lines, total) = l.snapshot();
+                let report = l.persistent();
                 ScriptInstance {
                     channel: *c,
                     running: l.running(),
@@ -667,9 +670,15 @@ impl Engine {
                         })
                         .collect(),
                     total,
-                    persistent: l.persistent().map(|p| {
-                        p.into_iter()
-                            .map(|(k, v)| (k, plan::persistent_json(&v)))
+                    told_controls: report
+                        .iter()
+                        .flat_map(|r| &r.told)
+                        .map(|(c, v)| (ph_core::ControlId(*c), *v))
+                        .collect(),
+                    persistent: report.map(|r| {
+                        r.values
+                            .into_iter()
+                            .map(|(k, v)| (k, ph_sampler::script_info::persistent_json(&v)))
                             .collect()
                     }),
                 }

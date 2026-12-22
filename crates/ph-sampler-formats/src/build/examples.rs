@@ -1,5 +1,6 @@
-//! Three native example instruments with Luau scripts (M3b/T3): legato with glide,
-//! humanize (seeded timing and velocity) and strum. Everything is generated here: the sample
+//! Four native example instruments with Luau scripts: legato with glide, humanize (seeded
+//! timing and velocity) and strum (M3b/T3), and legato harmony (M3b/T6: legato with glide,
+//! humanize and a generated diatonic third, the script of M3b acceptance criterion 1). Everything is generated here: the sample
 //! is a synthesised tone, the scripts are ours (`examples/*.luau`). They are test fixtures and
 //! factory examples: `write_example` writes an instrument folder `sampler.load` reads.
 
@@ -15,10 +16,17 @@ pub enum Example {
     Humanize,
     /// A major chord strummed upwards from every key.
     Strum,
+    /// Legato with glide, humanize, and a diatonic third above every note (C major).
+    LegatoHarmony,
 }
 
 impl Example {
-    pub const ALL: [Example; 3] = [Example::Legato, Example::Humanize, Example::Strum];
+    pub const ALL: [Example; 4] = [
+        Example::Legato,
+        Example::Humanize,
+        Example::Strum,
+        Example::LegatoHarmony,
+    ];
 
     /// The instrument's name (and the folder name `write_example` uses).
     pub fn name(self) -> &'static str {
@@ -26,6 +34,7 @@ impl Example {
             Example::Legato => "Legato Glide",
             Example::Humanize => "Humanize",
             Example::Strum => "Strum",
+            Example::LegatoHarmony => "Legato Harmony",
         }
     }
 
@@ -35,6 +44,7 @@ impl Example {
             Example::Legato => include_str!("examples/legato.luau"),
             Example::Humanize => include_str!("examples/humanize.luau"),
             Example::Strum => include_str!("examples/strum.luau"),
+            Example::LegatoHarmony => include_str!("examples/legato_harmony.luau"),
         }
     }
 }

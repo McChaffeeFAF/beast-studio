@@ -371,7 +371,7 @@ impl ph_sampler_formats::Importer for KspBox {
     }
 }
 
-const KSP: &str = "on init\n  declare ui_knob $Tone (0, 100, 1)\nend on\n";
+const KSP: &str = "on init\n  declare ui_knob $Tone (0, 100, 1)\n  declare ui_table %Steps[4] (1, 1, 10)\nend on\n";
 
 /// Kept KSP text becomes the instrument's `ksp` script (it runs since M3b/T5) and is
 /// saved as `scripts/main.ksp`; a protected script is a `skipped` note, never unlocked, and
@@ -415,6 +415,22 @@ async fn ksp_text_is_kept_as_a_script_and_protected_scripts_are_a_note() {
     .await;
     let script = &view["instruments"][0]["script"];
     assert_eq!(script["language"], "ksp", "{view}");
+    // its widgets became controls (M3b/T6); the one without a control kind is a note
+    let controls = &view["instruments"][0]["controls"];
+    assert_eq!(controls[0]["name"], "Tone", "{view}");
+    assert_eq!(controls[0]["kind"], "knob", "{view}");
+    assert_eq!(controls[0]["max"], json!(100.0), "{view}");
+    let table = kept["report"]["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["what"] == "ksp:ui_table")
+        .unwrap_or_else(|| panic!("a note for the table: {notes}"));
+    assert_eq!(table["kind"], "skipped", "{table}");
+    assert!(
+        table["detail"].as_str().unwrap().starts_with("line 3:"),
+        "{table}"
+    );
     assert_eq!(script["file"], "scripts/main.ksp", "{view}");
     assert_eq!(script["runs"], true, "{view}");
     run(

@@ -63,7 +63,7 @@ pub mod testing;
 pub mod types;
 
 pub use engine::{Budget, Ctx, Overrun, ScriptEngine, ScriptError, ScriptFactory};
-pub use host::{HostConfig, ScriptHost};
+pub use host::{HostConfig, PersistentReport, ScriptHost};
 pub use link::script_busy_nanos;
 pub use types::*;
 

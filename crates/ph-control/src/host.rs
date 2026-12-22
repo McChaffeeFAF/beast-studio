@@ -178,12 +178,16 @@ impl Host for EngineHost {
         &self,
         project: &Project,
         instrument: ph_core::InstrumentId,
+        pending: bool,
     ) -> CmdResult<ScriptStatus> {
         let e = &self.engine;
         // the change that set the script may still be on its way to the engine (the bridge
         // thread), and the script thread makes a new instance a moment later: wait for both,
-        // bounded (a project the engine rejected never arrives)
-        e.settle_scripts(project, std::time::Duration::from_secs(2));
+        // bounded (a project the engine rejected never arrives). A batch's uncommitted project
+        // cannot arrive at all: no wait.
+        if !pending {
+            e.settle_scripts(project, std::time::Duration::from_secs(2));
+        }
         let underruns = e.stats().script_underruns;
         let latency = e.script_latency_frames();
         let playing: Vec<ph_core::ChannelId> =
@@ -209,6 +213,7 @@ impl Host for EngineHost {
                 script_underruns: underruns,
                 latency_frames: latency,
                 persistent: s.persistent,
+                told_controls: s.told_controls,
             })
             .collect();
         Ok(ScriptStatus { instances })

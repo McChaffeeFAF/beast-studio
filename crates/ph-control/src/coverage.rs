@@ -165,6 +165,41 @@ fn every_m3_command_is_called_by_a_behaviour_test_and_refuses_unknown_params() {
     assert!(open.is_empty(), "these accept unknown params: {open:?}");
 }
 
+/// The M3b commands (scripts, controls, skins).
+pub(crate) const M3B_COMMANDS: &[&str] = &[
+    "sampler.control_add",
+    "sampler.control_set",
+    "sampler.control_bind",
+    "sampler.control_remove",
+    "sampler.script_set",
+    "sampler.script_log",
+    "sampler.script_persist",
+    "sampler.skin_set",
+];
+
+/// M3b criterion 8: every M3b command is served, called by a behaviour test and refuses
+/// unknown parameters (named, so a family rename cannot drop one out of the M3 guard).
+#[test]
+fn every_m3b_command_is_called_by_a_behaviour_test_and_refuses_unknown_params() {
+    let sources = BEHAVIOUR_SOURCES.join(
+        "
+",
+    );
+    let reg = studio_registry();
+    for id in M3B_COMMANDS {
+        let s = reg
+            .get(id)
+            .unwrap_or_else(|_| panic!("{id} is served"))
+            .spec();
+        assert!(called_in(&sources, id), "no behaviour test runs {id}");
+        assert_eq!(
+            s.params["additionalProperties"],
+            serde_json::json!(false),
+            "{id} accepts unknown params"
+        );
+    }
+}
+
 #[test]
 fn called_in_tells_a_call_from_a_mention() {
     assert!(called_in(

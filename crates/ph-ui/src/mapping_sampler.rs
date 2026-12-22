@@ -179,6 +179,15 @@ pub fn collect(inst: InstrumentId) -> Request {
     req("sampler.collect", json!({ "instrument": inst }))
 }
 
+/// Set an instrument's script from the editor (M3b/T6): `sampler.script_set`, one undo step
+/// attributed to the person, exactly as an agent's.
+pub fn script_set(inst: InstrumentId, source: &str, language: ph_core::ScriptLanguage) -> Request {
+    req(
+        "sampler.script_set",
+        json!({ "instrument": inst, "source": source, "language": language }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +221,17 @@ mod tests {
         ));
         let zone = ZoneId(z.result["zones"][0].as_u64().unwrap() as u32);
         run(set(inst, Some("Grand"), &[("volume_db", json!(-3.0))]));
+        run(script_set(
+            inst,
+            "function on_note(e) end",
+            ph_core::ScriptLanguage::Luau,
+        ));
+        run(script_set(
+            inst,
+            "on note
+end on",
+            ph_core::ScriptLanguage::Ksp,
+        ));
         run(group_set(
             inst,
             g1,
