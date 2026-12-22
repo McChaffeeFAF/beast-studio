@@ -241,11 +241,12 @@ end on
     );
     assert!(
         a.take_persistent()
-            .is_some_and(|p| p.iter().any(|(k, _)| k == "keep"))
+            .is_some_and(|p| p.values.iter().any(|(k, _)| k == "keep"))
     );
     let b_keep = b.take_persistent();
     assert!(
         b_keep.as_ref().is_none_or(|p| p
+            .values
             .iter()
             .all(|(k, v)| k != "keep" || *v == PersistentValue::Int(0))),
         "{b_keep:?}"
