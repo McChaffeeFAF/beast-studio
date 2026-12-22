@@ -332,7 +332,7 @@ impl Host for PersistHost {
         self.null.ui(request)
     }
 
-    fn script_status(&self, _: &Project, _: InstrumentId) -> CmdResult<ScriptStatus> {
+    fn script_status(&self, _: &Project, _: InstrumentId, _: bool) -> CmdResult<ScriptStatus> {
         Ok(ScriptStatus {
             instances: vec![ScriptInstanceStatus {
                 channel: ChannelId(0),
@@ -342,6 +342,7 @@ impl Host for PersistHost {
                 script_underruns: 0,
                 latency_frames: 0,
                 persistent: self.values.clone(),
+                told_controls: Default::default(),
             }],
         })
     }
@@ -396,6 +397,37 @@ fn script_persist_writes_reported_values_back_once() {
         r.err("sampler.script_persist", json!({ "instrument": 0, "x": 1 }))
             .contains("unknown field")
     );
+}
+
+/// What a save writes for a persistent widget bound to a control: the script's own value
+/// only while the script knew the value the control has now. A report made before the
+/// latest move must not put the old value back.
+#[test]
+fn a_save_never_puts_an_older_value_over_a_moved_control() {
+    use super::file::{LivePersistent, persist_into};
+    let mut r = Rig::new();
+    set_ksp(
+        &mut r,
+        "on init\n  declare ui_knob $Tone (0, 100, 1)\n  make_persistent($Tone)\nend on",
+    );
+    let id = named(&r, "Tone").id;
+    r.run(
+        "sampler.control_set",
+        json!({ "instrument": 0, "control": id, "value": 42 }),
+    );
+    let saved = |r: &Rig, value: i64, told: Option<f32>| {
+        let mut inst = r.inst().clone();
+        let live = LivePersistent {
+            values: [("Tone".to_string(), json!(value))].into(),
+            told: told.map(|v| (id, v)).into_iter().collect(),
+        };
+        persist_into(&mut inst, live);
+        inst.control_named("Tone").unwrap().value
+    };
+    assert_eq!(saved(&r, 0, Some(0.0)), 42.0, "reported before the move");
+    assert_eq!(saved(&r, 90, Some(90.0)), 42.0, "it is automated to 90");
+    assert_eq!(saved(&r, 0, None), 42.0, "a control the script never knew");
+    assert_eq!(saved(&r, 40, Some(42.0)), 40.0, "the script's own value");
 }
 
 // ------------------------------------------------- KSP widgets become controls (M3b/T6)

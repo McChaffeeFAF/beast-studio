@@ -398,3 +398,65 @@ fn ksp_controls_and_persistent_values_survive_a_save_and_a_reopen() {
     assert_eq!(out["controls"]["created"], json!([]), "{out}");
     assert_eq!(out["controls"]["updated"], json!([]), "{out}");
 }
+
+/// The saved value of the persistent knob `$Peak` after a move to 42 and a save right
+/// behind it, with no wait for the script to hear of the move: the save's own output path.
+fn saved_right_after_a_move(save: impl Fn(&Agent, Value, &Path) -> std::path::PathBuf) {
+    // the script thread races the save, so several rounds
+    for round in 0..5 {
+        let dir = tempfile::tempdir().unwrap();
+        let s = studio(dir.path(), Project::empty("move and save"));
+        let a = Agent::new(s.handle(), Grants::fixed(Grant(vec![Scope::Full])));
+        scripted(&a, dir.path());
+        logged(&a, "start level 0 shape 5 peak 0 runs 1");
+        let peak = inst_control(&a, "Peak");
+        let set = json!({ "instrument": 0, "control": peak, "value": 42 });
+        let at = save(&a, set, dir.path());
+        let saved = ph_formats::load_project(&at).unwrap();
+        let inst = &saved.instruments[&InstrumentId(0)];
+        assert_eq!(
+            inst.control_named("Peak").unwrap().value,
+            42.0,
+            "round {round}: the save kept the move"
+        );
+        assert!(
+            inst.script
+                .as_ref()
+                .unwrap()
+                .persistent
+                .contains_key("runs"),
+            "round {round}: the script's own values are still written"
+        );
+    }
+}
+
+#[test]
+fn a_save_right_after_moving_a_persistent_knob_keeps_the_move() {
+    saved_right_after_a_move(|a, set, dir| {
+        run(a, "sampler.control_set", set);
+        run(a, "file.save", json!({}));
+        dir.to_path_buf()
+    });
+}
+
+#[test]
+fn a_move_and_a_save_in_one_batch_keep_the_move_and_do_not_wait() {
+    saved_right_after_a_move(|a, set, dir| {
+        let t = Instant::now();
+        call(
+            a,
+            "run_batch",
+            json!({ "commands": [
+                { "id": "sampler.control_set", "params": set },
+                { "id": "file.save", "params": {} },
+            ] }),
+        );
+        // the engine cannot have the batch's project yet: waiting for it took the full 2 s
+        assert!(
+            t.elapsed() < Duration::from_millis(1900),
+            "the save waited: {:?}",
+            t.elapsed()
+        );
+        dir.to_path_buf()
+    });
+}

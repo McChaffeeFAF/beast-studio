@@ -209,6 +209,11 @@ pub struct Vm {
     saved: Vec<(String, PersistentValue)>,
     /// Current control values by control id.
     pub controls: HashMap<u32, f32>,
+    /// The value the host last gave each control ([`ScriptEngine::told_controls`]): unlike
+    /// `controls`, never what the script itself set.
+    ///
+    /// [`ScriptEngine::told_controls`]: crate::ScriptEngine::told_controls
+    pub told: HashMap<u32, f32>,
     engine_pars: HashMap<(i32, i32, i32, i32), i32>,
     /// Instrument-level and per-group volume (dB), pan, tune (semitones) set by the script.
     inst_level: [Option<f32>; 3],
@@ -240,6 +245,7 @@ impl Vm {
         info: Rc<InstrumentInfo>,
         saved: Vec<(String, PersistentValue)>,
         controls: HashMap<u32, f32>,
+        told: HashMap<u32, f32>,
         mem_cap: usize,
     ) -> Result<Vm, String> {
         let mut need = prog.n_int * 4 + prog.n_real * 8 + prog.n_str * 24;
@@ -297,6 +303,7 @@ impl Vm {
             persistent_dirty: false,
             saved,
             controls,
+            told,
             engine_pars: HashMap::new(),
             inst_level: [None; 3],
             group_level: vec![[None; 3]; groups],
@@ -788,6 +795,7 @@ impl Vm {
             }
             ScriptEvent::Control { control, value } => {
                 self.controls.insert(control, value);
+                self.told.insert(control, value);
                 let Some(w) = self.widgets.iter().position(|w| w.control == Some(control)) else {
                     return Ok(());
                 };

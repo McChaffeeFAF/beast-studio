@@ -260,12 +260,17 @@ pub trait Host {
 
     /// The script state of every channel that plays `instrument`: log lines (oldest first),
     /// script underruns, live-input latency. Hosts without an engine report nothing running.
+    ///
+    /// `pending`: `project` holds edits of a batch that is not committed yet
+    /// ([`crate::CommandCtx::pending`]). The engine cannot be running it, so the host
+    /// answers with what runs now instead of waiting for it.
     fn script_status(
         &self,
         project: &Project,
         instrument: ph_core::InstrumentId,
+        pending: bool,
     ) -> CmdResult<ScriptStatus> {
-        let _ = (project, instrument);
+        let _ = (project, instrument, pending);
         Ok(ScriptStatus::default())
     }
 }
@@ -296,6 +301,11 @@ pub struct ScriptInstanceStatus {
     /// into the instrument (M3b/T5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistent: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    /// The control values the script had been told when it reported `persistent`. A control
+    /// that has another value now was moved since (or is automated), so the reported value
+    /// of its widget is out of date. Internal to the write-back, not in the output.
+    #[serde(skip)]
+    pub told_controls: std::collections::BTreeMap<ph_core::ControlId, f32>,
 }
 
 /// One script log line.

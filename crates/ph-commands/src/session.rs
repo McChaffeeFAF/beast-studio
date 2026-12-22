@@ -214,6 +214,7 @@ impl Session {
                 project: &work,
                 author: &caller.author,
                 host: &mut *host,
+                pending: !all.is_empty(),
             };
             let out = cmd.run(&mut ctx, req.params.clone())?;
             if !spec.mutating && !out.patches.is_empty() {

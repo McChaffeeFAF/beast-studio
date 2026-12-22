@@ -4,7 +4,7 @@
 
 An open-source, pattern-based digital audio workstation in Rust, in the workflow tradition of FL Studio. AI agents can drive every part of it.
 
-> **Status: pre-alpha.** Milestone 1, "make a beat", is released (`v0.1.0-m1`, see [CHANGELOG.md](CHANGELOG.md)). Milestone 2, "make a song" (automation, audio clips and recording, plugin hosting, FLP import), and milestone 3, the Beast Sampler, are built and tested; their tags (`v0.2.0-m2`, then `v0.3.0-m3`) wait for the owner's hands-on checks. You can program drums and a synth, play multi-sample instruments, host CLAP and VST3 plugins, mix with the built-in effects, arrange, play live, save, and export WAV, FLAC or Ogg, by hand or through an AI agent. Expect rough edges.
+> **Status: pre-alpha.** Milestone 1, "make a beat" (`v0.1.0-m1`), milestone 2, "make a song" (`v0.2.0-m2`: automation, audio clips and recording, plugin hosting, FLP import), and milestone 3, the Beast Sampler (`v0.3.0-m3`), are released as pre-releases (see [CHANGELOG.md](CHANGELOG.md)). Milestone 3b (instrument controls, scripts and skins) is built and tested but not released yet. You can program drums and a synth, play multi-sample instruments, host CLAP and VST3 plugins, mix with the built-in effects, arrange, play live, save, and export WAV, FLAC or Ogg, by hand or through an AI agent. Expect rough edges.
 
 ## Editions
 

@@ -26,7 +26,7 @@
 
 use crate::LOOKAHEAD_FRAMES;
 use crate::engine::ScriptFactory;
-use crate::host::{HostConfig, Input, ScriptHost};
+use crate::host::{HostConfig, Input, PersistentReport, ScriptHost};
 use crate::types::*;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::VecDeque;
@@ -85,7 +85,7 @@ pub struct ScriptLog {
     made: AtomicBool,
     /// The script's persistent values as it last reported them (M3b/T5), for the control
     /// side to write back into the instrument model.
-    persistent: Mutex<Option<Vec<(String, PersistentValue)>>>,
+    persistent: Mutex<Option<PersistentReport>>,
 }
 
 #[derive(Default)]
@@ -131,7 +131,7 @@ impl ScriptLog {
     }
 
     /// The persistent values the script last reported (`None` before it reported any).
-    pub fn persistent(&self) -> Option<Vec<(String, PersistentValue)>> {
+    pub fn persistent(&self) -> Option<PersistentReport> {
         self.persistent
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -139,8 +139,8 @@ impl ScriptLog {
     }
 
     /// Records the script's persistent values (script thread).
-    pub fn set_persistent(&self, values: Vec<(String, PersistentValue)>) {
-        *self.persistent.lock().unwrap_or_else(|e| e.into_inner()) = Some(values);
+    pub fn set_persistent(&self, report: PersistentReport) {
+        *self.persistent.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
     }
 
     pub fn clear(&self) {

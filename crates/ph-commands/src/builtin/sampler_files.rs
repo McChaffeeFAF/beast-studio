@@ -417,15 +417,8 @@ pub(crate) fn save_native(ctx: &mut CommandCtx<'_>, p: SaveNative) -> CmdResult<
     }
     let mut out = inst.clone();
     // what the running script made persistent is saved with it (M3b/T6), as a project save
-    if let Some(values) = super::file::live_persistent(ctx.host, ctx.project, p.instrument)
-        && let Some(s) = out.script.as_mut()
-    {
-        s.persistent = values;
-        for (c, v) in ph_sampler_formats::ksp_ui::persistent_control_values(&out) {
-            if let Some(c) = out.controls.get_mut(&c) {
-                c.value = v;
-            }
-        }
+    if let Some(live) = super::file::live_persistent(ctx, p.instrument) {
+        super::file::persist_into(&mut out, live);
     }
     out.id = InstrumentId(0);
     out.folder = None;
