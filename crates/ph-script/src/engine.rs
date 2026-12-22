@@ -135,6 +135,14 @@ pub trait ScriptEngine {
     fn take_persistent(&mut self) -> Option<Vec<(String, PersistentValue)>> {
         None
     }
+
+    /// The control values the engine was last told by the host, by control id: what its
+    /// persistent values are based on. Kept with every report, so the control side can tell
+    /// a report made before the latest control move from one made after it. Values the
+    /// script itself gave a control are not in it. Default: none.
+    fn told_controls(&self) -> Vec<(u32, f32)> {
+        Vec::new()
+    }
 }
 
 /// Makes the engine for a script: `(language, source)` to an engine, or the reason it cannot

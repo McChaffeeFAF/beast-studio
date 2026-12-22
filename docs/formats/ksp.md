@@ -866,7 +866,9 @@ distinct value that the command receiving it logs by name.
   every load while the model's control kept its saved value; the rule above replaces that.
   A value the script itself gives a persistent bound widget after `on init` moves the control
   live only; a **save** writes it into the saved control (and the persistent value), so it
-  comes back on reopen. Until a save, a restart (rebuild after an instrument edit, re-apply)
+  comes back on reopen. That holds only while the script had been told the value the control
+  has in the project: a control moved since the script's last report, or one that automation
+  is moving, keeps the project's value. Until a save, a restart (rebuild after an instrument edit, re-apply)
   starts the widget from the model's control, and plain persistent variables from the last
   saved values (a save or `sampler.script_persist` writes them).
 - **Widgets become controls (M3b/T6).** On `sampler.import` (a kept script) and on

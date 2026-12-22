@@ -345,7 +345,10 @@ fn script_set(ctx: &mut CommandCtx<'_>, p: ScriptSet) -> CmdResult<CommandOutput
     };
     // the values the running script reported are the ones to keep (M3b/T6): the saved copy
     // can be older than what the person moved since
-    let persistent = match ctx.host.script_status(ctx.project, p.instrument) {
+    let persistent = match ctx
+        .host
+        .script_status(ctx.project, p.instrument, ctx.pending)
+    {
         Ok(st) => st.instances.into_iter().find_map(|i| i.persistent),
         Err(_) => None,
     }
@@ -430,7 +433,9 @@ fn script_persist(ctx: &mut CommandCtx<'_>, p: InstrumentOnly) -> CmdResult<Comm
     let Some(script) = inst.script.clone() else {
         return invalid(format!("{name} has no script"));
     };
-    let status = ctx.host.script_status(ctx.project, p.instrument)?;
+    let status = ctx
+        .host
+        .script_status(ctx.project, p.instrument, ctx.pending)?;
     let Some(values) = status.instances.into_iter().find_map(|i| i.persistent) else {
         return Ok(CommandOutput::value(json!({
             "instrument": p.instrument, "written": false,
@@ -463,7 +468,9 @@ fn script_persist(ctx: &mut CommandCtx<'_>, p: InstrumentOnly) -> CmdResult<Comm
 
 fn script_log(ctx: &mut CommandCtx<'_>, p: InstrumentOnly) -> CmdResult<CommandOutput> {
     let inst = ctx.project.instrument(p.instrument)?;
-    let status = ctx.host.script_status(ctx.project, p.instrument)?;
+    let status = ctx
+        .host
+        .script_status(ctx.project, p.instrument, ctx.pending)?;
     let script = inst.script.as_ref().map(|s| {
         json!({ "language": s.language, "file": s.file, "bytes": s.source.len(),
                 "note": runs_from(s.language) })

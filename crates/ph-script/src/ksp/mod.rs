@@ -158,7 +158,12 @@ pub fn declared_widgets(source: &str, info: &InstrumentInfo) -> Result<Vec<Widge
 
 /// One KSP script instance.
 /// What a transport reset carries over: persistent values and control values by id.
-type Carried = (Vec<(String, PersistentValue)>, HashMap<u32, f32>);
+/// Persistent values, control values, and the control values the host last gave.
+type Carried = (
+    Vec<(String, PersistentValue)>,
+    HashMap<u32, f32>,
+    HashMap<u32, f32>,
+);
 
 pub struct KspEngine {
     prog: Rc<compile::Program>,
@@ -271,18 +276,20 @@ impl ScriptEngine for KspEngine {
             ));
         }
         self.report(ctx);
-        let (saved, controls) = match self.carried.take() {
+        let (saved, controls, told) = match self.carried.take() {
             Some(c) => c,
-            None => (
-                self.info.persistent.clone(),
-                self.info.controls.iter().map(|c| (c.id, c.value)).collect(),
-            ),
+            None => {
+                let controls: HashMap<u32, f32> =
+                    self.info.controls.iter().map(|c| (c.id, c.value)).collect();
+                (self.info.persistent.clone(), controls.clone(), controls)
+            }
         };
         let mut vm = match vm::Vm::new(
             self.prog.clone(),
             self.info.clone(),
             saved,
             controls,
+            told,
             self.budget.memory_bytes,
         ) {
             Ok(v) => v,
@@ -320,7 +327,7 @@ impl ScriptEngine for KspEngine {
         if let Some(vm) = self.vm.take()
             && vm.restored()
         {
-            self.carried = Some((vm.persistent_values(), vm.controls.clone()));
+            self.carried = Some((vm.persistent_values(), vm.controls.clone(), vm.told.clone()));
         }
     }
 
@@ -346,6 +353,13 @@ impl ScriptEngine for KspEngine {
 
     fn take_persistent(&mut self) -> Option<Vec<(String, PersistentValue)>> {
         self.vm.as_mut().and_then(|v| v.take_persistent())
+    }
+
+    fn told_controls(&self) -> Vec<(u32, f32)> {
+        self.vm
+            .as_ref()
+            .map(|v| v.told.iter().map(|(c, x)| (*c, *x)).collect())
+            .unwrap_or_default()
     }
 }
 

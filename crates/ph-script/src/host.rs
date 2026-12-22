@@ -82,7 +82,15 @@ pub struct ScriptHost {
     init_out: Vec<Stamped<ScriptAction>>,
     overruns: u64,
     /// Persistent values the engine reported and nobody took yet (M3b/T5).
-    persistent: Option<Vec<(String, PersistentValue)>>,
+    persistent: Option<PersistentReport>,
+}
+
+/// Persistent values an engine reported, with the control values it had been told by then
+/// ([`ScriptEngine::told_controls`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PersistentReport {
+    pub values: Vec<(String, PersistentValue)>,
+    pub told: Vec<(u32, f32)>,
 }
 
 impl ScriptHost {
@@ -162,7 +170,7 @@ impl ScriptHost {
     }
 
     /// The engine's persistent values, when they changed since the last call (M3b/T5).
-    pub fn take_persistent(&mut self) -> Option<Vec<(String, PersistentValue)>> {
+    pub fn take_persistent(&mut self) -> Option<PersistentReport> {
         self.persistent.take()
     }
 
@@ -385,8 +393,11 @@ impl ScriptHost {
                         message,
                     });
                 }
-                if let Some(p) = engine.take_persistent() {
-                    self.persistent = Some(p);
+                if let Some(values) = engine.take_persistent() {
+                    self.persistent = Some(PersistentReport {
+                        values,
+                        told: engine.told_controls(),
+                    });
                 }
                 let mem = engine.memory_used();
                 if let Some(why) = engine.stopped() {

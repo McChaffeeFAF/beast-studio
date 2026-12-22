@@ -700,7 +700,7 @@ fn f19_widgets_seam_and_persistence() {
     // play the header's input, then reopen with what was written back
     let ev = input(&src, &info);
     let mut p = play_with(&src, &info, &ev, 256, Budget::default());
-    let saved = p.host.take_persistent().expect("written back");
+    let saved = p.host.take_persistent().expect("written back").values;
     assert_eq!(
         saved,
         [
