@@ -266,7 +266,7 @@ Drum samples come from `tools/soundgen` (`cargo run -p soundgen -- render` regen
 ## Local layout (owner machine)
 
 Everything for this project lives under the repo folder; `local/` is git-ignored.
-- `target/`: the build folder for the main checkout. **Worktrees must not share it**: Cargo names workspace crates by their path relative to the workspace, so two worktrees building at once overwrite each other's artifacts and tests silently link the other branch's code (seen in M3). Each worktree sets `CARGO_TARGET_DIR` to `target/wt/<name>` and deletes that folder when the worktree is removed. Run `cargo clean` when `target/` grows.
+- `target/`: the build folder for the main checkout. **Worktrees must not share it**: Cargo names workspace crates by their path relative to the workspace, so two worktrees building at once overwrite each other's artifacts and tests silently link the other branch's code (seen in M3). Each worktree sets `CARGO_TARGET_DIR` to `target/wt/<name>` and `CARGO_INCREMENTAL=0` (the incremental cache was a third of each folder). **When its PR merges, delete `target/wt/<name>`** and remove the worktree. Keep `target/wt/kontakt`. Run `cargo clean` when `target/` grows.
 - `local/wt/<name>`: git worktrees for parallel tracks.
 - `local/app/`: the owner's runnable copy (the `Beast Studio.bat` launcher, `beast-studio.exe`, `beast-studio-cli.exe`, `ph-plugin-scan.exe`).
 - `local/projects/`: the owner's test projects. `local/reports/`: local-only reports, such as the plugin scan. Never commit either.

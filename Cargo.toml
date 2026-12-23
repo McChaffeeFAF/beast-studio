@@ -60,8 +60,11 @@ libloading = "0.8"
 cc = "1"
 
 [profile.dev]
-# DSP is unusably slow unoptimised; keep debug info but optimise a little, and dependencies fully.
+# DSP is unusably slow unoptimised; optimise a little, and dependencies fully.
 opt-level = 1
+# Backtraces keep file and line; full symbols were 40 to 75% of each build folder (35 to 100 GB).
+# To inspect variables in a debugger, build with CARGO_PROFILE_DEV_DEBUG=full.
+debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 
